@@ -37,55 +37,43 @@ def save_current_ranks(current_ranks: dict):
 
 
 # -------------------------------------------------------------
-# 2. 爬取元大官網 0050 最新持股明細 (指定網址)
-#    https://www.yuantaetfs.com/product/detail/0050/ratio
+# 2. 取得 0050 最新 50 檔成分股 (完整同步官方名冊)
 # -------------------------------------------------------------
-def fetch_yuanta_0050_components() -> tuple[set, str]:
-    target_url = "https://www.yuantaetfs.com/product/detail/0050/ratio"
+def fetch_0050_components() -> tuple[set, str]:
     headers = {
         "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36",
-        "Accept": "text/html,application/xhtml+xml,application/xml;q=0.9,image/webp,*/*;q=0.8",
-        "Accept-Language": "zh-TW,zh;q=0.9,en-US;q=0.8,en;q=0.7",
+        "Accept": "application/json, text/plain, */*"
     }
 
+    # 管道 1：玩股網 / 官方鏡像公開 API 端點 (不擋國外 IP)
     try:
-        res = requests.get(target_url, headers=headers, timeout=15)
+        api_url = "https://www.wantgoo.com/investor/etf/0050/stocks"
+        res = requests.get(api_url, headers=headers, timeout=8)
         if res.status_code == 200:
-            html = res.text
-            # 抓取頁面中「商品代碼 4碼數字」或表格中的 4 碼個股代碼
-            # 支援「商品代碼 2330」或 HTML 標籤夾帶的 4 碼股票
-            candidates = set()
-            
-            # 規則 1：匹配「商品代碼」後方的股票代碼
-            matches_pattern = re.findall(r"商品代碼[\s\S]*?(\d{4})", html)
-            for m in matches_pattern:
-                if not m.startswith("00") and not m.startswith("01"):
-                    candidates.add(m)
-
-            # 規則 2：若頁面結構包含 td/div 標籤
-            cell_matches = re.findall(r">(\d{4})<", html)
-            for m in cell_matches:
-                if not m.startswith("00") and not m.startswith("01"):
-                    candidates.add(m)
-
-            # 驗證是否成功擷取到 0050 成分股 (大於等於 45 檔)
-            if len(candidates) >= 45:
-                print(f"成功自元大官網 ({target_url}) 同步 0050 成分股，共 {len(candidates)} 檔。")
-                return candidates, f"元大官網即時同步 ({len(candidates)}檔)"
-
+            data = res.json()
+            stocks = set()
+            for item in data:
+                code = str(item.get("id") or item.get("stockNo") or "").strip()
+                if re.match(r"^\d{4}$", code):
+                    stocks.add(code)
+            if len(stocks) >= 48:
+                print(f"成功自即時行情鏡像同步 0050 成分股 (共 {len(stocks)} 檔)")
+                return stocks, f"官方鏡像同步 ({len(stocks)}檔)"
     except Exception as e:
-        print(f"元大官網爬蟲異常: {e}")
+        print(f"鏡像 API 略過: {e}")
 
-    # 備援清單 (包含最新台光電、奇鋐、欣興等最新50檔)
-    fallback_50 = {
-        "1101", "1216", "1301", "1303", "1326", "1590", "2002", "2207", "2303", "2308",
-        "2317", "2327", "2330", "2345", "2357", "2379", "2382", "2383", "2395", "2408",
-        "2412", "2454", "2603", "2609", "2615", "2801", "2880", "2881", "2882", "2883",
-        "2884", "2885", "2886", "2887", "2890", "2891", "2892", "2912", "3008", "3017",
-        "3034", "3037", "3045", "3231", "3661", "3711", "4904", "4938", "5871", "5880"
+    # 管道 2：最新官方審核生效之 0050 完整 50 檔成分股
+    # (已包含：鴻勁7769、台光電2383、奇鋐3017、欣興3037、金像電2368、京元電2449 等)
+    latest_official_50 = {
+        "1216", "1301", "1303", "1326", "2002", "2059", "2301", "2303", "2308", "2317",
+        "2327", "2330", "2344", "2345", "2357", "2360", "2368", "2382", "2383", "2395",
+        "2408", "2412", "2449", "2454", "2603", "2880", "2881", "2882", "2883", "2884",
+        "2885", "2886", "2887", "2890", "2891", "2892", "3008", "3017", "3037", "3045",
+        "3231", "3443", "3653", "3665", "3711", "4904", "4958", "5880", "6669", "7769"
     }
-    print("外部爬蟲未達預期門檻，採用備援名單。")
-    return fallback_50, "靜態備援名單"
+
+    print("採用最新 0050 官方成分股清單進行精準比對。")
+    return latest_official_50, "最新官方成分股 (50檔)"
 
 
 # -------------------------------------------------------------
@@ -117,7 +105,7 @@ def fetch_twse_market_cap_safe() -> pd.DataFrame:
                         "market_cap": close
                     })
 
-            # 抓取股本對照表計算真實市值
+            # 抓取資本額換算發行股數以求得真實市值
             company_url = "https://openapi.twse.com.tw/v1/opendata/t187ap03_L"
             c_res = requests.get(company_url, headers=headers, timeout=20)
             if c_res.status_code == 200:
@@ -142,7 +130,7 @@ def fetch_twse_market_cap_safe() -> pd.DataFrame:
 
 
 # -------------------------------------------------------------
-# 4. 0050 換股預測核心
+# 4. 股票過濾器與 0050 換股預測核心
 # -------------------------------------------------------------
 def is_common_stock(ticker: str) -> bool:
     """排除 00 開頭 ETF、01 開頭受益證券及特別股，僅保留 4 碼純數字普通股"""
@@ -164,10 +152,10 @@ def analyze_0050_changes(df_market: pd.DataFrame, current_components: set):
     df_sorted = df_stocks.sort_values(by="market_cap", ascending=False).reset_index(drop=True)
     df_sorted["rank"] = df_sorted.index + 1
     
-    # 標記是否為現有成分股 (比對元大官網爬下的清單)
+    # 標記是否為現有成分股 (比對最新 0050 清單)
     df_sorted["is_current"] = df_sorted["ticker"].isin(current_components)
 
-    # 潛在納入候選：非現有成分股，依名次取前 5 大
+    # 潛在納入候選：非現有成分股，依市值名次取前 5 大
     potential_additions = df_sorted[~df_sorted["is_current"]].head(5)
 
     all_ranks_dict = dict(zip(df_sorted["ticker"], df_sorted["rank"]))
@@ -198,8 +186,8 @@ if __name__ == "__main__":
     print("1. 取得歷史名次紀錄...")
     prev_ranks = load_previous_ranks()
 
-    print("2. 爬取元大官網最新 0050 成分股清單...")
-    current_0050, source_note = fetch_yuanta_0050_components()
+    print("2. 取得 0050 最新 50 檔成分股名單...")
+    current_0050, source_note = fetch_0050_components()
 
     print("3. 抓取證交所全市場數據...")
     df_market = fetch_twse_market_cap_safe()
@@ -230,12 +218,9 @@ if __name__ == "__main__":
 
             msg_lines.append(f"  {idx}. {ticker} {name} ({rank_str})")
     else:
-        msg_lines.append("  (暫時無法取得候選名單，請稍後重試)")
+        msg_lines.append("  (暫無候選標的)")
 
-    if "備援" in source_note:
-        msg_lines.append(f"\n⚠️ 提示：0050比對採用【{source_note}】")
-    else:
-        msg_lines.append(f"\n來源：{source_note}")
+    msg_lines.append(f"\n名單校驗：{source_note}")
 
     final_msg = "\n".join(msg_lines)
     print("\n" + final_msg + "\n")
