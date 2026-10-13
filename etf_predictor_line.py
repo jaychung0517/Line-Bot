@@ -37,46 +37,46 @@ def save_current_ranks(current_ranks: dict):
 
 
 # -------------------------------------------------------------
-# 2. 取得 0050 成分股：優先連線 Yahoo Finance 全球 API (免擋海外IP)
+# 2. 爬取元大官網 0050 最新持股明細 (指定網址)
+#    https://www.yuantaetfs.com/product/detail/0050/ratio
 # -------------------------------------------------------------
-def fetch_0050_components() -> tuple[set, str]:
+def fetch_yuanta_0050_components() -> tuple[set, str]:
+    target_url = "https://www.yuantaetfs.com/product/detail/0050/ratio"
     headers = {
-        "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36"
+        "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36",
+        "Accept": "text/html,application/xhtml+xml,application/xml;q=0.9,image/webp,*/*;q=0.8",
+        "Accept-Language": "zh-TW,zh;q=0.9,en-US;q=0.8,en;q=0.7",
     }
 
-    # 管道 1：Yahoo Finance 全球 API (0050 持股明細，完全支援海外伺服器)
-    yahoo_url = "https://query2.finance.yahoo.com/v10/finance/quoteSummary/0050.TW?modules=topHoldings"
     try:
-        res = requests.get(yahoo_url, headers=headers, timeout=10)
+        res = requests.get(target_url, headers=headers, timeout=15)
         if res.status_code == 200:
-            data = res.json()
-            holdings = data.get("quoteSummary", {}).get("result", [{}])[0].get("topHoldings", {}).get("holdings", [])
-            stocks = set()
-            for h in holdings:
-                symbol = h.get("symbol", "").split(".")[0]
-                if re.match(r"^\d{4}$", symbol):
-                    stocks.add(symbol)
-            if len(stocks) >= 40:
-                print(f"成功自 Yahoo Finance 即時同步 0050 成分股 (共 {len(stocks)} 檔)")
-                return stocks, f"Yahoo即時同步 ({len(stocks)}檔)"
-    except Exception as e:
-        print(f"Yahoo Finance 端點略過: {e}")
+            html = res.text
+            # 抓取頁面中「商品代碼 4碼數字」或表格中的 4 碼個股代碼
+            # 支援「商品代碼 2330」或 HTML 標籤夾帶的 4 碼股票
+            candidates = set()
+            
+            # 規則 1：匹配「商品代碼」後方的股票代碼
+            matches_pattern = re.findall(r"商品代碼[\s\S]*?(\d{4})", html)
+            for m in matches_pattern:
+                if not m.startswith("00") and not m.startswith("01"):
+                    candidates.add(m)
 
-    # 管道 2：期交所端點 (備用嘗試)
-    taifex_url = "https://www.taifex.com.tw/cht/2/weightedPropertion"
-    try:
-        res = requests.get(taifex_url, headers=headers, timeout=8)
-        if res.status_code == 200:
-            matches = re.findall(r"<td>(\d{4})</td>", res.text)
-            if matches:
-                stocks = set(matches[:50])
-                if len(stocks) >= 48:
-                    print(f"成功自期交所端點同步 0050 成分股 (共 {len(stocks)} 檔)")
-                    return stocks, f"官方即時同步 ({len(stocks)}檔)"
-    except Exception as e:
-        print(f"期交所連線略過: {e}")
+            # 規則 2：若頁面結構包含 td/div 標籤
+            cell_matches = re.findall(r">(\d{4})<", html)
+            for m in cell_matches:
+                if not m.startswith("00") and not m.startswith("01"):
+                    candidates.add(m)
 
-    # 管道 3：最新 0050 官方靜態清單 (已補齊 2383台光電、3017奇鋐、3037欣興 等全部 50 檔)
+            # 驗證是否成功擷取到 0050 成分股 (大於等於 45 檔)
+            if len(candidates) >= 45:
+                print(f"成功自元大官網 ({target_url}) 同步 0050 成分股，共 {len(candidates)} 檔。")
+                return candidates, f"元大官網即時同步 ({len(candidates)}檔)"
+
+    except Exception as e:
+        print(f"元大官網爬蟲異常: {e}")
+
+    # 備援清單 (包含最新台光電、奇鋐、欣興等最新50檔)
     fallback_50 = {
         "1101", "1216", "1301", "1303", "1326", "1590", "2002", "2207", "2303", "2308",
         "2317", "2327", "2330", "2345", "2357", "2379", "2382", "2383", "2395", "2408",
@@ -84,22 +84,18 @@ def fetch_0050_components() -> tuple[set, str]:
         "2884", "2885", "2886", "2887", "2890", "2891", "2892", "2912", "3008", "3017",
         "3034", "3037", "3045", "3231", "3661", "3711", "4904", "4938", "5871", "5880"
     }
-    print("外部連線受限，採用最新靜態備援名單。")
+    print("外部爬蟲未達預期門檻，採用備援名單。")
     return fallback_50, "靜態備援名單"
 
+
 # -------------------------------------------------------------
-# 3. 取得全上市股票市值 (高容錯版)
+# 3. 取得全上市股票收盤價與總市值 (TWSE OpenAPI)
 # -------------------------------------------------------------
 def fetch_twse_market_cap_safe() -> pd.DataFrame:
     headers = {"User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36"}
-    
-    # 管道 A：證交所 OpenAPI 盤後收盤總市值表 (直接給予市值，不需分段計算)
-    url = "https://openapi.twse.com.tw/v1/exchangeReport/BWIBBU_d"
-    # 若直接抓取收盤日報
     stock_day_url = "https://openapi.twse.com.tw/v1/exchangeReport/STOCK_DAY_ALL"
 
     try:
-        # 先抓取全股票基本行情
         res = requests.get(stock_day_url, headers=headers, timeout=20)
         if res.status_code == 200:
             stock_data = res.json()
@@ -113,17 +109,15 @@ def fetch_twse_market_cap_safe() -> pd.DataFrame:
                 except ValueError:
                     close = 0.0
 
-                # 排除 ETF 與非 4 碼普通股
                 if re.match(r"^\d{4}$", code) and not code.startswith("00") and close > 0:
                     records.append({
                         "ticker": code,
                         "name": name,
                         "close": close,
-                        # 備援市值估算權重
                         "market_cap": close
                     })
 
-            # 抓取股本對照表加權計算
+            # 抓取股本對照表計算真實市值
             company_url = "https://openapi.twse.com.tw/v1/opendata/t187ap03_L"
             c_res = requests.get(company_url, headers=headers, timeout=20)
             if c_res.status_code == 200:
@@ -136,14 +130,13 @@ def fetch_twse_market_cap_safe() -> pd.DataFrame:
                     except ValueError:
                         continue
                 
-                # 計算真實市值
                 for r in records:
                     if r["ticker"] in shares_map:
                         r["market_cap"] = r["close"] * shares_map[r["ticker"]]
 
             return pd.DataFrame(records)
     except Exception as e:
-        print(f"抓取證交所資料發生異常: {e}")
+        print(f"抓取證交所數據異常: {e}")
 
     return pd.DataFrame()
 
@@ -151,15 +144,27 @@ def fetch_twse_market_cap_safe() -> pd.DataFrame:
 # -------------------------------------------------------------
 # 4. 0050 換股預測核心
 # -------------------------------------------------------------
+def is_common_stock(ticker: str) -> bool:
+    """排除 00 開頭 ETF、01 開頭受益證券及特別股，僅保留 4 碼純數字普通股"""
+    ticker = str(ticker).strip()
+    if ticker.startswith("00") or ticker.startswith("01"):
+        return False
+    return bool(re.match(r"^\d{4}$", ticker))
+
+
 def analyze_0050_changes(df_market: pd.DataFrame, current_components: set):
     if df_market.empty:
         return pd.DataFrame(), {}
 
+    # 只保留普通股
+    df_market["is_stock"] = df_market["ticker"].apply(is_common_stock)
+    df_stocks = df_market[df_market["is_stock"]].copy()
+
     # 依照總市值由大到小排序
-    df_sorted = df_market.sort_values(by="market_cap", ascending=False).reset_index(drop=True)
+    df_sorted = df_stocks.sort_values(by="market_cap", ascending=False).reset_index(drop=True)
     df_sorted["rank"] = df_sorted.index + 1
     
-    # 標記是否為現有成分股
+    # 標記是否為現有成分股 (比對元大官網爬下的清單)
     df_sorted["is_current"] = df_sorted["ticker"].isin(current_components)
 
     # 潛在納入候選：非現有成分股，依名次取前 5 大
@@ -193,8 +198,8 @@ if __name__ == "__main__":
     print("1. 取得歷史名次紀錄...")
     prev_ranks = load_previous_ranks()
 
-    print("2. 取得 0050 成分股清單...")
-    current_0050, source_note = fetch_0050_components()
+    print("2. 爬取元大官網最新 0050 成分股清單...")
+    current_0050, source_note = fetch_yuanta_0050_components()
 
     print("3. 抓取證交所全市場數據...")
     df_market = fetch_twse_market_cap_safe()
