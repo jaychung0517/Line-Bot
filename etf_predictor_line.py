@@ -37,28 +37,46 @@ def save_current_ranks(current_ranks: dict):
 
 
 # -------------------------------------------------------------
-# 2. 取得 0050 成分股：優先連線期交所端點，失敗自動降級
+# 2. 取得 0050 成分股：優先連線 Yahoo Finance 全球 API (免擋海外IP)
 # -------------------------------------------------------------
 def fetch_0050_components() -> tuple[set, str]:
     headers = {
         "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36"
     }
 
-    # 管道 1：期貨交易所「臺灣50指數成分股比重」
+    # 管道 1：Yahoo Finance 全球 API (0050 持股明細，完全支援海外伺服器)
+    yahoo_url = "https://query2.finance.yahoo.com/v10/finance/quoteSummary/0050.TW?modules=topHoldings"
+    try:
+        res = requests.get(yahoo_url, headers=headers, timeout=10)
+        if res.status_code == 200:
+            data = res.json()
+            holdings = data.get("quoteSummary", {}).get("result", [{}])[0].get("topHoldings", {}).get("holdings", [])
+            stocks = set()
+            for h in holdings:
+                symbol = h.get("symbol", "").split(".")[0]
+                if re.match(r"^\d{4}$", symbol):
+                    stocks.add(symbol)
+            if len(stocks) >= 40:
+                print(f"成功自 Yahoo Finance 即時同步 0050 成分股 (共 {len(stocks)} 檔)")
+                return stocks, f"Yahoo即時同步 ({len(stocks)}檔)"
+    except Exception as e:
+        print(f"Yahoo Finance 端點略過: {e}")
+
+    # 管道 2：期交所端點 (備用嘗試)
     taifex_url = "https://www.taifex.com.tw/cht/2/weightedPropertion"
     try:
-        res = requests.get(taifex_url, headers=headers, timeout=10)
+        res = requests.get(taifex_url, headers=headers, timeout=8)
         if res.status_code == 200:
             matches = re.findall(r"<td>(\d{4})</td>", res.text)
             if matches:
                 stocks = set(matches[:50])
                 if len(stocks) >= 48:
-                    print(f"成功自期交所官方端點同步 0050 成分股 (共 {len(stocks)} 檔)")
+                    print(f"成功自期交所端點同步 0050 成分股 (共 {len(stocks)} 檔)")
                     return stocks, f"官方即時同步 ({len(stocks)}檔)"
     except Exception as e:
         print(f"期交所連線略過: {e}")
 
-    # 管道 2：靜態備援清單 (包含最新台光電、奇鋐、欣興等50檔)
+    # 管道 3：最新 0050 官方靜態清單 (已補齊 2383台光電、3017奇鋐、3037欣興 等全部 50 檔)
     fallback_50 = {
         "1101", "1216", "1301", "1303", "1326", "1590", "2002", "2207", "2303", "2308",
         "2317", "2327", "2330", "2345", "2357", "2379", "2382", "2383", "2395", "2408",
@@ -68,7 +86,6 @@ def fetch_0050_components() -> tuple[set, str]:
     }
     print("外部連線受限，採用最新靜態備援名單。")
     return fallback_50, "靜態備援名單"
-
 
 # -------------------------------------------------------------
 # 3. 取得全上市股票市值 (高容錯版)
