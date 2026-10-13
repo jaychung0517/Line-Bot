@@ -14,7 +14,64 @@ from linebot.v3.messaging import (
 HISTORY_FILE = "previous_ranks.json"
 
 # -------------------------------------------------------------
-# 1. 讀取與儲存歷史名次 (JSON)
+# 1. 0050 最新完整 50 檔官方成分股代碼 (手動維護清單)
+# -------------------------------------------------------------
+CURRENT_0050 = {
+    "2330",  # 台積電
+    "2454",  # 聯發科
+    "2308",  # 台達電
+    "2317",  # 鴻海
+    "3711",  # 日月光投控
+    "2303",  # 聯電
+    "2383",  # 台光電
+    "1303",  # 南亞
+    "3037",  # 欣興
+    "2881",  # 富邦金
+    "2891",  # 中信金
+    "2882",  # 國泰金
+    "3017",  # 奇鋐
+    "2345",  # 智邦
+    "2887",  # 台新新光金
+    "2327",  # 國巨*
+    "2382",  # 廣達
+    "2360",  # 致茂
+    "2885",  # 元大金
+    "2884",  # 玉山金
+    "3008",  # 大立光
+    "6669",  # 緯穎
+    "2357",  # 華碩
+    "3443",  # 創意
+    "2408",  # 南亞科
+    "2883",  # 凱基金
+    "3653",  # 健策
+    "2886",  # 兆豐金
+    "2890",  # 永豐金
+    "2412",  # 中華電
+    "3231",  # 緯創
+    "2059",  # 川湖
+    "2301",  # 光寶科
+    "2344",  # 華邦電
+    "2880",  # 華南金
+    "2892",  # 第一金
+    "4958",  # 臻鼎-KY
+    "2368",  # 金像電
+    "3665",  # 貿聯-KY
+    "1216",  # 統一
+    "6446",  # 藥華藥
+    "8046",  # 南電
+    "2449",  # 京元電子
+    "7769",  # 鴻勁
+    "2395",  # 研華
+    "2603",  # 長榮
+    "5880",  # 合庫金
+    "4904",  # 遠傳
+    "3045",  # 台灣大
+    "6505",  # 台塑化
+}
+
+
+# -------------------------------------------------------------
+# 2. 讀取與儲存歷史名次 (JSON)
 # -------------------------------------------------------------
 def load_previous_ranks() -> dict:
     if os.path.exists(HISTORY_FILE):
@@ -34,46 +91,6 @@ def save_current_ranks(current_ranks: dict):
         print("今日名次已成功存檔。")
     except Exception as e:
         print(f"存檔異常: {e}")
-
-
-# -------------------------------------------------------------
-# 2. 取得 0050 最新 50 檔成分股 (完整同步官方名冊)
-# -------------------------------------------------------------
-def fetch_0050_components() -> tuple[set, str]:
-    headers = {
-        "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36",
-        "Accept": "application/json, text/plain, */*"
-    }
-
-    # 管道 1：玩股網 / 官方鏡像公開 API 端點 (不擋國外 IP)
-    try:
-        api_url = "https://www.wantgoo.com/investor/etf/0050/stocks"
-        res = requests.get(api_url, headers=headers, timeout=8)
-        if res.status_code == 200:
-            data = res.json()
-            stocks = set()
-            for item in data:
-                code = str(item.get("id") or item.get("stockNo") or "").strip()
-                if re.match(r"^\d{4}$", code):
-                    stocks.add(code)
-            if len(stocks) >= 48:
-                print(f"成功自即時行情鏡像同步 0050 成分股 (共 {len(stocks)} 檔)")
-                return stocks, f"官方鏡像同步 ({len(stocks)}檔)"
-    except Exception as e:
-        print(f"鏡像 API 略過: {e}")
-
-    # 管道 2：最新官方審核生效之 0050 完整 50 檔成分股
-    # (已包含：鴻勁7769、台光電2383、奇鋐3017、欣興3037、金像電2368、京元電2449 等)
-    latest_official_50 = {
-        "1216", "1301", "1303", "1326", "2002", "2059", "2301", "2303", "2308", "2317",
-        "2327", "2330", "2344", "2345", "2357", "2360", "2368", "2382", "2383", "2395",
-        "2408", "2412", "2449", "2454", "2603", "2880", "2881", "2882", "2883", "2884",
-        "2885", "2886", "2887", "2890", "2891", "2892", "3008", "3017", "3037", "3045",
-        "3231", "3443", "3653", "3665", "3711", "4904", "4958", "5880", "6669", "7769"
-    }
-
-    print("採用最新 0050 官方成分股清單進行精準比對。")
-    return latest_official_50, "最新官方成分股 (50檔)"
 
 
 # -------------------------------------------------------------
@@ -97,6 +114,7 @@ def fetch_twse_market_cap_safe() -> pd.DataFrame:
                 except ValueError:
                     close = 0.0
 
+                # 僅保留 4 碼普通股，排除 ETF
                 if re.match(r"^\d{4}$", code) and not code.startswith("00") and close > 0:
                     records.append({
                         "ticker": code,
@@ -105,7 +123,7 @@ def fetch_twse_market_cap_safe() -> pd.DataFrame:
                         "market_cap": close
                     })
 
-            # 抓取資本額換算發行股數以求得真實市值
+            # 抓取股本對照表計算真實市值
             company_url = "https://openapi.twse.com.tw/v1/opendata/t187ap03_L"
             c_res = requests.get(company_url, headers=headers, timeout=20)
             if c_res.status_code == 200:
@@ -152,7 +170,7 @@ def analyze_0050_changes(df_market: pd.DataFrame, current_components: set):
     df_sorted = df_stocks.sort_values(by="market_cap", ascending=False).reset_index(drop=True)
     df_sorted["rank"] = df_sorted.index + 1
     
-    # 標記是否為現有成分股 (比對最新 0050 清單)
+    # 標記是否為現有成分股
     df_sorted["is_current"] = df_sorted["ticker"].isin(current_components)
 
     # 潛在納入候選：非現有成分股，依市值名次取前 5 大
@@ -186,13 +204,12 @@ if __name__ == "__main__":
     print("1. 取得歷史名次紀錄...")
     prev_ranks = load_previous_ranks()
 
-    print("2. 取得 0050 最新 50 檔成分股名單...")
-    current_0050, source_note = fetch_0050_components()
+    print(f"2. 載入 0050 成分股清單 (共 {len(CURRENT_0050)} 檔)...")
 
     print("3. 抓取證交所全市場數據...")
     df_market = fetch_twse_market_cap_safe()
 
-    potential_additions, all_ranks = analyze_0050_changes(df_market, current_0050)
+    potential_additions, all_ranks = analyze_0050_changes(df_market, CURRENT_0050)
 
     # 組裝推播文字
     msg_lines = ["【0050 換股預測-3、6、9、12 月】", ""]
@@ -220,8 +237,6 @@ if __name__ == "__main__":
     else:
         msg_lines.append("  (暫無候選標的)")
 
-    msg_lines.append(f"\n名單校驗：{source_note}")
-
     final_msg = "\n".join(msg_lines)
     print("\n" + final_msg + "\n")
 
@@ -235,6 +250,6 @@ if __name__ == "__main__":
     else:
         print("未設定 Token，略過 LINE 發送。")
 
-    # 存入今日名次
+    # 存入今日名次供下次比對
     if all_ranks:
         save_current_ranks(all_ranks)
