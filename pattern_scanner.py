@@ -206,26 +206,7 @@ def check_breakout(df: pd.DataFrame) -> tuple:
 
 
 # ==========================================
-# 5. 量能標籤
-# ==========================================
-def compute_volume_badge(df: pd.DataFrame, target_vol: float) -> str:
-    prev_vol = float(df.iloc[-2]['Volume']) if len(df) >= 2 else target_vol
-    ratio_1d = (target_vol / prev_vol) if prev_vol > 0 else 1.0
-    badge = f"[{ratio_1d:.1f}x]"
-
-    vol_5ma = df['Volume'].iloc[-6:-1].mean()
-    vol_60ma = df['Volume'].iloc[-61:-1].mean() if len(df) >= 61 else df['Volume'].mean()
-    ratio_5ma = (target_vol / vol_5ma) if vol_5ma > 0 else 1.0
-    ratio_60ma = (target_vol / vol_60ma) if vol_60ma > 0 else 1.0
-
-    tags = [f"5M:{ratio_5ma:.1f}x"]
-    if ratio_60ma >= 2.0:
-        tags.append(f"60M:{ratio_60ma:.1f}x")
-    return badge + " 🔥" + "/".join(tags)
-
-
-# ==========================================
-# 6. 單檔掃描: 先爆量，再判斷低檔與型態
+# 5. 單檔掃描: 先爆量，再判斷低檔與型態
 # ==========================================
 def scan_stock(code: str, name: str, df: pd.DataFrame, tw_now: datetime.datetime) -> list:
     """回傳 [(區塊, 排序用爆量倍數, 文字行), ...]"""
@@ -248,8 +229,7 @@ def scan_stock(code: str, name: str, df: pd.DataFrame, tw_now: datetime.datetime
     pos = (close - lo) / (hi - lo) if hi > lo else 0.5      # 52 週區間位階
     ma60 = float(df['Close'].iloc[-60:].mean())
 
-    badge = compute_volume_badge(df, est_vol)
-    info = f"• {code} {name} {close:.2f} 位階{pos * 100:.0f}% {badge}"
+    info = f"• {code} {name} 位階{pos * 100:.0f}% 🔥"
     out = []
 
     # (A) 低檔爆量轉強: 低位階 + 爆量 + 收紅且收在日內上半
@@ -267,10 +247,8 @@ def scan_stock(code: str, name: str, df: pd.DataFrame, tw_now: datetime.datetime
     # (C) 高檔爆量突破 (僅參考)
     if SHOW_BREAKOUT:
         is_20d, is_52w = check_breakout(df)
-        if is_52w:
-            out.append(("breakout", ratio5, info + " [52週高]"))
-        elif is_20d:
-            out.append(("breakout", ratio5, info + " [破20]"))
+        if is_52w or is_20d:
+            out.append(("breakout", ratio5, info))
 
     return out
 
@@ -292,7 +270,7 @@ def extract_df(data: pd.DataFrame, ticker: str):
 
 
 # ==========================================
-# 7. 報表
+# 6. 報表
 # ==========================================
 def build_report(sections: dict, tw_now: datetime.datetime) -> str:
     is_est, msince = market_mode(tw_now)
@@ -327,7 +305,7 @@ def build_report(sections: dict, tw_now: datetime.datetime) -> str:
 
 
 # ==========================================
-# 8. 主程式
+# 7. 主程式
 # ==========================================
 def main():
     tw_now = datetime.datetime.now(datetime.timezone.utc) + datetime.timedelta(hours=8)
