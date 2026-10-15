@@ -198,6 +198,7 @@ def fetch_realtime(items: list) -> dict:
         print(f"MIS 首頁連線失敗: {e}")
 
     result = {}
+    raw_total, first_raw, first_msg = 0, None, None
     for i in range(0, len(items), MIS_BATCH):
         batch = items[i:i + MIS_BATCH]
         ex_ch = "|".join(
@@ -211,7 +212,14 @@ def fetch_realtime(items: list) -> dict:
                             "_": int(time.time() * 1000)},
                     timeout=15,
                 )
-                for r in res.json().get("msgArray", []):
+                payload = res.json()
+                rows = payload.get("msgArray", [])
+                raw_total += len(rows)
+                if first_msg is None:
+                    first_msg = payload.get("rtmessage")
+                if rows and first_raw is None:
+                    first_raw = rows[0]
+                for r in rows:
                     code = str(r.get("c", "")).strip()
                     parsed = parse_mis_row(r)
                     if code and parsed:
@@ -221,7 +229,10 @@ def fetch_realtime(items: list) -> dict:
                 print(f"MIS 第 {i // MIS_BATCH + 1} 批失敗 (第 {attempt + 1} 次): {e}")
                 time.sleep(2)
         time.sleep(MIS_SLEEP)
-    print(f"即時行情取得 {len(result)}/{len(items)} 檔")
+    print(f"即時行情: 原始回傳 {raw_total} 筆，有效 {len(result)} 筆 (查詢 {len(items)} 檔)")
+    if not result:   # 診斷用: 看證交所到底回了什麼
+        print(f"即時行情診斷: rtmessage={first_msg}")
+        print(f"即時行情診斷: 第一筆原始資料={str(first_raw)[:400]}")
     return result
 
 
@@ -440,7 +451,9 @@ def main():
     use_rt = bool(realtime)
     tw_now = now_tw()
     base_delay = 0 if use_rt else DATA_DELAY_MIN
-    note = "" if use_rt else "(即時行情失敗，改用Yahoo延遲資料)"
+    in_session, _ = market_mode(tw_now, 0)
+    # 開盤前/休市時即時行情本來就沒有今日成交資料，不算失敗；只有盤中才提示
+    note = "(即時行情失敗，改用Yahoo延遲資料)" if (in_session and not use_rt) else ""
 
     is_est, msince = market_mode(tw_now, base_delay)
     if use_rt:   # 平日但國定假日休市時，即時行情的日期不會是今天
