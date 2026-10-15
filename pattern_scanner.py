@@ -9,7 +9,7 @@ import yfinance as yf
 # ==========================================
 # 0. 參數區 (想調整門檻改這裡就好)
 # ==========================================
-DATA_DELAY_MIN = 20          # Yahoo 台股報價延遲分鐘數 (依實際情況調整)
+DATA_DELAY_MIN = 20          # 僅在即時行情失敗、退回 Yahoo 延遲資料時使用
 MIN_PREV_VOL = 200_000       # 股票池預篩: 前一交易日成交量下限 (股)
 MIN_VOL_5MA = 1_000_000      # 5 日均量下限 (股) = 1000 張
 SURGE_RATIO = 2.0            # 爆量定義: 預估量 >= 5 日均量 x 倍數
@@ -19,12 +19,22 @@ PATTERN_POS_MAX = 0.5        # 破底翻 / FVG 要求的位階上限
 MIN_INTRADAY_STRENGTH = 0.5  # 收盤需在當日 (高-低) 區間的上半部
 MAX_PER_SECTION = 15         # 每個區塊最多列出幾檔
 SHOW_BREAKOUT = True         # 是否另外列出「高檔爆量突破」(僅參考)
-CHUNK_SIZE = 100             # yfinance 每批下載檔數
+YF_THREADS = 20              # yfinance 同時下載的執行緒數 (被 Yahoo 限流就調低)
+MIS_BATCH = 100              # 證交所即時行情: 每次查詢檔數
+MIS_SLEEP = 0.6              # 每批查詢間隔秒數 (太密集會被證交所擋)
 
 HEADERS = {
     "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 "
                   "(KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36"
 }
+MIS_HOME = "https://mis.twse.com.tw/stock/index.jsp"
+MIS_API = "https://mis.twse.com.tw/stock/api/getStockInfo.jsp"
+
+
+def now_tw() -> datetime.datetime:
+    return datetime.datetime.now(datetime.timezone.utc).replace(tzinfo=None) \
+        + datetime.timedelta(hours=8)
+
 
 # ==========================================
 # 1. LINE 推播 (長訊息自動分段)
@@ -142,24 +152,110 @@ def fetch_top_stocks_fallback() -> dict:
 
 
 # ==========================================
-# 3. 盤中預估量 (含 Yahoo 延遲補償)
+# 3. 證交所即時行情 (MIS): 取得今日 K 棒
 # ==========================================
-def market_mode(tw_now: datetime.datetime) -> tuple:
+def _num(x):
+    """轉成正數; '-'、空值、0 都回傳 None。"""
+    try:
+        v = float(str(x).replace(",", ""))
+        return v if v > 0 else None
+    except Exception:
+        return None
+
+
+def _first_price(x):
+    """五檔報價欄位形如 '105.0_106.0_' ，取第一個有效價。"""
+    for p in str(x).split("_"):
+        v = _num(p)
+        if v:
+            return v
+    return None
+
+
+def parse_mis_row(r: dict):
+    o, h, l = _num(r.get("o")), _num(r.get("h")), _num(r.get("l"))
+    close = _num(r.get("z"))                       # 最新成交價
+    if close is None:                              # 尚無成交價: 退而用買賣一檔中間價
+        bid, ask = _first_price(r.get("b")), _first_price(r.get("a"))
+        if bid and ask:
+            close = (bid + ask) / 2
+    lots = _num(r.get("v"))                        # 累計成交量，單位: 張
+    date = str(r.get("d") or "").strip()           # 資料日期 YYYYMMDD
+    if None in (o, h, l, close, lots) or len(date) != 8:
+        return None
+    return {"date": date, "open": o, "high": h, "low": l,
+            "close": close, "volume": lots * 1000}  # 轉成股，和 Yahoo 單位一致
+
+
+def fetch_realtime(items: list) -> dict:
+    """回傳 {代號: {date, open, high, low, close, volume}}"""
+    session = requests.Session()
+    session.headers.update(HEADERS)
+    session.headers["Referer"] = MIS_HOME
+    try:
+        session.get(MIS_HOME, timeout=10)          # 先取得 cookie
+    except Exception as e:
+        print(f"MIS 首頁連線失敗: {e}")
+
+    result = {}
+    for i in range(0, len(items), MIS_BATCH):
+        batch = items[i:i + MIS_BATCH]
+        ex_ch = "|".join(
+            f"{'tse' if info[1] == '.TW' else 'otc'}_{code}.tw" for code, info in batch
+        )
+        for attempt in range(3):
+            try:
+                res = session.get(
+                    MIS_API,
+                    params={"ex_ch": ex_ch, "json": "1", "delay": "0",
+                            "_": int(time.time() * 1000)},
+                    timeout=15,
+                )
+                for r in res.json().get("msgArray", []):
+                    code = str(r.get("c", "")).strip()
+                    parsed = parse_mis_row(r)
+                    if code and parsed:
+                        result[code] = parsed
+                break
+            except Exception as e:
+                print(f"MIS 第 {i // MIS_BATCH + 1} 批失敗 (第 {attempt + 1} 次): {e}")
+                time.sleep(2)
+        time.sleep(MIS_SLEEP)
+    print(f"即時行情取得 {len(result)}/{len(items)} 檔")
+    return result
+
+
+def merge_today(df: pd.DataFrame, rt: dict) -> pd.DataFrame:
+    """用即時行情覆蓋/補上今日 K 棒 (Yahoo 的今日殘缺 K 棒會被丟掉)。"""
+    day = pd.Timestamp(rt["date"])
+    df = df[df.index < day]
+    row = pd.DataFrame(
+        [{"Open": rt["open"], "High": rt["high"], "Low": rt["low"],
+          "Close": rt["close"], "Volume": rt["volume"]}],
+        index=[day],
+    )
+    return pd.concat([df, row])
+
+
+# ==========================================
+# 4. 盤中預估量 (U 型累積曲線)
+# ==========================================
+def market_mode(tw_now: datetime.datetime, delay: int = 0) -> tuple:
     """回傳 (是否盤中預估模式, 開盤後經過分鐘)。"""
     if tw_now.weekday() >= 5:
         return False, 0
     msince = (tw_now.hour - 9) * 60 + tw_now.minute
-    return (0 <= msince <= 270 + DATA_DELAY_MIN), msince
+    return (0 <= msince <= 270 + delay), msince
 
 
-def estimate_volume(df: pd.DataFrame, tw_now: datetime.datetime) -> float:
+def estimate_volume(df: pd.DataFrame, tw_now: datetime.datetime, delay: int) -> float:
     raw = float(df['Volume'].iloc[-1])
-    is_est, msince = market_mode(tw_now)
+    is_est, msince = market_mode(tw_now, delay)
     # 最後一根必須是「今天」的 K 棒才做預估 (避免假日/未開盤誤判)
     if not is_est or df.index[-1].date() != tw_now.date():
         return raw
 
-    minutes = max(10, min(msince - DATA_DELAY_MIN, 270))
+    minutes = max(5, min(msince - delay, 270))
     time_anchors = [0, 5, 15, 30, 60, 120, 180, 240, 265, 270]
     ratio_anchors = [0.0, 0.06, 0.14, 0.24, 0.38, 0.52, 0.66, 0.78, 0.90, 1.00]
     expected_ratio = float(np.interp(minutes, time_anchors, ratio_anchors))
@@ -167,7 +263,7 @@ def estimate_volume(df: pd.DataFrame, tw_now: datetime.datetime) -> float:
 
 
 # ==========================================
-# 4. 型態檢測函式
+# 5. 型態檢測函式
 # ==========================================
 def check_spring(df: pd.DataFrame) -> bool:
     if len(df) < 30:
@@ -206,15 +302,16 @@ def check_breakout(df: pd.DataFrame) -> tuple:
 
 
 # ==========================================
-# 5. 單檔掃描: 先爆量，再判斷低檔與型態
+# 6. 單檔掃描: 先爆量，再判斷低檔與型態
 # ==========================================
-def scan_stock(code: str, name: str, df: pd.DataFrame, tw_now: datetime.datetime) -> list:
+def scan_stock(code: str, name: str, df: pd.DataFrame,
+               tw_now: datetime.datetime, delay: int) -> list:
     """回傳 [(區塊, 排序用爆量倍數, 文字行), ...]"""
     vol5 = float(df['Volume'].iloc[-6:-1].mean())
     if vol5 < MIN_VOL_5MA:
         return []
 
-    est_vol = estimate_volume(df, tw_now)
+    est_vol = estimate_volume(df, tw_now, delay)
     ratio5 = est_vol / vol5
     if ratio5 < SURGE_RATIO:          # 沒爆量直接排除
         return []
@@ -264,22 +361,27 @@ def extract_df(data: pd.DataFrame, ticker: str):
         df = data[ticker]
     else:
         df = data
+    df = df[['Open', 'High', 'Low', 'Close', 'Volume']]
     df = df.dropna(subset=['Open', 'High', 'Low', 'Close']).copy()
     if df.empty:
         return None
     df['Volume'] = df['Volume'].fillna(0)
+    idx = pd.DatetimeIndex(df.index)
+    if idx.tz is not None:
+        idx = idx.tz_localize(None)
+    df.index = idx.normalize()          # 統一成「無時區的日期」，方便和即時行情合併
     return df
 
 
 # ==========================================
-# 6. 報表
+# 7. 報表
 # ==========================================
-def build_report(sections: dict, tw_now: datetime.datetime) -> str:
-    is_est, msince = market_mode(tw_now)
+def build_report(sections: dict, tw_now: datetime.datetime,
+                 is_est: bool, early: bool, note: str) -> str:
     title = "盤中預估" if is_est else "盤後收盤"
-
-    if is_est and (msince - DATA_DELAY_MIN) < 15:
+    if early:
         title += "(開盤初期誤差大)"
+    title += note
     lines = [f"📊【{title}】{tw_now.strftime('%Y-%m-%d %H:%M')}", ""]
 
     blocks = [
@@ -305,45 +407,70 @@ def build_report(sections: dict, tw_now: datetime.datetime) -> str:
 
 
 # ==========================================
-# 7. 主程式
+# 8. 主程式
 # ==========================================
 def main():
-    tw_now = datetime.datetime.now(datetime.timezone.utc) + datetime.timedelta(hours=8)
-
     universe = fetch_universe() or fetch_top_stocks_fallback()
     if not universe:
-        msg = (f"⚠️【提醒】({tw_now.strftime('%Y-%m-%d %H:%M')})\n"
+        msg = (f"⚠️【提醒】({now_tw().strftime('%Y-%m-%d %H:%M')})\n"
                "無法取得股票池（可能是連線受限或 API 欄位變動）。")
         print(msg)
         send_line_push(msg)
         return
 
     items = list(universe.items())
-    print(f"共 {len(items)} 檔，分批下載 K 線...")
+    tickers = [f"{code}{info[1]}" for code, info in items]
     sections = {"low_surge": [], "spring": [], "fvg": [], "breakout": []}
 
-    for i in range(0, len(items), CHUNK_SIZE):
-        chunk = items[i:i + CHUNK_SIZE]
-        tickers = [f"{code}{info[1]}" for code, info in chunk]
+    # (1) Yahoo 日 K: 只當作歷史資料 (均量、位階、型態)
+    t0 = time.time()
+    print(f"共 {len(tickers)} 檔，開始下載歷史 K 線 (threads={YF_THREADS})...")
+    try:
+        data = yf.download(tickers, period="1y", interval="1d", group_by="ticker",
+                           progress=False, threads=YF_THREADS, auto_adjust=False)
+    except Exception as e:
+        msg = f"⚠️【提醒】K 線下載失敗: {e}"
+        print(msg)
+        send_line_push(msg)
+        return
+    print(f"歷史 K 線下載耗時 {time.time() - t0:.0f} 秒")
+
+    # (2) 證交所即時行情: 放在最後抓，數字最新
+    realtime = fetch_realtime(items)
+    use_rt = bool(realtime)
+    tw_now = now_tw()
+    base_delay = 0 if use_rt else DATA_DELAY_MIN
+    note = "" if use_rt else "(即時行情失敗，改用Yahoo延遲資料)"
+
+    is_est, msince = market_mode(tw_now, base_delay)
+    if use_rt:   # 平日但國定假日休市時，即時行情的日期不會是今天
+        today_str = tw_now.strftime("%Y%m%d")
+        is_est = is_est and any(v["date"] == today_str for v in realtime.values())
+    early = is_est and (msince - base_delay) < 15
+
+    ok = 0
+    for (code, (name, _)), ticker in zip(items, tickers):
         try:
-            data = yf.download(tickers, period="1y", interval="1d", group_by="ticker",
-                               progress=False, threads=True, auto_adjust=False)
+            df = extract_df(data, ticker)
+            if df is None or len(df) < 60:
+                continue
+            rt = realtime.get(code)
+            if rt:
+                df = merge_today(df, rt)
+                delay = 0
+            else:
+                delay = DATA_DELAY_MIN
+            # 盤中卻沒有今天的 K 棒 (停牌/尚未成交) -> 略過，避免拿昨天資料充數
+            if is_est and df.index[-1].date() != tw_now.date():
+                continue
+            ok += 1
+            for key, ratio, line in scan_stock(code, name, df, tw_now, delay):
+                sections[key].append((ratio, line))
         except Exception as e:
-            print(f"第 {i // CHUNK_SIZE + 1} 批下載失敗: {e}")
-            continue
+            print(f"{ticker} 處理失敗: {e}")
+    print(f"完成掃描 {ok}/{len(tickers)} 檔，總耗時 {time.time() - t0:.0f} 秒")
 
-        for (code, (name, _)), ticker in zip(chunk, tickers):
-            try:
-                df = extract_df(data, ticker)
-                if df is None or len(df) < 60:
-                    continue
-                for key, ratio, line in scan_stock(code, name, df, tw_now):
-                    sections[key].append((ratio, line))
-            except Exception as e:
-                print(f"{ticker} 處理失敗: {e}")
-        time.sleep(1)
-
-    report = build_report(sections, tw_now)
+    report = build_report(sections, tw_now, is_est, early, note)
     print(report)
     send_line_push(report)
 
