@@ -229,7 +229,9 @@ def scan_stock(code: str, name: str, df: pd.DataFrame, tw_now: datetime.datetime
     pos = (close - lo) / (hi - lo) if hi > lo else 0.5      # 52 週區間位階
     ma60 = float(df['Close'].iloc[-60:].mean())
 
-    info = f"• {code} {name} 位階{pos * 100:.0f}% 🔥"
+    prev_vol = float(df['Volume'].iloc[-2])
+    ratio_1d = est_vol / prev_vol if prev_vol > 0 else 0.0   # 昨日量比
+    info = f"• {code} {name}   [位階{pos * 100:.0f}% / {ratio_1d:.1f}x]"
     out = []
 
     # (A) 低檔爆量轉強: 低位階 + 爆量 + 收紅且收在日內上半
@@ -276,11 +278,9 @@ def build_report(sections: dict, tw_now: datetime.datetime) -> str:
     is_est, msince = market_mode(tw_now)
     title = "盤中預估" if is_est else "盤後收盤"
 
-    lines = [f"📊【{title}・低檔爆量觀察】({tw_now.strftime('%Y-%m-%d %H:%M')})"]
     if is_est and (msince - DATA_DELAY_MIN) < 15:
-        lines.append("⚠️ 開盤初期，預估量誤差大，僅供參考")
-    lines.append(f"條件: 量≥5日均量x{SURGE_RATIO:g}｜低檔=52週位階≤{LOW_POS_MAX * 100:.0f}%")
-    lines.append("")
+        title += "(開盤初期誤差大)"
+    lines = [f"📊【{title}】{tw_now.strftime('%Y-%m-%d %H:%M')}", ""]
 
     blocks = [
         ("low_surge", "🎯 低檔爆量轉強"),
