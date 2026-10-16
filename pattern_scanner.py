@@ -1,5 +1,6 @@
 import os
 import time
+import pickle
 import datetime
 import requests
 import numpy as np
@@ -20,8 +21,9 @@ MIN_INTRADAY_STRENGTH = 0.5  # 收盤需在當日 (高-低) 區間的上半部
 MAX_PER_SECTION = 15         # 每個區塊最多列出幾檔
 SHOW_BREAKOUT = True         # 是否另外列出「高檔爆量突破」(僅參考)
 YF_THREADS = 20              # yfinance 同時下載的執行緒數 (被 Yahoo 限流就調低)
-MIS_BATCH = 100              # 證交所即時行情: 每次查詢檔數
-MIS_SLEEP = 0.6              # 每批查詢間隔秒數 (太密集會被證交所擋)
+MIS_BATCH = 150              # 證交所即時行情: 每次查詢檔數
+MIS_SLEEP = 0.8              # 每批查詢間隔秒數 (太密集會被證交所擋)
+CACHE_FILE = os.getenv("HISTORY_CACHE", "history_cache.pkl")  # 歷史 K 線當日快取
 
 HEADERS = {
     "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 "
@@ -339,7 +341,7 @@ def scan_stock(code: str, name: str, df: pd.DataFrame,
 
     prev_vol = float(df['Volume'].iloc[-2])
     ratio_1d = est_vol / prev_vol if prev_vol > 0 else 0.0   # 昨日量比
-    info = f"• {code} {name}   [位階{pos * 100:.0f}% / {ratio_1d:.1f}x]"
+    info = f"• {code} {name}   [{pos * 100:.0f}% / {ratio_1d:.1f}x]"
     out = []
 
     # (A) 低檔爆量轉強: 低位階 + 爆量 + 收紅且收在日內上半
@@ -382,6 +384,57 @@ def extract_df(data: pd.DataFrame, ticker: str):
         idx = idx.tz_localize(None)
     df.index = idx.normalize()          # 統一成「無時區的日期」，方便和即時行情合併
     return df
+
+
+# ==========================================
+# 6.5 歷史 K 線: Yahoo 下載 + 當日快取
+# ==========================================
+def download_history(tickers: list) -> dict:
+    """向 Yahoo 下載 1 年日 K，回傳 {ticker: DataFrame}。"""
+    try:
+        data = yf.download(tickers, period="1y", interval="1d", group_by="ticker",
+                           progress=False, threads=YF_THREADS, auto_adjust=False)
+    except Exception as e:
+        print(f"Yahoo 下載失敗: {e}")
+        return {}
+    out = {}
+    for t in tickers:
+        df = extract_df(data, t)
+        if df is not None and len(df) >= 60:
+            out[t] = df
+    return out
+
+
+def load_history(tickers: list, tw_now: datetime.datetime) -> dict:
+    """歷史日 K 一天內不會變，所以當天只下載一次；快取只存「今天以前」的 K 棒。"""
+    day = tw_now.strftime("%Y-%m-%d")
+    frames, failed = {}, set()
+    try:
+        if os.path.exists(CACHE_FILE):
+            with open(CACHE_FILE, "rb") as f:
+                obj = pickle.load(f)
+            if obj.get("day") == day:
+                frames, failed = obj["frames"], set(obj.get("failed", []))
+                print(f"讀取當日歷史快取: {len(frames)} 檔")
+    except Exception as e:
+        print(f"讀取快取失敗 (忽略): {e}")
+
+    missing = [t for t in tickers if t not in frames and t not in failed]
+    if missing:
+        print(f"需向 Yahoo 下載 {len(missing)} 檔 (threads={YF_THREADS})...")
+        new = download_history(missing)
+        today_ts = pd.Timestamp(day)
+        for t, df in new.items():
+            frames[t] = df[df.index < today_ts]
+        # 只有絕大多數都成功時，才把沒資料的記成「放棄」，避免被限流時整批被跳過
+        if len(new) >= 0.9 * len(missing):
+            failed |= set(missing) - set(new)
+        try:
+            with open(CACHE_FILE, "wb") as f:
+                pickle.dump({"day": day, "frames": frames, "failed": sorted(failed)}, f)
+        except Exception as e:
+            print(f"寫入快取失敗 (忽略): {e}")
+    return {t: df for t, df in frames.items() if t in set(tickers)}
 
 
 # ==========================================
@@ -433,27 +486,28 @@ def main():
     tickers = [f"{code}{info[1]}" for code, info in items]
     sections = {"low_surge": [], "spring": [], "fvg": [], "breakout": []}
 
-    # (1) Yahoo 日 K: 只當作歷史資料 (均量、位階、型態)
+    # (1) 歷史日 K: 優先讀當日快取，沒有才向 Yahoo 下載
     t0 = time.time()
-    print(f"共 {len(tickers)} 檔，開始下載歷史 K 線 (threads={YF_THREADS})...")
-    try:
-        data = yf.download(tickers, period="1y", interval="1d", group_by="ticker",
-                           progress=False, threads=YF_THREADS, auto_adjust=False)
-    except Exception as e:
-        msg = f"⚠️【提醒】K 線下載失敗: {e}"
+    frames = load_history(tickers, now_tw())
+    if not frames:
+        msg = "⚠️【提醒】歷史 K 線取得失敗。"
         print(msg)
         send_line_push(msg)
         return
-    print(f"歷史 K 線下載耗時 {time.time() - t0:.0f} 秒")
+    print(f"歷史 K 線準備完成 {len(frames)}/{len(tickers)} 檔，耗時 {time.time() - t0:.0f} 秒")
 
     # (2) 證交所即時行情: 放在最後抓，數字最新
     realtime = fetch_realtime(items)
     use_rt = bool(realtime)
     tw_now = now_tw()
+    market_started = tw_now.weekday() < 5 and (tw_now.hour * 60 + tw_now.minute) >= 9 * 60
+    if not use_rt and market_started:
+        # 開盤後卻拿不到即時行情: 改用 Yahoo (含今日、有延遲) 重新下載，不用快取
+        print("即時行情失敗，改用 Yahoo 延遲資料重新下載...")
+        frames = download_history(tickers) or frames
     base_delay = 0 if use_rt else DATA_DELAY_MIN
-    in_session, _ = market_mode(tw_now, 0)
-    # 開盤前/休市時即時行情本來就沒有今日成交資料，不算失敗；只有盤中才提示
-    note = "(即時行情失敗，改用Yahoo延遲資料)" if (in_session and not use_rt) else ""
+    # 開盤前/休市時即時行情本來就沒有今日成交資料，不算失敗；開盤後才提示
+    note = "(即時行情失敗，改用Yahoo延遲資料)" if (market_started and not use_rt) else ""
 
     is_est, msince = market_mode(tw_now, base_delay)
     if use_rt:   # 平日但國定假日休市時，即時行情的日期不會是今天
@@ -464,8 +518,8 @@ def main():
     ok = 0
     for (code, (name, _)), ticker in zip(items, tickers):
         try:
-            df = extract_df(data, ticker)
-            if df is None or len(df) < 60:
+            df = frames.get(ticker)
+            if df is None:
                 continue
             rt = realtime.get(code)
             if rt:
