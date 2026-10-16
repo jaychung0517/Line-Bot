@@ -22,6 +22,16 @@ jobs:
           python -m pip install --upgrade pip
           pip install -r requirements.txt
 
+      - name: Taiwan date
+        id: d
+        run: echo "day=$(TZ=Asia/Taipei date +%F)" >> $GITHUB_OUTPUT
+
+      - name: History cache
+        uses: actions/cache@v4
+        with:
+          path: history_cache.pkl
+          key: hist-${{ steps.d.outputs.day }}
+
       - name: Run Pattern Scanner
         env:
           LINE_CHANNEL_ACCESS_TOKEN: ${{ secrets.LINE_CHANNEL_ACCESS_TOKEN }}
