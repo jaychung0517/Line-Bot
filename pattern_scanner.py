@@ -13,7 +13,7 @@ import yfinance as yf
 DATA_DELAY_MIN = 20          # 僅在即時行情失敗、退回 Yahoo 延遲資料時使用
 MIN_PREV_VOL = 200_000       # 股票池預篩: 前一交易日成交量下限 (股)
 MIN_VOL_5MA = 1_000_000      # 5 日均量下限 (股) = 1000 張
-SURGE_RATIO = 2.0            # 爆量定義: 預估量 >= 5 日均量 x 倍數
+SURGE_RATIO = 2.0            # 爆量定義: 預估量(盤後為實際量)對昨量/5日均量/60日均量，任一項 >= 此倍數
 LOW_POS_MAX = 0.35           # 低檔定義: 52 週區間位階 <= 35% (0=最低, 1=最高)
 LOW_MA60_TOL = 1.05          # 低檔定義: 收盤 <= 60MA x 1.05
 PATTERN_POS_MAX = 0.5        # 破底翻 / FVG 要求的位階上限
@@ -325,8 +325,13 @@ def scan_stock(code: str, name: str, df: pd.DataFrame,
         return []
 
     est_vol = estimate_volume(df, tw_now, delay)
-    ratio5 = est_vol / vol5
-    if ratio5 < SURGE_RATIO:          # 沒爆量直接排除
+    prev_vol = float(df['Volume'].iloc[-2])
+    vol60 = float(df['Volume'].iloc[-61:-1].mean())
+    ratio_1d = est_vol / prev_vol if prev_vol > 0 else 0.0   # 對昨量
+    ratio5 = est_vol / vol5                                   # 對 5 日均量
+    ratio60 = est_vol / vol60 if vol60 > 0 else 0.0           # 對 60 日均量
+    rank = max(ratio_1d, ratio5, ratio60)                     # 排序用: 三項中最大的倍數
+    if rank < SURGE_RATIO:            # 三項都沒到門檻 = 沒爆量，直接排除
         return []
 
     last = df.iloc[-1]
@@ -339,28 +344,26 @@ def scan_stock(code: str, name: str, df: pd.DataFrame,
     pos = (close - lo) / (hi - lo) if hi > lo else 0.5      # 52 週區間位階
     ma60 = float(df['Close'].iloc[-60:].mean())
 
-    prev_vol = float(df['Volume'].iloc[-2])
-    ratio_1d = est_vol / prev_vol if prev_vol > 0 else 0.0   # 昨日量比
     info = f"• {code} {name}   [{pos * 100:.0f}% / {ratio_1d:.1f}x]"
     out = []
 
     # (A) 低檔爆量轉強: 低位階 + 爆量 + 收紅且收在日內上半
     is_up = close > open_ and close > prev_close and strength >= MIN_INTRADAY_STRENGTH
     if pos <= LOW_POS_MAX and close <= ma60 * LOW_MA60_TOL and is_up:
-        out.append(("low_surge", ratio5, info))
+        out.append(("low_surge", rank, info))
 
     # (B) 低檔型態 + 爆量
     if pos <= PATTERN_POS_MAX:
         if check_spring(df):
-            out.append(("spring", ratio5, info))
+            out.append(("spring", rank, info))
         elif check_fvg(df):
-            out.append(("fvg", ratio5, info))
+            out.append(("fvg", rank, info))
 
     # (C) 高檔爆量突破 (僅參考)
     if SHOW_BREAKOUT:
         is_20d, is_52w = check_breakout(df)
         if is_52w or is_20d:
-            out.append(("breakout", ratio5, info))
+            out.append(("breakout", rank, info))
 
     return out
 
