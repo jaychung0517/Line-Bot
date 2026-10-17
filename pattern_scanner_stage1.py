@@ -24,7 +24,8 @@ YF_THREADS = 20              # yfinance 同時下載的執行緒數 (被 Yahoo �
 MIS_BATCH = 150              # 證交所即時行情: 每次查詢檔數
 MIS_SLEEP = 0.8              # 每批查詢間隔秒數 (太密集會被證交所擋)
 CACHE_FILE = os.getenv("HISTORY_CACHE", "history_cache.pkl")  # 歷史 K 線當日快取
-CACHE_VERSION = 2
+CACHE_VERSION = 3
+CACHE_MIN_BARS = 252  # 52 週位階至少需要約 252 個交易日
 UNIVERSE_SOURCE_STATUS = {}
 
 HEADERS = {
@@ -422,10 +423,12 @@ def extract_df(data: pd.DataFrame, ticker: str):
 # ==========================================
 # 6.5 歷史 K 線: Yahoo 下載 + 當日快取
 # ==========================================
-def download_history(tickers: list) -> dict:
-    """向 Yahoo 下載 1 年日 K，回傳 {ticker: DataFrame}。"""
+def download_history(tickers: list, period: str = "2y") -> dict:
+    """向 Yahoo 下載指定期間日 K，回傳 {ticker: DataFrame}。"""
+    if not tickers:
+        return {}
     try:
-        data = yf.download(tickers, period="2y", interval="1d", group_by="ticker",
+        data = yf.download(tickers, period=period, interval="1d", group_by="ticker",
                            progress=False, threads=YF_THREADS, auto_adjust=False)
     except Exception as e:
         print(f"Yahoo 下載失敗: {e}")
@@ -439,38 +442,80 @@ def download_history(tickers: list) -> dict:
 
 
 def load_history(tickers: list, tw_now: datetime.datetime) -> dict:
-    """歷史日 K 一天內不會變，所以當天只下載一次；快取只存「今天以前」的 K 棒。"""
+    """跨交易日重用快取；新交易日只更新最近 10 天，只有缺資料/資料不足才下載 2 年。"""
     day = tw_now.strftime("%Y-%m-%d")
+    today_ts = pd.Timestamp(day)
+    wanted = set(tickers)
     frames, failed = {}, set()
+    cache_day = None
+
+    # 不因 cache version 不同就整批丟棄；先驗證資料結構與每檔資料長度。
     try:
         if os.path.exists(CACHE_FILE):
             with open(CACHE_FILE, "rb") as f:
                 obj = pickle.load(f)
-            if obj.get("day") == day and obj.get("version") == CACHE_VERSION:
-                frames, failed = obj["frames"], set(obj.get("failed", []))
-                print(f"讀取當日歷史快取: {len(frames)} 檔")
-            elif obj.get("day") == day:
-                print("快取版本過舊，重新下載歷史 K 線。")
+            if isinstance(obj, dict) and isinstance(obj.get("frames"), dict):
+                cache_day = obj.get("day")
+                failed = set(obj.get("failed", []))
+                for ticker, df in obj["frames"].items():
+                    if ticker not in wanted or not isinstance(df, pd.DataFrame) or df.empty:
+                        continue
+                    try:
+                        clean = extract_df(df, ticker)
+                        if clean is None:
+                            continue
+                        clean = clean[clean.index < today_ts]
+                        clean = clean[~clean.index.duplicated(keep="last")].sort_index()
+                        if not clean.empty:
+                            frames[ticker] = clean
+                    except Exception:
+                        continue
+                print(f"讀取歷史快取: {len(frames)} 檔；快取日期={cache_day or '舊版'}；版本={obj.get('version', '舊版')}")
     except Exception as e:
-        print(f"讀取快取失敗 (忽略): {e}")
+        print(f"讀取快取失敗 (忽略並重建): {e}")
+        frames, failed, cache_day = {}, set(), None
 
-    missing = [t for t in tickers if t not in frames and t not in failed]
+    # 快取跨到新日期時，只下載最近 10 天並合併，避免每次重抓 2 年。
+    if frames and cache_day != day:
+        refresh_tickers = [t for t in tickers if t in frames]
+        print(f"更新 {len(refresh_tickers)} 檔股票最近 10 天資料...")
+        recent = download_history(refresh_tickers, period="10d")
+        for ticker, fresh_df in recent.items():
+            old_df = frames.get(ticker)
+            if old_df is None:
+                frames[ticker] = fresh_df[fresh_df.index < today_ts]
+            else:
+                merged = pd.concat([old_df, fresh_df])
+                merged = merged[~merged.index.duplicated(keep="last")].sort_index()
+                frames[ticker] = merged[merged.index < today_ts]
+
+    # 新股票、舊快取、資料列數不足的股票才下載 2 年完整歷史資料。
+    missing = [t for t in tickers if t not in frames or len(frames[t]) < CACHE_MIN_BARS]
     if missing:
-        print(f"需向 Yahoo 下載 {len(missing)} 檔 (threads={YF_THREADS})...")
-        new = download_history(missing)
-        today_ts = pd.Timestamp(day)
-        for t, df in new.items():
-            frames[t] = df[df.index < today_ts]
-        # 只有絕大多數都成功時，才把沒資料的記成「放棄」，避免被限流時整批被跳過
-        if len(new) >= 0.9 * len(missing):
-            failed |= set(missing) - set(new)
-        try:
-            with open(CACHE_FILE, "wb") as f:
-                pickle.dump({"day": day, "version": CACHE_VERSION,
-                             "frames": frames, "failed": sorted(failed)}, f)
-        except Exception as e:
-            print(f"寫入快取失敗 (忽略): {e}")
-    return {t: df for t, df in frames.items() if t in set(tickers)}
+        print(f"需完整下載 {len(missing)} 檔歷史 K 線 (threads={YF_THREADS})...")
+        full = download_history(missing, period="2y")
+        for ticker, fresh_df in full.items():
+            clean = fresh_df[fresh_df.index < today_ts]
+            old_df = frames.get(ticker)
+            if old_df is not None and len(old_df) > len(clean):
+                merged = pd.concat([old_df, clean])
+                clean = merged[~merged.index.duplicated(keep="last")].sort_index()
+                clean = clean[clean.index < today_ts]
+            frames[ticker] = clean
+        if len(full) >= 0.9 * len(missing):
+            failed |= set(missing) - set(full)
+
+    # 每次寫入完整可用資料；不要將當日未完成 K 棒存進歷史快取。
+    try:
+        with open(CACHE_FILE, "wb") as f:
+            pickle.dump({"day": day, "version": CACHE_VERSION,
+                         "frames": frames, "failed": sorted(failed)}, f,
+                        protocol=pickle.HIGHEST_PROTOCOL)
+        print(f"歷史快取已更新: {len(frames)} 檔")
+    except Exception as e:
+        print(f"寫入快取失敗 (忽略): {e}")
+
+    return {t: df for t, df in frames.items() if t in wanted and len(df) >= 61}
 
 
 # ==========================================
@@ -512,6 +557,13 @@ def build_report(sections: dict, tw_now: datetime.datetime,
 # ==========================================
 def main():
     tw_now = now_tw()
+
+    # 週六、週日必定休市：在任何股票池、Yahoo、MIS API 呼叫前直接結束。
+    # 不推播空白選股結果，避免排程週末反覆通知。
+    if tw_now.weekday() >= 5:
+        print(f"台股週末休市（{tw_now.strftime('%Y-%m-%d %A %H:%M')}），略過掃描；未下載股票資料。")
+        return
+
     universe = fetch_universe()
 
     # 上市或上櫃來源任一失敗，不把部分市場結果當成全市場掃描。
@@ -564,7 +616,7 @@ def main():
 
     if not today_rt:
         print("MIS 未取得今日日期行情，嘗試刷新 Yahoo 日 K...")
-        fresh = download_history(tickers)
+        fresh = download_history(tickers, period="5d")
         today_ts = pd.Timestamp(tw_now.strftime("%Y-%m-%d"))
         for ticker, fresh_df in fresh.items():
             today_rows = fresh_df[fresh_df.index == today_ts]
