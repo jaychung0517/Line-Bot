@@ -1,4 +1,4 @@
-name: Run Stock Scanner
+name: Run Stock Scanner Test
 
 on:
   repository_dispatch:
