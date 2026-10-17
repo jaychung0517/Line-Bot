@@ -1,5 +1,9 @@
 name: Run Stock Scanner Test
 
+
+restore-keys: |
+  hist-
+
 on:
   repository_dispatch:
     types: [test-scanner] # 接收外部 webhook 觸發
