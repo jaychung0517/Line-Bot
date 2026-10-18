@@ -2,6 +2,7 @@ import os
 import time
 import pickle
 import datetime
+from pathlib import Path
 import requests
 import numpy as np
 import pandas as pd
@@ -26,6 +27,8 @@ MIS_SLEEP = 0.8              # 每批查詢間隔秒數 (太密集會被證交�
 CACHE_FILE = os.getenv("HISTORY_CACHE", "history_cache.pkl")  # 歷史 K 線當日快取
 CACHE_VERSION = 3
 CACHE_MIN_BARS = 252  # 52 週位階至少需要約 252 個交易日
+CLOSED_NOTICE_FILE = os.getenv("CLOSED_NOTICE_FILE", "closed_notice_date.txt")
+TWSE_HOLIDAY_URL = "https://www.twse.com.tw/rwd/zh/holidaySchedule/holidaySchedule"
 UNIVERSE_SOURCE_STATUS = {}
 
 HEADERS = {
@@ -60,24 +63,98 @@ def split_message(text: str, limit: int = 4500) -> list:
     return parts
 
 
-def send_line_push(message: str):
+def send_line_push(message: str) -> bool:
+    """發送 LINE 訊息；只有所有分段都成功時才回傳 True。"""
     if not LINE_ACCESS_TOKEN or not LINE_USER_ID:
         print("[警告] LINE 密鑰未設定，略過推播。請檢查 GitHub Secrets！")
-        return
+        return False
     url = "https://api.line.me/v2/bot/message/push"
     headers = {
         "Authorization": f"Bearer {LINE_ACCESS_TOKEN}",
         "Content-Type": "application/json",
     }
+    all_ok = True
     for part in split_message(message):
         payload = {"to": LINE_USER_ID, "messages": [{"type": "text", "text": part}]}
         try:
             res = requests.post(url, headers=headers, json=payload, timeout=15)
             print("LINE 推播回應碼:", res.status_code)
             if res.status_code != 200:
+                all_ok = False
                 print("LINE 錯誤訊息:", res.text)
         except Exception as e:
+            all_ok = False
             print(f"LINE 推播發送失敗: {e}")
+    return all_ok
+
+
+def get_market_closure_reason(tw_now: datetime.datetime):
+    """回傳今日休市原因；先判斷週末，平日查 TWSE 官方年度休市表。
+
+    若官方日曆暫時無法取得，回傳 None，避免把 API 故障誤認為休市。
+    """
+    if tw_now.weekday() >= 5:
+        return "週末休市"
+
+    year = tw_now.year
+    params = {"response": "json", "_": str(int(time.time()))}
+    try:
+        res = requests.get(TWSE_HOLIDAY_URL, params=params, headers=HEADERS, timeout=12)
+        res.raise_for_status()
+        obj = res.json()
+        if str(obj.get("stat", "")).lower() not in ("ok", "success"):
+            raise ValueError(f"官方休市日曆狀態異常：{obj.get('stat')}")
+        rows = obj.get("data", [])
+        today = tw_now.strftime("%Y-%m-%d")
+        for row in rows:
+            if not isinstance(row, (list, tuple)) or len(row) < 3:
+                continue
+            date_text, name, description = (str(row[0]), str(row[1]), str(row[2]))
+            if date_text != today:
+                continue
+            text_all = f"{name} {description}"
+            # 官方表可能列出「新年開始交易日」等資訊列，不能一概視為休市。
+            is_closed = (
+                "市場無交易" in text_all
+                or (("放假" in text_all or "補假" in text_all) and "開始交易" not in text_all and "最後交易" not in text_all and "補行上班" not in text_all)
+            )
+            if is_closed:
+                return name.strip() or description.strip() or "證交所公告休市"
+            return None
+        return None
+    except Exception as e:
+        print(f"無法取得 TWSE 官方休市日曆，將繼續正常行情檢查，避免誤判休市：{e}")
+        return None
+
+
+def notify_market_closed_once(tw_now: datetime.datetime, reason: str) -> bool:
+    """每天最多成功推播一次；推播失敗不寫入標記，允許下次重試。"""
+    today = tw_now.strftime("%Y-%m-%d")
+    try:
+        if os.path.exists(CLOSED_NOTICE_FILE):
+            saved_date = Path(CLOSED_NOTICE_FILE).read_text(encoding="utf-8").strip()
+            if saved_date == today:
+                print(f"今日休市通知已成功推播過（{today}），本次不重複通知。")
+                return True
+    except Exception as e:
+        print(f"讀取休市通知紀錄失敗，將嘗試推播：{e}")
+
+    message = (
+        f"📅【台股今日休市】{today}\n"
+        f"原因：{reason}\n"
+        "已略過選股掃描，未下載股票資料。"
+    )
+    print(message)
+    if not send_line_push(message):
+        print("休市通知推播未成功；不寫入日期標記，下次執行可重試。")
+        return False
+    try:
+        Path(CLOSED_NOTICE_FILE).write_text(today, encoding="utf-8")
+        print(f"已記錄今日休市通知成功：{today}")
+    except Exception as e:
+        # 若標記無法保存，下一次執行可能重複推播；日誌會明確指出。
+        print(f"[警告] LINE 已推播，但無法保存休市通知日期：{e}")
+    return True
 
 
 # ==========================================
@@ -558,10 +635,12 @@ def build_report(sections: dict, tw_now: datetime.datetime,
 def main():
     tw_now = now_tw()
 
-    # 週六、週日必定休市：在任何股票池、Yahoo、MIS API 呼叫前直接結束。
-    # 不推播空白選股結果，避免排程週末反覆通知。
-    if tw_now.weekday() >= 5:
-        print(f"台股週末休市（{tw_now.strftime('%Y-%m-%d %A %H:%M')}），略過掃描；未下載股票資料。")
+    # 週末直接判斷；平日則先查 TWSE 官方年度休市表。
+    # 若確認休市，每天最多成功推播一次，並在下載股票資料前結束。
+    closure_reason = get_market_closure_reason(tw_now)
+    if closure_reason:
+        print(f"台股休市（{tw_now.strftime('%Y-%m-%d %A %H:%M')}）：{closure_reason}；略過掃描。")
+        notify_market_closed_once(tw_now, closure_reason)
         return
 
     universe = fetch_universe()
