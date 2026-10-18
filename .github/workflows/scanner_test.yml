@@ -1,13 +1,10 @@
+
 name: Run Stock Scanner Test
-
-
-restore-keys: |
-  hist-
 
 on:
   repository_dispatch:
-    types: [test-scanner] # 接收外部 webhook 觸發
-  workflow_dispatch:          # 支援手動在網頁上點擊測試
+    types: [test-scanner]
+  workflow_dispatch:
 
 jobs:
   scan:
@@ -28,13 +25,15 @@ jobs:
 
       - name: Taiwan date
         id: d
-        run: echo "day=$(TZ=Asia/Taipei date +%F)" >> $GITHUB_OUTPUT
+        run: echo "day=$(TZ=Asia/Taipei date +%F)" >> "$GITHUB_OUTPUT"
 
       - name: History cache
         uses: actions/cache@v4
         with:
           path: history_cache.pkl
-          key: hist-${{ steps.d.outputs.day }}
+          key: hist-v2-${{ steps.d.outputs.day }}
+          restore-keys: |
+            hist-v2-
 
       - name: Run Pattern Scanner
         env:
