@@ -40,8 +40,23 @@ jobs:
           path: closed_notice_date.txt
           key: closed-notice-${{ steps.d.outputs.day }}
 
+      - name: Restore stock pool cache
+        uses: actions/cache/restore@v4
+        with:
+          path: stock_pool_cache.json
+          key: stock-pool-v1-${{ github.run_id }}-${{ github.run_attempt }}
+          restore-keys: |
+            stock-pool-v1-
+
       - name: Run Pattern Scanner
         env:
           LINE_CHANNEL_ACCESS_TOKEN: ${{ secrets.LINE_CHANNEL_ACCESS_TOKEN }}
           LINE_USER_ID: ${{ secrets.LINE_USER_ID }}
         run: python pattern_scanner_stage1_optimized.py
+
+      - name: Save latest successful stock pool cache
+        if: always() && hashFiles('stock_pool_cache.json') != ''
+        uses: actions/cache/save@v4
+        with:
+          path: stock_pool_cache.json
+          key: stock-pool-v1-${{ github.run_id }}-${{ github.run_attempt }}
