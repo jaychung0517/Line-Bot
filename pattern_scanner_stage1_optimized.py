@@ -2,6 +2,7 @@ import os
 import time
 import pickle
 import datetime
+import json
 from pathlib import Path
 import requests
 import numpy as np
@@ -30,6 +31,8 @@ CACHE_MIN_BARS = 252  # 52 週位階至少需要約 252 個交易日
 CLOSED_NOTICE_FILE = os.getenv("CLOSED_NOTICE_FILE", "closed_notice_date.txt")
 TWSE_HOLIDAY_URL = "https://www.twse.com.tw/rwd/zh/holidaySchedule/holidaySchedule"
 UNIVERSE_SOURCE_STATUS = {}
+STOCK_POOL_CACHE_FILE = os.getenv("STOCK_POOL_CACHE_FILE", "stock_pool_cache.json")
+UNIVERSE_NOTE = ""
 
 HEADERS = {
     "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 "
@@ -180,11 +183,89 @@ def _valid_code(code: str) -> bool:
     return len(code) == 4 and code.isdigit() and not code.startswith(("00", "91"))
 
 
+def _load_stock_pool_cache() -> dict:
+    """讀取跨執行保留的股票池快取；損壞或不存在時回傳空字典。"""
+    try:
+        with open(STOCK_POOL_CACHE_FILE, "r", encoding="utf-8") as f:
+            obj = json.load(f)
+        return obj if isinstance(obj, dict) else {}
+    except FileNotFoundError:
+        return {}
+    except Exception as e:
+        print(f"讀取股票池快取失敗（忽略）：{e}")
+        return {}
+
+
+def _save_stock_pool_cache(cache: dict) -> None:
+    """原子寫入股票池快取，避免執行中斷留下半份 JSON。"""
+    tmp = f"{STOCK_POOL_CACHE_FILE}.tmp"
+    with open(tmp, "w", encoding="utf-8") as f:
+        json.dump(cache, f, ensure_ascii=False)
+    os.replace(tmp, STOCK_POOL_CACHE_FILE)
+
+
+def _request_stock_pool(source_name: str, url: str):
+    """最多請求 3 次；只對網路/逾時與 HTTP 5xx 重試，等待 2、4 秒。"""
+    for attempt in range(1, 4):
+        try:
+            res = requests.get(url, headers=HEADERS, timeout=20)
+            if 500 <= res.status_code <= 599:
+                raise requests.exceptions.HTTPError(
+                    f"HTTP {res.status_code}（伺服器錯誤）", response=res
+                )
+            res.raise_for_status()
+            rows = res.json()
+            if not isinstance(rows, list) or not rows:
+                raise ValueError("回傳格式非預期或資料為空；不屬於可重試的網路錯誤")
+            return rows
+        except (requests.exceptions.ConnectionError,
+                requests.exceptions.Timeout,
+                requests.exceptions.ChunkedEncodingError) as e:
+            retryable, error = True, e
+        except requests.exceptions.HTTPError as e:
+            retryable = bool(e.response is not None and 500 <= e.response.status_code <= 599)
+            error = e
+        except Exception as e:
+            retryable, error = False, e
+
+        if not retryable or attempt >= 3:
+            print(f"{source_name} 第 {attempt}/3 次請求失敗：{error}")
+            raise error
+        wait_seconds = (2, 4)[attempt - 1]
+        print(f"{source_name} 第 {attempt}/3 次請求失敗：{error}；{wait_seconds} 秒後重試")
+        time.sleep(wait_seconds)
+    raise RuntimeError(f"{source_name} 股票池請求失敗")
+
+
+def _parse_stock_pool(rows: list, source_name: str, suffix: str,
+                      ck: tuple, nk: tuple, vk: tuple) -> dict:
+    """驗證並整理股票池；保留原本前一日成交量預篩條件。"""
+    parsed_rows = 0
+    stocks = {}
+    for r in rows:
+        if not isinstance(r, dict):
+            continue
+        code = str(_pick(r, *ck) or "").strip()
+        if not _valid_code(code):
+            continue
+        parsed_rows += 1
+        name = str(_pick(r, *nk) or code).strip()
+        volume = _pick(r, *vk)
+        if volume is not None and _to_float(volume) < MIN_PREV_VOL:
+            continue
+        stocks[code] = {"name": name, "suffix": suffix}
+    if parsed_rows == 0:
+        raise ValueError(f"{source_name} API 有回應，但找不到可辨識的股票代號欄位")
+    return stocks
+
+
 def fetch_universe() -> dict:
-    """回傳 {代號: (名稱, Yahoo 後綴)}，並記錄上市/上櫃來源是否完整成功。"""
-    global UNIVERSE_SOURCE_STATUS
+    """抓取上市/上櫃股票池；TPEx 失敗時優先使用最近一次成功快取。"""
+    global UNIVERSE_SOURCE_STATUS, UNIVERSE_NOTE
     universe = {}
     UNIVERSE_SOURCE_STATUS = {}
+    UNIVERSE_NOTE = ""
+    cache = _load_stock_pool_cache()
     sources = [
         ("TWSE", "https://openapi.twse.com.tw/v1/exchangeReport/STOCK_DAY_ALL", ".TW",
          ("Code", "證券代號"), ("Name", "證券名稱"), ("TradeVolume", "成交股數")),
@@ -192,33 +273,46 @@ def fetch_universe() -> dict:
          ("SecuritiesCompanyCode", "Code"), ("CompanyName", "Name"),
          ("TradingShares", "TradeVolume")),
     ]
+    today = now_tw().strftime("%Y-%m-%d")
+
     for source_name, url, suffix, ck, nk, vk in sources:
-        count = 0
         try:
-            res = requests.get(url, headers=HEADERS, timeout=20)
-            res.raise_for_status()
-            rows = res.json()
-            if not isinstance(rows, list) or not rows:
-                raise ValueError("回傳格式非預期或資料為空")
-            parsed_rows = 0
-            for r in rows:
-                code = str(_pick(r, *ck) or "").strip()
-                if not _valid_code(code):
-                    continue
-                parsed_rows += 1
-                name = str(_pick(r, *nk) or code).strip()
-                v = _pick(r, *vk)
-                if v is not None and _to_float(v) < MIN_PREV_VOL:
-                    continue
-                universe[code] = (name, suffix)
-                count += 1
-            if parsed_rows == 0:
-                raise ValueError("API 有回應，但找不到可辨識的股票代號欄位")
+            rows = _request_stock_pool(source_name, url)
+            stocks = _parse_stock_pool(rows, source_name, suffix, ck, nk, vk)
+            if not stocks:
+                raise ValueError(f"{source_name} 驗證後股票名單為空")
+            cache[source_name] = {"date": today, "stocks": stocks}
+            try:
+                _save_stock_pool_cache(cache)
+                print(f"{source_name} 股票池快取已更新：{today}，{len(stocks)} 檔")
+            except Exception as cache_error:
+                print(f"[警告] {source_name} 股票池成功，但快取寫入失敗：{cache_error}")
+            for code, info in stocks.items():
+                universe[code] = (info["name"], info["suffix"])
             UNIVERSE_SOURCE_STATUS[source_name] = True
+            print(f"{source_name} {suffix} 股票池：{len(stocks)} 檔；來源成功=True")
         except Exception as e:
             UNIVERSE_SOURCE_STATUS[source_name] = False
-            print(f"取得股票池失敗 ({source_name}, {url}): {e}")
-        print(f"{source_name} {suffix} 股票池: {count} 檔；來源成功={UNIVERSE_SOURCE_STATUS.get(source_name, False)}")
+            print(f"取得股票池失敗 ({source_name}, {url})：{e}")
+            if source_name == "TPEx":
+                cached = cache.get("TPEx", {})
+                cached_stocks = cached.get("stocks", {}) if isinstance(cached, dict) else {}
+                cached_date = str(cached.get("date", "未知日期")) if isinstance(cached, dict) else "未知日期"
+                restored = 0
+                if isinstance(cached_stocks, dict):
+                    for code, info in cached_stocks.items():
+                        if not _valid_code(str(code)) or not isinstance(info, dict):
+                            continue
+                        if str(info.get("suffix") or ".TWO") != ".TWO":
+                            continue
+                        universe[str(code)] = (str(info.get("name") or code), ".TWO")
+                        restored += 1
+                if restored:
+                    UNIVERSE_NOTE = f"⚠️ 上櫃名單使用快取：{cached_date}"
+                    print(f"TPEx 改用最近成功快取：{cached_date}，{restored} 檔")
+                else:
+                    UNIVERSE_NOTE = "⚠️ 本次僅掃描上市：上櫃資料取得失敗，且沒有可用快取"
+            print(f"{source_name} {suffix} 股票池來源成功={UNIVERSE_SOURCE_STATUS.get(source_name, False)}")
     return universe
 
 def fetch_top_stocks_fallback() -> dict:
@@ -645,17 +739,19 @@ def main():
 
     universe = fetch_universe()
 
-    # 上市或上櫃來源任一失敗，不把部分市場結果當成全市場掃描。
-    if not universe or not all(UNIVERSE_SOURCE_STATUS.get(k, False) for k in ("TWSE", "TPEx")):
-        failed_sources = [k for k in ("TWSE", "TPEx") if not UNIVERSE_SOURCE_STATUS.get(k, False)]
+    # TWSE 仍是必要來源；TPEx 失敗時採方案 B：上市照常掃描。
+    if not UNIVERSE_SOURCE_STATUS.get("TWSE", False) or not any(
+        suffix == ".TW" for _, suffix in universe.values()
+    ):
         msg = (
-            f"⚠️【掃描中止】({tw_now.strftime('%Y-%m-%d %H:%M')})\\n"
-            f"股票池來源不完整：{', '.join(failed_sources) or '無可用股票'}。\\n"
-            "本次不產生選股結果，避免把部分市場誤當成全市場。"
+            f"⚠️【掃描中止】({tw_now.strftime('%Y-%m-%d %H:%M')})\n"
+            "上市股票池取得失敗或名單無效；本次不產生選股結果。"
         )
         print(msg)
         send_line_push(msg)
         return
+    if UNIVERSE_NOTE:
+        print(UNIVERSE_NOTE)
 
     items = list(universe.items())
     tickers = [f"{code}{info[1]}" for code, info in items]
@@ -724,6 +820,9 @@ def main():
             return
     else:
         source_note = "(行情來源：證交所 MIS)"
+
+    if UNIVERSE_NOTE:
+        source_note = f"{source_note}；{UNIVERSE_NOTE}" if source_note else UNIVERSE_NOTE
 
     today_rows = dict(fallback_today)
     today_rows.update(today_rt)  # MIS 優先
