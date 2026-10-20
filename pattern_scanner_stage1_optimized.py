@@ -542,7 +542,7 @@ def scan_stock(code: str, name: str, df: pd.DataFrame,
     change_pct = ((close / prev_close) - 1) * 100 if prev_close > 0 else 0.0
     pos_text = f"{pos * 100:.0f}%" if pos is not None else "資料不足"
     info = (
-        f"• {code} {name}｜收盤 {close:.2f}｜漲跌 {change_pct:+.2f}%\\n"
+        f"• {code} {name}｜收盤 {close:.2f}｜漲跌 {change_pct:+.2f}%\n"
         f"  量比：昨量 {ratio_1d:.1f}x｜5日 {ratio5:.1f}x｜60日 {ratio60:.1f}x｜52週位階 {pos_text}"
     )
     out = []
@@ -776,18 +776,7 @@ def main():
     source_note = ""
     fallback_today = {}
 
-    # MIS 今日報價覆蓋率過低，可能是 API 部分失敗；不要用少量報價冒充完整掃描。
-    if today_rt:
-        min_required = min(len(items), max(10, int(np.ceil(len(items) * 0.25))))
-        if len(today_rt) < min_required:
-            msg = (
-                f"⚠️【掃描中止】({tw_now.strftime('%Y-%m-%d %H:%M')})\\n"
-                f"MIS 今日有效報價僅 {len(today_rt)}/{len(items)} 檔，低於最低覆蓋門檻 {min_required} 檔。\\n"
-                "可能是行情 API 部分失敗；本次不產生選股結果。"
-            )
-            print(msg)
-            send_line_push(msg)
-            return
+    # 不因整體覆蓋率低而中止；只掃描具備有效今日行情的個股，並在報告標示覆蓋率。
 
     if not today_rt:
         print("MIS 未取得今日日期行情，嘗試刷新 Yahoo 日 K...")
@@ -811,8 +800,8 @@ def main():
             source_note = "(行情來源：Yahoo 延遲資料)"
         else:
             msg = (
-                f"⚠️【掃描中止】({tw_now.strftime('%Y-%m-%d %H:%M')})\\n"
-                "MIS 未提供今日行情，Yahoo 也未取得今日 K 線。\\n"
+                f"⚠️【掃描中止】({tw_now.strftime('%Y-%m-%d %H:%M')})\n"
+                "MIS 未提供今日行情，Yahoo 也未取得今日 K 線。\n"
                 "可能是休市日或行情來源異常；不使用前一交易日資料冒充今日結果。"
             )
             print(msg)
@@ -820,6 +809,12 @@ def main():
             return
     else:
         source_note = "(行情來源：證交所 MIS)"
+
+    # 覆蓋率只反映取得有效今日行情的股票數，不作為整次掃描的中止門檻。
+    valid_today_count = len(set(today_rt) | set(fallback_today))
+    coverage_pct = (valid_today_count / len(items) * 100) if items else 0.0
+    coverage_note = f"行情覆蓋 {valid_today_count}/{len(items)} 檔（{coverage_pct:.1f}%）"
+    source_note = f"{source_note}｜{coverage_note}" if source_note else coverage_note
 
     if UNIVERSE_NOTE:
         source_note = f"{source_note}；{UNIVERSE_NOTE}" if source_note else UNIVERSE_NOTE
@@ -858,7 +853,7 @@ def main():
     )
     if ok == 0:
         msg = (
-            f"⚠️【掃描中止】({tw_now.strftime('%Y-%m-%d %H:%M')})\\n"
+            f"⚠️【掃描中止】({tw_now.strftime('%Y-%m-%d %H:%M')})\n"
             "沒有足夠有效的今日行情，未產生選股結果。"
         )
         print(msg)
