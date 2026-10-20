@@ -539,12 +539,9 @@ def scan_stock(code: str, name: str, df: pd.DataFrame,
         pos = (close - lo) / (hi - lo) if hi > lo else 0.5
     ma60 = float(df["Close"].iloc[-60:].mean())
 
-    change_pct = ((close / prev_close) - 1) * 100 if prev_close > 0 else 0.0
+    # LINE 恢復舊版簡潔格式：只顯示代號、名稱、52 週位階與昨量倍數。
     pos_text = f"{pos * 100:.0f}%" if pos is not None else "資料不足"
-    info = (
-        f"• {code} {name}｜收盤 {close:.2f}｜漲跌 {change_pct:+.2f}%\n"
-        f"  量比：昨量 {ratio_1d:.1f}x｜5日 {ratio5:.1f}x｜60日 {ratio60:.1f}x｜52週位階 {pos_text}"
-    )
+    info = f"• {code} {name}   [{pos_text} / {ratio_1d:.1f}x]"
     out = []
 
     # (A) 低檔爆量轉強: 低位階 + 爆量 + 收紅且收在日內上半
@@ -562,10 +559,8 @@ def scan_stock(code: str, name: str, df: pd.DataFrame,
     # (C) 高檔爆量突破 (僅參考)
     if SHOW_BREAKOUT:
         is_20d, is_52w = check_breakout(df)
-        if is_20d:
-            out.append(("breakout_20d", rank, info))
-        if is_52w:
-            out.append(("breakout_52w", rank, info))
+        if is_20d or is_52w:
+            out.append(("breakout", rank, info))
 
     return out
 
@@ -706,8 +701,7 @@ def build_report(sections: dict, tw_now: datetime.datetime,
         ("fvg", "🧲 低檔 FVG 回踩 + 爆量"),
     ]
     if SHOW_BREAKOUT:
-        blocks.append(("breakout_20d", "🚀 20 日高點突破 (僅參考)"))
-        blocks.append(("breakout_52w", "🏔️ 52 週新高 (僅參考)"))
+        blocks.append(("breakout", "🚀 高檔爆量突破 (僅參考)"))
 
     for key, title_text in blocks:
         items = sorted(sections[key], key=lambda x: x[0], reverse=True)
@@ -756,8 +750,7 @@ def main():
     items = list(universe.items())
     tickers = [f"{code}{info[1]}" for code, info in items]
     sections = {
-        "low_surge": [], "spring": [], "fvg": [],
-        "breakout_20d": [], "breakout_52w": [],
+        "low_surge": [], "spring": [], "fvg": [], "breakout": [],
     }
 
     t0 = time.time()
