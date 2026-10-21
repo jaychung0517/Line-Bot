@@ -48,6 +48,24 @@ jobs:
           restore-keys: |
             stock-pool-v1-
 
+      - name: Debug history cache
+        run: |
+          python - <<'EOF'
+          import os, pickle
+          f = "history_cache.pkl"
+          if not os.path.exists(f):
+              print("沒有快取檔")
+              raise SystemExit
+          obj = pickle.load(open(f, "rb"))
+          print("cache day:", obj.get("day"), "version:", obj.get("version"))
+          for t in ["6269.TW", "2330.TW"]:
+              df = obj["frames"].get(t)
+              if df is not None:
+                  print(t, "最後一根:", df.index[-1].date(),
+                        "收盤:", float(df["Close"].iloc[-1]), "筆數:", len(df))
+          EOF
+            
+
       - name: Run Pattern Scanner
         env:
           LINE_CHANNEL_ACCESS_TOKEN: ${{ secrets.LINE_CHANNEL_ACCESS_TOKEN }}
