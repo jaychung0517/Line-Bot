@@ -685,8 +685,10 @@ def scan_stock(code: str, name: str, df: pd.DataFrame,
     # 強勢創高條件：當日漲幅必須嚴格大於 2%。
     # 漲幅以當日價格相對前一交易日收盤價計算；盤中使用當下有效行情，
     # 盤後則使用正式收盤價，避免把下跌或漲幅不足的股票列入創高區。
-    daily_change = (close / prev_close - 1.0) if prev_close > 0 else float("-inf")
-    if has_surge and SHOW_BREAKOUT and daily_change > 0.02:
+    # 強勢創高：以當日收盤價相對前一交易日收盤價計算漲幅，
+    # 不使用盤中最高價；收盤未漲超過 2% 就不列入創高。
+    daily_close_change = (close / prev_close - 1.0) if prev_close > 0 else float("-inf")
+    if has_surge and SHOW_BREAKOUT and daily_close_change > 0.02:
         is_20d, is_52w = check_breakout(df)
         if is_20d or is_52w:
             out.append(("breakout", rank, info))
