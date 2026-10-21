@@ -497,6 +497,137 @@ def check_breakout(df: pd.DataFrame) -> tuple:
 
 
 # ==========================================
+# 5B. CRT + TBS：兩種 CRT 區間，形成後 3 個交易日內尋找掃流動性
+# ==========================================
+CRT_TBS_ENABLED = True
+CRT_TBS_VALID_DAYS = 3
+
+
+def _single_day_long_black(bar: pd.Series) -> bool:
+    """單日長黑 CRT：開收跌幅 >5%，實體大於上下影線，且下影線 <= 實體 10%。"""
+    o, h, l, c = (float(bar[k]) for k in ("Open", "High", "Low", "Close"))
+    if o <= 0 or not (o > c):
+        return False
+    body = o - c
+    upper = max(0.0, h - o)
+    lower = max(0.0, c - l)
+    return (
+        (body / o) > 0.05
+        and body > upper
+        and body > lower
+        and lower <= body * 0.10
+    )
+
+
+def _five_day_merged_crt(window: pd.DataFrame) -> bool:
+    """五根已完成日 K 的合併下跌 CRT；不要求每天收黑。"""
+    if len(window) != 5:
+        return False
+    first_open = float(window.iloc[0]["Open"])
+    fifth_close = float(window.iloc[-1]["Close"])
+    max_high = float(window["High"].max())
+    min_low = float(window["Low"].min())
+    if max_high <= 0:
+        return False
+    width_pct = (max_high - min_low) / max_high
+    return first_open > fifth_close and width_pct >= 0.05
+
+
+def check_crt_tbs(df: pd.DataFrame, rank: float, est_vol: float) -> list:
+    """
+    只用今天之前已完成的日 K 建立 CRT 區間。
+    今天的 TBS 必須先跌破 CRT low，再收復 CRT low；收盤確認還需收紅。
+    每個候選區間形成後只在第 1–3 個交易日有效，不把今天納入 CRT 區間。
+    """
+    if not CRT_TBS_ENABLED or df is None or len(df) < 7:
+        return []
+
+    df = df.sort_index()
+    today = df.iloc[-1]
+    today_low = float(today["Low"])
+    today_high = float(today["High"])
+    today_open = float(today["Open"])
+    today_close = float(today["Close"])
+    today_volume = max(0.0, float(today["Volume"]))
+    prev_close = float(df.iloc[-2]["Close"])
+    intraday = bool(today_close > 0 and today_low > 0)
+
+    # 必須有掃低與收復；盤中 provisional 用當下價格，盤後則要求正式收紅。
+    out = []
+    # formed_offset=1,2,3 表示 CRT 區間分別在 1、2、3 個交易日前完成。
+    for formed_offset in (1, 2, 3):
+        formed_idx = len(df) - 1 - formed_offset
+        if formed_idx < 4:
+            continue
+        formation_bar = df.iloc[formed_idx]
+        following_days = formed_offset
+        if following_days > CRT_TBS_VALID_DAYS:
+            continue
+
+        zones = []
+        if _single_day_long_black(formation_bar):
+            zones.append((
+                "crt_single",
+                float(formation_bar["High"]),
+                float(formation_bar["Low"]),
+                2.0,  # 單日長黑 CRT 品質基礎分
+                "單日長黑",
+            ))
+
+        five_window = df.iloc[formed_idx - 4:formed_idx + 1]
+        if _five_day_merged_crt(five_window):
+            zones.append((
+                "crt_five",
+                float(five_window["High"].max()),
+                float(five_window["Low"].min()),
+                2.0,  # 五日合併 CRT 品質基礎分
+                "五日合併下跌",
+            ))
+
+        for section_key, crt_high, crt_low, pattern_score, pattern_name in zones:
+            if not (today_low < crt_low and today_close > crt_low):
+                continue
+            # 收盤確認：今天需收紅。盤中仍列為暫定訊號，因當日收盤尚未確認。
+            is_green = today_close > today_open
+            if not is_green:
+                continue
+
+            day_range = max(0.0, today_high - today_low)
+            close_location = (today_close - today_low) / day_range if day_range > 0 else None
+            if close_location is None:
+                close_score = 0.0
+            else:
+                close_score = min(3.0, max(0.0, close_location * 3.0))
+
+            reclaim_pct = ((today_close - crt_low) / crt_low * 100.0) if crt_low > 0 else 0.0
+            reclaim_score = min(2.0, max(0.0, reclaim_pct / 2.0))
+
+            vol5 = float(df["Volume"].iloc[-6:-1].mean()) if len(df) >= 6 else 0.0
+            vol20 = float(df["Volume"].iloc[-21:-1].mean()) if len(df) >= 21 else 0.0
+            r5 = today_volume / vol5 if vol5 > 0 else 0.0
+            r20 = today_volume / vol20 if vol20 > 0 else 0.0
+            # 量能僅作輔助評分，不是硬性門檻。
+            volume_score = min(3.0, max(0.0, max(r5, r20) - 1.0))
+            score = min(10.0, close_score + reclaim_score + volume_score + pattern_score)
+
+            volume_text = f"量比5日 {r5:.1f}x/20日 {r20:.1f}x"
+            loc_text = f"收盤位置 {close_location * 100:.0f}%" if close_location is not None else "收盤位置 N/A"
+            info = (
+                f"• {df.index[-1].strftime('%m/%d')} {section_key} "
+                f"CRT低 {crt_low:.2f}｜收復 {reclaim_pct:.2f}%｜"
+                f"{loc_text}｜{volume_text}｜評分 {score:.1f}/10"
+            )
+            out.append((section_key, score, info))
+
+    # 同一 CRT 類別若同日有多個區間觸發，只保留評分最高的一筆，避免重複洗版。
+    dedup = {}
+    for key, score, info in out:
+        if key not in dedup or score > dedup[key][0]:
+            dedup[key] = (score, info)
+    return [(key, score, info) for key, (score, info) in dedup.items()]
+
+
+# ==========================================
 # 6. 單檔掃描: 先爆量，再判斷低檔與型態
 # ==========================================
 def scan_stock(code: str, name: str, df: pd.DataFrame,
@@ -511,20 +642,18 @@ def scan_stock(code: str, name: str, df: pd.DataFrame,
         return []
 
     vol5 = float(df["Volume"].iloc[-6:-1].mean())
-    if not np.isfinite(vol5) or vol5 < MIN_VOL_5MA:
-        return []
-
     est_vol = estimate_volume(df, tw_now, delay)
     prev_vol = float(df["Volume"].iloc[-2])
     vol60 = float(df["Volume"].iloc[-61:-1].mean())
-    if not np.isfinite(vol60) or vol60 <= 0:
-        return []
     ratio_1d = est_vol / prev_vol if prev_vol > 0 else 0.0   # 對昨量
-    ratio5 = est_vol / vol5                                   # 對 5 日均量
-    ratio60 = est_vol / vol60 if vol60 > 0 else 0.0           # 對 60 日均量
+    ratio5 = est_vol / vol5 if vol5 > 0 else 0.0             # 對 5 日均量
+    ratio60 = est_vol / vol60 if vol60 > 0 else 0.0          # 對 60 日均量
     rank = max(ratio_1d, ratio5, ratio60)                     # 排序用: 三項中最大的倍數
-    if rank < SURGE_RATIO:            # 三項都沒到門檻 = 沒爆量，直接排除
-        return []
+    has_surge = (
+        np.isfinite(vol5) and vol5 >= MIN_VOL_5MA
+        and np.isfinite(vol60) and vol60 > 0
+        and rank >= SURGE_RATIO
+    )
 
     last = df.iloc[-1]
     close, open_ = float(last['Close']), float(last['Open'])
@@ -546,22 +675,29 @@ def scan_stock(code: str, name: str, df: pd.DataFrame,
 
     # (A) 低檔爆量轉強: 低位階 + 爆量 + 收紅且收在日內上半
     is_up = close > open_ and close > prev_close and strength >= MIN_INTRADAY_STRENGTH
-    if pos is not None and pos <= LOW_POS_MAX and close <= ma60 * LOW_MA60_TOL and is_up:
-        out.append(("low_surge", rank, info))
+    if has_surge:
+        if pos is not None and pos <= LOW_POS_MAX and close <= ma60 * LOW_MA60_TOL and is_up:
+            out.append(("low_surge", rank, info))
 
-    # (B) 低檔型態 + 爆量
-    if pos is not None and pos <= PATTERN_POS_MAX:
-        if check_spring(df):
-            out.append(("spring", rank, info))
-        if check_fvg(df):
-            out.append(("fvg", rank, info))
+        # (B) 低檔型態 + 爆量
+        if pos is not None and pos <= PATTERN_POS_MAX:
+            if check_spring(df):
+                out.append(("spring", rank, info))
+            if check_fvg(df):
+                out.append(("fvg", rank, info))
 
     # (C) 高檔爆量突破 (僅參考)
-    if SHOW_BREAKOUT:
+    # 強勢創高條件：當日漲幅必須嚴格大於 2%。
+    # 漲幅以當日價格相對前一交易日收盤價計算；盤中使用當下有效行情，
+    # 盤後則使用正式收盤價，避免把下跌或漲幅不足的股票列入創高區。
+    daily_change = (close / prev_close - 1.0) if prev_close > 0 else float("-inf")
+    if has_surge and SHOW_BREAKOUT and daily_change > 0.02:
         is_20d, is_52w = check_breakout(df)
         if is_20d or is_52w:
             out.append(("breakout", rank, info))
 
+    # CRT + TBS 不受爆量硬門檻限制；成交量只進入評分。
+    out.extend(check_crt_tbs(df, rank, est_vol))
     return out
 
 
@@ -700,6 +836,11 @@ def build_report(sections: dict, tw_now: datetime.datetime,
         ("spring", "🔍 低檔破底翻 + 爆量"),
         ("fvg", "🧲 低檔 FVG 回踩 + 爆量"),
     ]
+    if CRT_TBS_ENABLED:
+        blocks.extend([
+            ("crt_single", "🧩 CRT＋TBS：單日長黑"),
+            ("crt_five", "🧩 CRT＋TBS：五日合併下跌"),
+        ])
     if SHOW_BREAKOUT:
         blocks.append(("breakout", "🚀 高檔爆量突破 (僅參考)"))
 
@@ -751,6 +892,7 @@ def main():
     tickers = [f"{code}{info[1]}" for code, info in items]
     sections = {
         "low_surge": [], "spring": [], "fvg": [], "breakout": [],
+        "crt_single": [], "crt_five": [],
     }
 
     t0 = time.time()
