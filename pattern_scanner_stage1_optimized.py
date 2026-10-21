@@ -26,7 +26,7 @@ YF_THREADS = 20              # yfinance 同時下載的執行緒數 (被 Yahoo �
 MIS_BATCH = 150              # 證交所即時行情: 每次查詢檔數
 MIS_SLEEP = 0.8              # 每批查詢間隔秒數 (太密集會被證交所擋)
 CACHE_FILE = os.getenv("HISTORY_CACHE", "history_cache.pkl")  # 歷史 K 線當日快取
-CACHE_VERSION = 3
+CACHE_VERSION = 4   # v4: 修正跨日增量更新失效造成的舊快取；舊版快取一律丟棄重建
 CACHE_MIN_BARS = 252  # 52 週位階至少需要約 252 個交易日
 CLOSED_NOTICE_FILE = os.getenv("CLOSED_NOTICE_FILE", "closed_notice_date.txt")
 TWSE_HOLIDAY_URL = "https://www.twse.com.tw/rwd/zh/holidaySchedule/holidaySchedule"
@@ -361,10 +361,12 @@ def parse_mis_row(r: dict):
     close = _num(r.get("z"))                       # 最新成交價；沒有成交價不以買賣中價假造 K 棒
     lots = _num(r.get("v"))                        # 累計成交量，單位: 張
     date = str(r.get("d") or "").strip()           # 資料日期 YYYYMMDD
+    prev_close = _num(r.get("y"))                  # 證交所提供的昨收，用來交叉驗證歷史資料是否過期
     if None in (o, h, l, close, lots) or len(date) != 8:
         return None
     return {"date": date, "open": o, "high": h, "low": l,
-            "close": close, "volume": lots * 1000}  # 轉成股，和 Yahoo 單位一致
+            "close": close, "volume": lots * 1000,  # 轉成股，和 Yahoo 單位一致
+            "prev_close": prev_close}
 
 
 def fetch_realtime(items: list) -> dict:
@@ -722,8 +724,10 @@ def extract_df(data: pd.DataFrame, ticker: str):
 # ==========================================
 # 6.5 歷史 K 線: Yahoo 下載 + 當日快取
 # ==========================================
-def download_history(tickers: list, period: str = "2y") -> dict:
-    """向 Yahoo 下載指定期間日 K，回傳 {ticker: DataFrame}。"""
+def download_history(tickers: list, period: str = "2y", min_bars: int = 61) -> dict:
+    """向 Yahoo 下載指定期間日 K，回傳 {ticker: DataFrame}。
+    min_bars: 至少要幾根 K 棒才保留。完整下載用 61；增量更新 (10d/5d) 必須傳 1，
+    否則短期資料會被全部丟掉，造成歷史快取永遠不更新。"""
     if not tickers:
         return {}
     try:
@@ -735,7 +739,7 @@ def download_history(tickers: list, period: str = "2y") -> dict:
     out = {}
     for t in tickers:
         df = extract_df(data, t)
-        if df is not None and len(df) >= 61:
+        if df is not None and len(df) >= min_bars:
             out[t] = df
     return out
 
@@ -753,7 +757,10 @@ def load_history(tickers: list, tw_now: datetime.datetime) -> dict:
         if os.path.exists(CACHE_FILE):
             with open(CACHE_FILE, "rb") as f:
                 obj = pickle.load(f)
-            if isinstance(obj, dict) and isinstance(obj.get("frames"), dict):
+            if not isinstance(obj, dict) or obj.get("version") != CACHE_VERSION:
+                print(f"歷史快取版本不符 (快取={obj.get('version', '舊版') if isinstance(obj, dict) else '無效'}，"
+                      f"需要={CACHE_VERSION})，丟棄並重新下載")
+            elif isinstance(obj.get("frames"), dict):
                 cache_day = obj.get("day")
                 failed = set(obj.get("failed", []))
                 for ticker, df in obj["frames"].items():
@@ -778,7 +785,8 @@ def load_history(tickers: list, tw_now: datetime.datetime) -> dict:
     if frames and cache_day != day:
         refresh_tickers = [t for t in tickers if t in frames]
         print(f"更新 {len(refresh_tickers)} 檔股票最近 10 天資料...")
-        recent = download_history(refresh_tickers, period="10d")
+        recent = download_history(refresh_tickers, period="10d", min_bars=1)
+        print(f"最近 10 天資料取得 {len(recent)}/{len(refresh_tickers)} 檔")
         for ticker, fresh_df in recent.items():
             old_df = frames.get(ticker)
             if old_df is None:
@@ -912,7 +920,7 @@ def main():
 
     if not today_rt:
         print("MIS 未取得今日日期行情，嘗試刷新 Yahoo 日 K...")
-        fresh = download_history(tickers, period="5d")
+        fresh = download_history(tickers, period="5d", min_bars=1)
         today_ts = pd.Timestamp(tw_now.strftime("%Y-%m-%d"))
         for ticker, fresh_df in fresh.items():
             today_rows = fresh_df[fresh_df.index == today_ts]
@@ -927,7 +935,10 @@ def main():
                 }
             old_rows = fresh_df[fresh_df.index < today_ts]
             if not old_rows.empty:
-                frames[ticker] = old_rows
+                base = frames.get(ticker)
+                merged = pd.concat([base, old_rows]) if base is not None else old_rows
+                merged = merged[~merged.index.duplicated(keep="last")].sort_index()
+                frames[ticker] = merged[merged.index < today_ts]
         if fallback_today:
             source_note = "(行情來源：Yahoo 延遲資料)"
         else:
@@ -960,6 +971,8 @@ def main():
 
     ok = 0
     skipped_no_today = 0
+    stale_count = 0
+    STALE_TOL = 0.005   # 歷史昨收與證交所昨收差超過 0.5% 視為歷史資料過期
     for (code, (name, _)), ticker in zip(items, tickers):
         try:
             df = frames.get(ticker)
@@ -973,6 +986,15 @@ def main():
             if df.empty or df.index[-1].date() != tw_now.date():
                 skipped_no_today += 1
                 continue
+            # 歷史昨收必須和證交所昨收一致，否則漲幅、20 日高、均量都會失真，這檔不掃
+            mis_prev = rt.get("prev_close")
+            if mis_prev and len(df) >= 2:
+                hist_prev = float(df["Close"].iloc[-2])
+                if abs(hist_prev - mis_prev) / mis_prev > STALE_TOL:
+                    stale_count += 1
+                    if stale_count <= 10:
+                        print(f"{ticker} 歷史昨收 {hist_prev} 與證交所昨收 {mis_prev} 不符，略過")
+                    continue
             ok += 1
             for key, ratio, line in scan_stock(code, name, df, tw_now, delay):
                 sections[key].append((ratio, line))
@@ -981,8 +1003,11 @@ def main():
 
     print(
         f"完成掃描 {ok}/{len(tickers)} 檔；缺少今日行情略過 {skipped_no_today} 檔；"
-        f"總耗時 {time.time() - t0:.0f} 秒"
+        f"歷史昨收不符略過 {stale_count} 檔；總耗時 {time.time() - t0:.0f} 秒"
     )
+    if stale_count:
+        stale_note = f"⚠️歷史資料不符略過 {stale_count} 檔"
+        source_note = f"{source_note}｜{stale_note}" if source_note else stale_note
     if ok == 0:
         msg = (
             f"⚠️【掃描中止】({tw_now.strftime('%Y-%m-%d %H:%M')})\n"
