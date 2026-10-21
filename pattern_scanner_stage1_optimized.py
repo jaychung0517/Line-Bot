@@ -533,7 +533,7 @@ def _five_day_merged_crt(window: pd.DataFrame) -> bool:
     return first_open > fifth_close and width_pct >= 0.05
 
 
-def check_crt_tbs(df: pd.DataFrame, rank: float, est_vol: float) -> list:
+def check_crt_tbs(df: pd.DataFrame, code: str, name: str, rank: float, est_vol: float) -> list:
     """
     只用今天之前已完成的日 K 建立 CRT 區間。
     今天的 TBS 必須先跌破 CRT low，再收復 CRT low；收盤確認還需收紅。
@@ -610,13 +610,8 @@ def check_crt_tbs(df: pd.DataFrame, rank: float, est_vol: float) -> list:
             volume_score = min(3.0, max(0.0, max(r5, r20) - 1.0))
             score = min(10.0, close_score + reclaim_score + volume_score + pattern_score)
 
-            volume_text = f"量比5日 {r5:.1f}x/20日 {r20:.1f}x"
-            loc_text = f"收盤位置 {close_location * 100:.0f}%" if close_location is not None else "收盤位置 N/A"
-            info = (
-                f"• {df.index[-1].strftime('%m/%d')} {section_key} "
-                f"CRT低 {crt_low:.2f}｜收復 {reclaim_pct:.2f}%｜"
-                f"{loc_text}｜{volume_text}｜評分 {score:.1f}/10"
-            )
+            # LINE 輸出精簡：只顯示股票代碼、股名與評分。
+            info = f"• {code} {name}｜評分 {score:.1f}/10"
             out.append((section_key, score, info))
 
     # 同一 CRT 類別若同日有多個區間觸發，只保留評分最高的一筆，避免重複洗版。
@@ -697,7 +692,7 @@ def scan_stock(code: str, name: str, df: pd.DataFrame,
             out.append(("breakout", rank, info))
 
     # CRT + TBS 不受爆量硬門檻限制；成交量只進入評分。
-    out.extend(check_crt_tbs(df, rank, est_vol))
+    out.extend(check_crt_tbs(df, code, name, rank, est_vol))
     return out
 
 
