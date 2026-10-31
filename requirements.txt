@@ -1,4 +1,7 @@
-yfinance
-pandas
-numpy
-requests
+numpy>=1.26,<3
+pandas>=2.0,<3
+requests>=2.31,<3
+yfinance>=0.2.40,<1
+streamlit>=1.35,<2
+plotly>=5.20,<7
+pytest>=8,<10

@@ -1,0 +1,95 @@
+name: Taiwan Stock Scanner Integrated
+
+on:
+  repository_dispatch:
+    types: [test-scanner]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+# 多次 cron-job.org 派送採序列執行，不讓快照互相覆蓋。
+concurrency:
+  group: stock-scanner-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  scan:
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          persist-credentials: true
+
+      - name: Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+
+      - name: Install requirements
+        run: |
+          python -m pip install --upgrade pip
+          python -m pip install -r requirements.txt
+          python -m pip install pytest
+
+      - name: Unit tests
+        run: python -m pytest -q tests/test_strategies.py
+
+      - name: Taiwan date
+        id: d
+        run: echo "day=$(TZ=Asia/Taipei date +%F)" >> "$GITHUB_OUTPUT"
+
+      - name: History cache
+        uses: actions/cache@v4
+        with:
+          path: history_cache.pkl
+          key: hist-v4-${{ steps.d.outputs.day }}
+          restore-keys: |
+            hist-v4-
+
+      - name: Daily closure notice cache
+        uses: actions/cache@v4
+        with:
+          path: closed_notice_date.txt
+          key: closed-notice-${{ steps.d.outputs.day }}
+
+      - name: Restore stock pool cache
+        uses: actions/cache/restore@v4
+        with:
+          path: stock_pool_cache.json
+          key: stock-pool-v1-${{ github.run_id }}-${{ github.run_attempt }}
+          restore-keys: |
+            stock-pool-v1-
+
+      - name: Run scanner
+        env:
+          LINE_CHANNEL_ACCESS_TOKEN: ${{ secrets.LINE_CHANNEL_ACCESS_TOKEN }}
+          LINE_USER_ID: ${{ secrets.LINE_USER_ID }}
+          CRT_TBS_MODE: wick
+          SNAPSHOT_MIN_COVERAGE: '0.80'
+          SNAPSHOT_DIR: snapshots
+        run: python pattern_scanner_stage1_integrated.py
+
+      - name: Persist final close snapshots
+        # 程式僅盤後 14:10 後且行情覆蓋率達門檻時產生 snapshots/ 日期檔。
+        run: |
+          if [ -z "$(git status --porcelain -- snapshots/)" ]; then
+            echo "無快照變更（盤中、休市或掃描覆蓋率不足），略過 commit。"
+            exit 0
+          fi
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add -A snapshots/
+          git commit -m "scanner: persist final session snapshots ${TZ:-Asia/Taipei}"
+          BRANCH="${{ github.event.repository.default_branch }}"
+          git push origin "HEAD:$BRANCH"
+
+      - name: Save latest stock pool cache
+        if: always() && hashFiles('stock_pool_cache.json') != ''
+        uses: actions/cache/save@v4
+        with:
+          path: stock_pool_cache.json
+          key: stock-pool-v1-${{ github.run_id }}-${{ github.run_attempt }}

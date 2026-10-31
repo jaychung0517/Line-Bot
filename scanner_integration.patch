@@ -1,0 +1,442 @@
+--- a/pattern_scanner_stage1_optimized.py
++++ b/pattern_scanner_stage1_integrated.py
+@@ -8,6 +8,15 @@
+ import numpy as np
+ import pandas as pd
+ import yfinance as yf
++
++from crt_tbs import CRTConfig, detect_crt_tbs
++from momentum_strategy import detect_momentum
++from snapshot_store import save_snapshot
++
++SCAN_DETAILS = {}
++SCAN_CONFIRM_MODE = "close"
++SNAPSHOT_BUFFER = []
++SNAPSHOT_MIN_COVERAGE = float(os.getenv("SNAPSHOT_MIN_COVERAGE", "0.80"))
+ 
+ # ==========================================
+ # 0. 參數區 (想調整門檻改這裡就好)
+@@ -499,129 +508,34 @@
+ 
+ 
+ # ==========================================
+-# 5B. CRT + TBS：兩種 CRT 區間，形成後 3 個交易日內尋找掃流動性
++# 5B. CRT / TBS 模組：預設當天跌破 CRT low，當天收復
++#     研究報告提案之 body-break 可透過 CRT_TBS_MODE=body 選用。
+ # ==========================================
+ CRT_TBS_ENABLED = True
+-CRT_TBS_VALID_DAYS = 3
+-
+-
+-def _single_day_long_black(bar: pd.Series) -> bool:
+-    """單日長黑 CRT：開收跌幅 >5%，實體大於上下影線，且下影線 <= 實體 10%。"""
+-    o, h, l, c = (float(bar[k]) for k in ("Open", "High", "Low", "Close"))
+-    if o <= 0 or not (o > c):
+-        return False
+-    body = o - c
+-    upper = max(0.0, h - o)
+-    lower = max(0.0, c - l)
+-    return (
+-        (body / o) > 0.05
+-        and body > upper
+-        and body > lower
+-        and lower <= body * 0.10
+-    )
+-
+-
+-def _five_day_merged_crt(window: pd.DataFrame) -> bool:
+-    """五根已完成日 K 的合併下跌 CRT；不要求每天收黑。"""
+-    if len(window) != 5:
+-        return False
+-    first_open = float(window.iloc[0]["Open"])
+-    fifth_close = float(window.iloc[-1]["Close"])
+-    max_high = float(window["High"].max())
+-    min_low = float(window["Low"].min())
+-    if max_high <= 0:
+-        return False
+-    width_pct = (max_high - min_low) / max_high
+-    return first_open > fifth_close and width_pct >= 0.05
+-
+-
+-def check_crt_tbs(df: pd.DataFrame, code: str, name: str, rank: float, est_vol: float) -> list:
+-    """
+-    只用今天之前已完成的日 K 建立 CRT 區間。
+-    今天的 TBS 必須先跌破 CRT low，再收復 CRT low；收盤確認還需收紅。
+-    每個候選區間形成後只在第 1–3 個交易日有效，不把今天納入 CRT 區間。
+-    """
+-    if not CRT_TBS_ENABLED or df is None or len(df) < 7:
++CRT_TBS_VALID_DAYS = int(os.getenv("CRT_TBS_VALID_DAYS", "3"))
++CRT_CONFIG = CRTConfig(
++    valid_days=CRT_TBS_VALID_DAYS,
++    tbs_mode=os.getenv("CRT_TBS_MODE", "wick"),
++    require_green_reclaim=os.getenv("CRT_REQUIRE_GREEN", "0") == "1",
++)
++
++
++def check_crt_tbs(df: pd.DataFrame, code: str, name: str,
++                  rank: float, est_vol: float) -> list:
++    if not CRT_TBS_ENABLED:
+         return []
+-
+-    df = df.sort_index()
+-    today = df.iloc[-1]
+-    today_low = float(today["Low"])
+-    today_high = float(today["High"])
+-    today_open = float(today["Open"])
+-    today_close = float(today["Close"])
+-    today_volume = max(0.0, float(today["Volume"]))
+-    prev_close = float(df.iloc[-2]["Close"])
+-    intraday = bool(today_close > 0 and today_low > 0)
+-
+-    # 必須有掃低與收復；盤中 provisional 用當下價格，盤後則要求正式收紅。
+     out = []
+-    # formed_offset=1,2,3 表示 CRT 區間分別在 1、2、3 個交易日前完成。
+-    for formed_offset in (1, 2, 3):
+-        formed_idx = len(df) - 1 - formed_offset
+-        if formed_idx < 4:
+-            continue
+-        formation_bar = df.iloc[formed_idx]
+-        following_days = formed_offset
+-        if following_days > CRT_TBS_VALID_DAYS:
+-            continue
+-
+-        zones = []
+-        if _single_day_long_black(formation_bar):
+-            zones.append((
+-                "crt_single",
+-                float(formation_bar["High"]),
+-                float(formation_bar["Low"]),
+-                2.0,  # 單日長黑 CRT 品質基礎分
+-                "單日長黑",
+-            ))
+-
+-        five_window = df.iloc[formed_idx - 4:formed_idx + 1]
+-        if _five_day_merged_crt(five_window):
+-            zones.append((
+-                "crt_five",
+-                float(five_window["High"].max()),
+-                float(five_window["Low"].min()),
+-                2.0,  # 五日合併 CRT 品質基礎分
+-                "五日合併下跌",
+-            ))
+-
+-        for section_key, crt_high, crt_low, pattern_score, pattern_name in zones:
+-            if not (today_low < crt_low and today_close > crt_low):
+-                continue
+-            # 收盤確認：今天需收紅。盤中仍列為暫定訊號，因當日收盤尚未確認。
+-            is_green = today_close > today_open
+-            if not is_green:
+-                continue
+-
+-            day_range = max(0.0, today_high - today_low)
+-            close_location = (today_close - today_low) / day_range if day_range > 0 else None
+-            if close_location is None:
+-                close_score = 0.0
+-            else:
+-                close_score = min(3.0, max(0.0, close_location * 3.0))
+-
+-            reclaim_pct = ((today_close - crt_low) / crt_low * 100.0) if crt_low > 0 else 0.0
+-            reclaim_score = min(2.0, max(0.0, reclaim_pct / 2.0))
+-
+-            vol5 = float(df["Volume"].iloc[-6:-1].mean()) if len(df) >= 6 else 0.0
+-            vol20 = float(df["Volume"].iloc[-21:-1].mean()) if len(df) >= 21 else 0.0
+-            r5 = today_volume / vol5 if vol5 > 0 else 0.0
+-            r20 = today_volume / vol20 if vol20 > 0 else 0.0
+-            # 量能僅作輔助評分，不是硬性門檻。
+-            volume_score = min(3.0, max(0.0, max(r5, r20) - 1.0))
+-            score = min(10.0, close_score + reclaim_score + volume_score + pattern_score)
+-
+-            # LINE 輸出精簡：只顯示股票代碼、股名與評分。
+-            info = f"• {code} {name}｜評分 {score:.1f}/10"
+-            out.append((section_key, score, info))
+-
+-    # 同一 CRT 類別若同日有多個區間觸發，只保留評分最高的一筆，避免重複洗版。
+-    dedup = {}
+-    for key, score, info in out:
+-        if key not in dedup or score > dedup[key][0]:
+-            dedup[key] = (score, info)
+-    return [(key, score, info) for key, (score, info) in dedup.items()]
++    for mode, section in (("single", "crt_single"), ("five", "crt_five")):
++        signal = detect_crt_tbs(
++            df, mode=mode, confirm_time=SCAN_CONFIRM_MODE,
++            config=CRT_CONFIG, estimated_volume=est_vol,
++        )
++        if signal.get("signal"):
++            signal["signal_id"] = f"{code}:{signal['signal_id']}"
++            SCAN_DETAILS[(code, section)] = signal
++            score = float(signal["score"])
++            out.append((section, score, f"• {code} {name}｜評分 {score:.1f}/10"))
++    return out
+ 
+ 
+ # ==========================================
+@@ -695,8 +609,18 @@
+         if is_20d or is_52w:
+             out.append(("breakout", rank, info))
+ 
+-    # CRT + TBS 不受爆量硬門檻限制；成交量只進入評分。
++    # CRT + TBS 不受爆量硬門檻限制；成交量僅輔助評分。
+     out.extend(check_crt_tbs(df, code, name, rank, est_vol))
++
++    # Momentum：依長短均線、10日突破、量價強度；不以總本金硬性排除股票。
++    momentum = detect_momentum(
++        df, confirm_time=SCAN_CONFIRM_MODE, estimated_volume=est_vol
++    )
++    if momentum.get("signal"):
++        momentum["signal_id"] = f"{code}:{momentum['signal_id']}"
++        SCAN_DETAILS[(code, "momentum")] = momentum
++        score = float(momentum["score"])
++        out.append(("momentum", score, f"• {code} {name}｜評分 {score:.1f}/10"))
+     return out
+ 
+ 
+@@ -846,6 +770,7 @@
+             ("crt_single", "🧩 CRT＋TBS：單日長黑"),
+             ("crt_five", "🧩 CRT＋TBS：五日合併下跌"),
+         ])
++    blocks.append(("momentum", "⚡ 動能突破"))
+     if SHOW_BREAKOUT:
+         blocks.append(("breakout", "🚀 高檔爆量突破 (僅參考)"))
+ 
+@@ -867,6 +792,9 @@
+ # 8. 主程式
+ # ==========================================
+ def main():
++    global SCAN_CONFIRM_MODE, SNAPSHOT_BUFFER
++    SCAN_DETAILS.clear()
++    SNAPSHOT_BUFFER = []
+     tw_now = now_tw()
+ 
+     # 週末直接判斷；平日則先查 TWSE 官方年度休市表。
+@@ -897,7 +825,7 @@
+     tickers = [f"{code}{info[1]}" for code, info in items]
+     sections = {
+         "low_surge": [], "spring": [], "fvg": [], "breakout": [],
+-        "crt_single": [], "crt_five": [],
++        "crt_single": [], "crt_five": [], "momentum": [],
+     }
+ 
+     t0 = time.time()
+@@ -967,6 +895,7 @@
+     use_rt = bool(today_rt)
+     delay = 0 if use_rt else DATA_DELAY_MIN
+     is_est = is_est and bool(today_rows)
++    SCAN_CONFIRM_MODE = "intraday" if is_est else "close"
+     early = is_est and (msince - delay) < 15
+ 
+     ok = 0
+@@ -998,6 +927,21 @@
+             ok += 1
+             for key, ratio, line in scan_stock(code, name, df, tw_now, delay):
+                 sections[key].append((ratio, line))
++                detail = SCAN_DETAILS.get((code, key), {})
++                SNAPSHOT_BUFFER.append({
++                    "stock_code": code,
++                    "stock_name": name,
++                    "strategy": detail.get("strategy", key),
++                    "section": key,
++                    "signal_id": detail.get("signal_id", f"{code}:{key}:{tw_now.date()}"),
++                    "close": float(df["Close"].iloc[-1]),
++                    "score": detail.get("score"),
++                    "sort_metric": float(ratio),
++                    "status": SCAN_CONFIRM_MODE,
++                    "details": detail,
++                    "quote_date": df.index[-1].date().isoformat(),
++                    "quote_source": "MIS" if code in today_rt else "Yahoo",
++                })
+         except Exception as e:
+             print(f"{ticker} 處理失敗: {e}")
+ 
+@@ -1021,5 +965,24 @@
+     print(report)
+     send_line_push(report)
+ 
++    # 僅在盤後且上市/上櫃具充分當日行情時保存；盤中同樣推 LINE，但不保存正式歷史。
++    # Yahoo 單獨備援無法交叉驗證昨收，正式快照至少需足量的 MIS 今日行情。
++    quote_coverage = len(today_rt) / len(items) if items else 0.0
++    if (tw_now.hour, tw_now.minute) >= (14, 10) and SCAN_CONFIRM_MODE == "close":
++        saved = save_snapshot(
++            trade_date=tw_now.strftime("%Y-%m-%d"),
++            run_at=tw_now.isoformat(timespec="seconds"),
++            records=SNAPSHOT_BUFFER,
++            coverage=min(ok / len(items), quote_coverage) if items else 0.0,
++            total_universe=len(items), scanned=ok,
++            mode="confirmed", min_coverage=SNAPSHOT_MIN_COVERAGE,
++            folder=os.getenv("SNAPSHOT_DIR", "snapshots"),
++            keep_days=30, quote_source="MIS",
++        )
++        if saved:
++            print(f"已保存盤後選股快照：{saved}")
++        else:
++            print(f"本次未更新正式快照：掃描覆蓋率 {ok}/{len(items)}、MIS覆蓋率 {len(today_rt)}/{len(items)}，或已有較新快照")
++
+ if __name__ == "__main__":
+     main()
+--- a/stock_scorer.py
++++ b/stock_scorer_integrated.py
+@@ -19,6 +19,12 @@
+ import plotly.graph_objects as go
+ import requests
+ import streamlit as st
++import os
++import base64
++from pathlib import Path
++from crt_tbs import normalize_ohlcv
++from backtest_patterns import backtest as pattern_backtest, summary as pattern_summary, BacktestConfig
++from snapshot_store import recent_snapshots
+ 
+ API = "https://api.finmindtrade.com/api/v4/data"
+ W_DIM = {"基本面": 0.35, "籌碼面": 0.30, "技術面": 0.35}
+@@ -342,7 +348,7 @@
+             sh = shareholding.copy()
+             sh["holding_percentage"] = pd.to_numeric(sh["holding_percentage"], errors="coerce")
+             sh["HoldingSharesLevel"] = pd.to_numeric(sh["HoldingSharesLevel"], errors="coerce")
+-            large = sh[sh["HoldingSharesLevel"] >= 12].groupby("date")["holding_percentage"].sum().sort_index()
++            large = sh[sh["HoldingSharesLevel"].between(12, 15)].groupby("date")["holding_percentage"].sum().sort_index()
+             if len(large) >= 5:
+                 change = float(large.iloc[-1] - large.iloc[-5])
+                 sh_score = lin(change, -1.5, 1.5)
+@@ -804,6 +810,109 @@
+     return df.reset_index(drop=True)
+ 
+ 
++# ─────────────────── 日終快照 / 策略回測（獨立於原始評分） ───────────────────
++@st.cache_data(ttl=300, show_spinner=False)
++def _github_snapshots(repo, branch, token):
++    """使用 GitHub Contents API；私有 repo 需提供唯讀 token。"""
++    headers = {"Accept": "application/vnd.github+json", "X-GitHub-Api-Version": "2022-11-28"}
++    if token:
++        headers["Authorization"] = f"Bearer {token}"
++    url = f"https://api.github.com/repos/{repo}/contents/snapshots"
++    response = requests.get(url, headers=headers, params={"ref": branch}, timeout=15)
++    response.raise_for_status()
++    entries = [x for x in response.json() if x.get("type") == "file" and x.get("name", "").endswith(".json")]
++    items = []
++    for row in sorted(entries, key=lambda a: a["name"], reverse=True)[:30]:
++        blob = requests.get(row["url"], headers=headers, timeout=15)
++        blob.raise_for_status()
++        payload = blob.json()
++        raw = base64.b64decode(payload["content"].replace("\n", ""))
++        items.append(__import__("json").loads(raw.decode("utf-8")))
++    return items
++
++
++def _show_snapshots_and_backtest(token, initial_capital, fee_discount, tax, minimum_fee):
++    st.subheader("📅 盤後歷史選股（最多 30 個有資料的交易日）")
++    local_dir = os.getenv("SNAPSHOT_DIR", "snapshots")
++    repo = os.getenv("SCANNER_GITHUB_REPO", "")
++    github_token = os.getenv("SCANNER_GITHUB_TOKEN", "")
++    try:
++        github_token = st.secrets.get("SCANNER_GITHUB_TOKEN", github_token)
++    except Exception:
++        pass
++    if repo:
++        try:
++            snapshots = _github_snapshots(repo, os.getenv("SCANNER_GITHUB_BRANCH", "main"), github_token)
++        except Exception as exc:
++            st.warning(f"GitHub 快照讀取失敗：{exc}；改用本地 snapshots/")
++            snapshots = recent_snapshots(local_dir)
++    else:
++        snapshots = recent_snapshots(local_dir)
++    if not snapshots:
++        st.info("目前沒有日終快照。先完成盤後掃描並將 snapshots/*.json commit 至 repo；跨 repo 請設定 SCANNER_GITHUB_REPO。")
++        return
++    dates = [str(x.get("date")) for x in snapshots]
++    selected_date = st.selectbox("選股日期", dates)
++    snapshot = next(s for s in snapshots if str(s.get("date")) == selected_date)
++    st.caption(f"掃描時間：{snapshot.get('time')} | 來源：{snapshot.get('quote_source')} | 覆蓋率：{float(snapshot.get('coverage', 0)):.0%}；歷史分數不以今日資料回寫")
++    records = snapshot.get("records", [])
++    strategies = sorted(set(str(r.get("strategy", "")) for r in records))
++    chosen = st.selectbox("選股策略", ["全部"] + strategies)
++    filtered = [r for r in records if chosen == "全部" or r.get("strategy") == chosen]
++    if not filtered:
++        st.info("此日無符合條件的股票")
++        return
++    display = pd.DataFrame([{
++        "代碼": r.get("stock_code"), "股名": r.get("stock_name"),
++        "策略": r.get("strategy"), "當時價格": r.get("close"),
++        "策略分數": r.get("score"), "停損價": (r.get("details") or {}).get("suggested_stop"),
++    } for r in filtered])
++    st.dataframe(display, hide_index=True, use_container_width=True)
++    options = list(range(len(filtered)))
++    pos = st.selectbox("檢視當日選股明細", options,
++                       format_func=lambda i: f"{filtered[i].get('stock_code')} {filtered[i].get('stock_name')} / {filtered[i].get('strategy')}")
++    record = filtered[pos]
++    detail = record.get("details") or {}
++    code = str(record.get("stock_code"))
++    st.write("當時訊號資訊（不重新評分）：")
++    st.json({"stock": code, "strategy": record.get("strategy"), "close": record.get("close"), **detail})
++    raw = get_dataset_safe("TaiwanStockPrice", code, 1200, token)
++    if raw.empty:
++        st.info("未取得此檔歷史日 K，無法畫區間或回測；快照仍可檢視。")
++        return
++    try:
++        candles = normalize_ohlcv(raw)
++    except Exception as exc:
++        st.warning(f"無法解析日K：{exc}")
++        return
++    v = candles.tail(150)
++    fig = go.Figure(go.Candlestick(x=v.index, open=v.Open, high=v.High, low=v.Low, close=v.Close, name="日K"))
++    low, high = detail.get("crt_low"), detail.get("crt_high")
++    if low is not None and high is not None:
++        fig.add_hrect(y0=float(low), y1=float(high), fillcolor="orange", opacity=.1,
++                      line_width=0, annotation_text="CRT 區間")
++        fig.add_hline(y=float(low), line_color="orange", annotation_text="CRT Low")
++    stop = detail.get("suggested_stop")
++    if stop is not None:
++        fig.add_hline(y=float(stop), line_dash="dash", line_color="red", annotation_text="策略停損參考")
++    fig.update_layout(height=460, xaxis_rangeslider_visible=False)
++    st.plotly_chart(fig, use_container_width=True)
++    strategy = {"crt_tbs_single": "crt_single", "crt_tbs_five": "crt_five", "momentum": "momentum"}.get(record.get("strategy"))
++    if not strategy:
++        st.caption("舊策略尚未建立獨立事件回測，不以通用技術分數冒稱策略回測。")
++        return
++    hold = st.selectbox("事件回測持有交易日", [5, 10, 20], index=0)
++    cfg = BacktestConfig(initial_capital=initial_capital,
++                         fee_discount=fee_discount/10, sell_tax=tax,
++                         min_broker_fee=minimum_fee, hold_days=hold)
++    trades = pattern_backtest(candles, strategy, cfg)
++    st.write("同一標的／同一策略的歷史訊號回測：下一交易日開盤買、持有 N 日後收盤賣")
++    st.json(pattern_summary(trades))
++    if not trades.empty:
++        st.dataframe(trades, hide_index=True, use_container_width=True)
++    st.caption("日 K 不可證明盤中限價成交或停損停利先後；假設單筆全額買現股，並非多檔資金組合回測。")
++
++
+ # ───────────────────────── 畫面呈現 ─────────────────────────
+ def main():
+     st.set_page_config(page_title="台股量化買點決策與部位系統", page_icon="📈", layout="wide")
+@@ -819,9 +928,17 @@
+ 
+     st.sidebar.markdown("---")
+     st.sidebar.subheader("💰 資金與風控參數設定")
+-    capital = st.sidebar.number_input("預計投入總本金（萬元）", min_value=5.0, max_value=10000.0, value=100.0, step=10.0)
++    capital = st.sidebar.number_input("模擬本金（萬元，可修改；不作選股門檻）", min_value=0.1, max_value=10000.0, value=30.0, step=5.0)
++    fee_discount = st.sidebar.number_input("回測手續費折扣（折）", min_value=0.0, max_value=10.0, value=2.8, step=0.1)
++    tax = st.sidebar.number_input("回測賣出證交稅率", min_value=0.0, max_value=0.02, value=0.003, step=0.001, format="%.3f")
++    minimum_fee = st.sidebar.number_input("每次最低手續費（元，依券商）", min_value=0.0, value=0.0, step=1.0)
++    page = st.sidebar.radio("檢視模式", ["自由輸入股票評分", "歷史選股與策略回測"])
+     risk_pct = st.sidebar.slider("單筆交易最大可承受總本金虧損 (%)", 0.5, 5.0, 2.0, 0.5)
+     st.sidebar.caption("回測成本可在回測頁籤調整；部位試算未包含滑價與跳空風險。")
++
++    if page == "歷史選股與策略回測":
++        _show_snapshots_and_backtest(token, capital*10000, fee_discount, tax, minimum_fee)
++        return
+ 
+     batch_btn = st.sidebar.button("🚀 開始批次評分與買點掃描", type="primary")
+     codes = [c.strip() for c in raw_input.replace("\n", ",").replace(" ", ",").split(",") if c.strip()]
+@@ -1006,11 +1123,9 @@
+         col1, col2 = st.columns(2)
+         threshold = col1.slider("回測進場分數門檻", 60, 85, 70, 5, key=f"th_{selected_code}")
+         hold_days = col2.selectbox("進場後持有交易日數", [10, 20, 60], index=1, key=f"hd_{selected_code}")
+-        st.markdown("**交易成本參數**")
+-        c1, c2, c3 = st.columns(3)
+-        commission = c1.number_input("單邊手續費率", min_value=0.0, max_value=0.01, value=0.001425, step=0.0001, format="%.5f")
+-        discount = c2.number_input("手續費折扣", min_value=0.0, max_value=1.0, value=0.6, step=0.1)
+-        tax = c3.number_input("賣出證交稅率", min_value=0.0, max_value=0.02, value=0.003, step=0.001, format="%.3f")
++        st.caption(f"回測使用側邊欄成本：牌告單邊費率0.1425% × {fee_discount:.1f}折；賣出證交稅{tax*100:.2f}%（本頁原回測不含最低手續費）")
++        commission = 0.001425
++        discount = fee_discount / 10
+         out_sample_only = st.checkbox("只顯示樣本外回測（前70%資料作訓練區段，後30%作測試區段）", value=True, key=f"oos_{selected_code}")
+         bt = run_backtest(
+             p, buy_threshold=threshold, hold_days=hold_days,
