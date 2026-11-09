@@ -21,10 +21,12 @@ python -m pytest -q tests/test_research_phase1.py
 
 ```bash
 python -m research_backtest.phase1 --tickers 2330,2317,2603 \
-  --start 2023-01-01 --end 2026-11-06 --min-history 500 --out research-output
+  --start 2020-01-01 --evaluate-from 2023-01-01 --end 2026-11-06 --min-history 500 --out research-output
 ```
 
 On GitHub, the new workflow supports manual `workflow_dispatch` and uploads output as a 14-day temporary artifact. PRs run offline tests only. `FINMIND_API_TOKEN` is optional and must be stored as a GitHub Secret. Do not commit any token.
+
+The 2020 start supplies >=500 historical warm-up bars; the research evaluation begins 2023-01-01. Without this warm-up, a 2023 download would only evaluate signals beginning in roughly 2025.
 
 Outputs: `raw/<ticker>.csv`, `events.csv`, `manifest.json` including data-quality issues and file SHA256 hashes. `action_risk=clear_in_list` means *nothing was returned in the queried corporate-action data near that date*, not that all action types were excluded.
 
