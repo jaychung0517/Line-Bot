@@ -44,7 +44,7 @@ def fetch_finmind(dataset: str, stock_id: str, start: str, end: str, token: str 
     raise RuntimeError('Retry exhausted')
 
 
-def normalize_bars(records: list[dict], stock_id: str) -> tuple[list[dict], Counter]:
+def normalize_bars(records: list[dict], stock_id: str, examples: list | None = None) -> tuple[list[dict], Counter]:
     valid, failures, dates = [], Counter(), set()
     for row in records:
         try:
@@ -60,6 +60,8 @@ def normalize_bars(records: list[dict], stock_id: str) -> tuple[list[dict], Coun
                 continue
             if min(o,h,l,c) <= 0 or v < 0 or amount < 0 or h < max(o,c,l) or l > min(o,c,h):
                 failures['invalid_ohlcv'] += 1
+                if examples is not None and len(examples) < 10:
+                    examples.append(dict(date=day, open=o, high=h, low=l, close=c, volume_shares=v))
                 continue
             valid.append(dict(zip(BAR_FIELDS, (day,stock_id,o,h,l,c,int(v),amount))))
         except ValueError as exc:
@@ -71,14 +73,14 @@ def normalize_bars(records: list[dict], stock_id: str) -> tuple[list[dict], Coun
     return sorted(valid, key=lambda row: row['date']), failures
 
 
-def event_rows(bars: list[dict], min_history: int = 500, action_dates: set[str] | None = None) -> list[dict]:
+def event_rows(bars: list[dict], min_history: int = 500, action_dates: set[str] | None = None, evaluate_from: str | None = None) -> list[dict]:
     """Only T close and prior data; action labels are retrospective QA, NOT trade signals."""
     volumes = [row['volume_shares'] for row in bars]
     action_indices = set() if action_dates is None else {i for i,b in enumerate(bars) if b['date'] in action_dates}
     result = []
     for i in range(max(min_history, 60), len(bars)):
         row = bars[i]
-        if row['close'] <= row['open']:
+        if (evaluate_from is not None and row['date'] < evaluate_from) or row['close'] <= row['open']:
             continue
         prev = (volumes[i-1], sum(volumes[i-5:i])/5, sum(volumes[i-60:i])/60)
         ratios = [volumes[i]/x if x > 0 else None for x in prev]
@@ -103,18 +105,21 @@ def write_csv(file: Path, fields: tuple[str,...], rows: list[dict]) -> str:
     return hashlib.sha256(file.read_bytes()).hexdigest()
 
 
-def run(tickers: list[str], start: str, end: str, output: Path, min_history: int=500, token: str='') -> dict:
+def run(tickers: list[str], start: str, end: str, output: Path, min_history: int=500, token: str='', evaluate_from: str | None = None) -> dict:
     if not 1 <= len(tickers) <= 20 or len(set(tickers)) != len(tickers) or any(not re.fullmatch(r'[0-9]{4,6}', t) for t in tickers):
         raise ValueError('Small sample only: 1–20 unique numeric stock IDs, 4–6 digits')
     if dt.date.fromisoformat(start) > dt.date.fromisoformat(end):
         raise ValueError('start must be <= end')
+    if evaluate_from and not (start <= evaluate_from <= end):
+        raise ValueError('evaluate_from must be inside downloaded history range')
     if min_history < 60:
         raise ValueError('min_history must be >= 60')
     output.mkdir(parents=True, exist_ok=True)
     events, quality, hashes = [], [], {}
     for ticker in tickers:
         raw = fetch_finmind('TaiwanStockPrice', ticker, start, end, token)
-        bars, invalid = normalize_bars(raw, ticker)
+        invalid_examples = []
+        bars, invalid = normalize_bars(raw, ticker, invalid_examples)
         action_state = 'not_checked'
         action_dates = None
         if bars:
@@ -125,13 +130,13 @@ def run(tickers: list[str], start: str, end: str, output: Path, min_history: int
             except (ValueError, RuntimeError, KeyError) as exc:
                 action_state = 'unavailable'
                 print(f'[WARN] {ticker}: action QA unavailable: {exc}', file=sys.stderr)
-        batch = event_rows(bars, min_history, action_dates)
+        batch = event_rows(bars, min_history, action_dates, evaluate_from=evaluate_from)
         events.extend(batch)
         if bars:
             path = output / 'raw' / f'{ticker}.csv'
             hashes[str(path.relative_to(output))] = write_csv(path, BAR_FIELDS, bars)
         quality.append(dict(stock_id=ticker, source_rows=len(raw), valid_rows=len(bars), events=len(batch),
-                            action_source=action_state, invalid=dict(invalid)))
+                            action_source=action_state, invalid=dict(invalid), invalid_examples=invalid_examples))
         print(f'[OK] {ticker}: valid bars={len(bars)}, events={len(batch)}, action QA={action_state}')
         time.sleep(1.5)
     if not any(item['valid_rows'] > min_history for item in quality):
@@ -140,7 +145,7 @@ def run(tickers: list[str], start: str, end: str, output: Path, min_history: int
     hashes['events.csv'] = write_csv(output / 'events.csv', EVENT_FIELDS, events)
     manifest = dict(phase='phase1_event_inventory_only', source='FinMind/TaiwanStockPrice',
                     corporate_actions='FinMind/TaiwanStockDividendResult (QA flags ONLY)',
-                    tickers=tickers, start=start, end=end, min_history=min_history,
+                    tickers=tickers, start=start, evaluate_from=evaluate_from, end=end, min_history=min_history,
                     raw_prices_not_adjusted=True, event_count=len(events), quality=quality, sha256=hashes,
                     warnings=['NO adjusted pattern labels, R, PnL or executable trade simulation',
                               'Corporate-action checks and historical delistings are incomplete',
@@ -152,13 +157,14 @@ def run(tickers: list[str], start: str, end: str, output: Path, min_history: int
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--tickers', default='2330,2317,2603')
-    parser.add_argument('--start', default='2023-01-01')
+    parser.add_argument('--start', default='2020-01-01')
+    parser.add_argument('--evaluate-from', default='2023-01-01')
     parser.add_argument('--end', default='2026-11-06')
     parser.add_argument('--out', default='research-output')
     parser.add_argument('--min-history', type=int, default=500)
     args = parser.parse_args()
     manifest = run([t.strip() for t in args.tickers.split(',')], args.start, args.end, Path(args.out),
-                   args.min_history, os.getenv('FINMIND_API_TOKEN',''))
+                   args.min_history, os.getenv('FINMIND_API_TOKEN',''), args.evaluate_from)
     print(json.dumps({'events': manifest['event_count'], 'quality': manifest['quality']}, ensure_ascii=False))
 
 
