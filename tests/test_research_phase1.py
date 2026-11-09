@@ -58,3 +58,16 @@ def test_csv_reproducibility(tmp_path: Path):
     assert write_csv(p,EVENT_FIELDS,e)==write_csv(p,EVENT_FIELDS,e)
     with p.open(encoding='utf-8',newline='') as f:
         assert len(list(csv.DictReader(f)))==1
+
+
+def test_event_evaluation_window():
+    b=bars(); b[-1]['volume_shares']=3000
+    assert event_rows(b,500,evaluate_from='2030-01-01')==[]
+    assert len(event_rows(b,500,evaluate_from='2020-01-01'))==1
+
+
+def test_invalid_row_example():
+    record=dict(date='2024-01-02',open=10,max=8,min=9,close=11,Trading_Volume=500000,Trading_money=5000000)
+    examples=[]
+    output, issues=normalize_bars([record],'2317',examples)
+    assert not output and issues['invalid_ohlcv']==1 and examples[0]['date']=='2024-01-02'
