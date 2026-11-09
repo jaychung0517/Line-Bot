@@ -134,6 +134,8 @@ def run(tickers: list[str], start: str, end: str, output: Path, min_history: int
                             action_source=action_state, invalid=dict(invalid)))
         print(f'[OK] {ticker}: valid bars={len(bars)}, events={len(batch)}, action QA={action_state}')
         time.sleep(1.5)
+    if not any(item['valid_rows'] > min_history for item in quality):
+        raise RuntimeError('No ticker has enough valid rows to evaluate any post-warm-up signal')
     events.sort(key=lambda e: (e['date'],e['stock_id']))
     hashes['events.csv'] = write_csv(output / 'events.csv', EVENT_FIELDS, events)
     manifest = dict(phase='phase1_event_inventory_only', source='FinMind/TaiwanStockPrice',
