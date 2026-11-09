@@ -17,6 +17,11 @@ on:
         description: 'YYYY-MM-DD'
         type: string
         required: true
+        default: '2020-01-01'
+      evaluate_from:
+        description: 'Evaluate events from YYYY-MM-DD, after 500 historical bars'
+        type: string
+        required: true
         default: '2023-01-01'
       end_date:
         description: 'YYYY-MM-DD, completed sessions only'
@@ -59,7 +64,7 @@ jobs:
       - name: Public FinMind connectivity and 3-stock QA probe (no secrets)
         run: |
           python -m research_backtest.phase1 \
-            --tickers "2330,2317,2603" --start "2023-01-01" --end "2026-11-06" \
+            --tickers "2330,2317,2603" --start "2020-01-01" --evaluate-from "2023-01-01" --end "2026-11-06" \
             --min-history 500 --out research-output
       - name: Upload QA results when available
         if: always()
@@ -85,10 +90,11 @@ jobs:
           FINMIND_API_TOKEN: ${{ secrets.FINMIND_API_TOKEN }}
           TICKERS: ${{ inputs.tickers }}
           START_DATE: ${{ inputs.start_date }}
+          EVALUATE_FROM: ${{ inputs.evaluate_from }}
           END_DATE: ${{ inputs.end_date }}
         run: |
           python -m research_backtest.phase1 \
-            --tickers "$TICKERS" --start "$START_DATE" --end "$END_DATE" \
+            --tickers "$TICKERS" --start "$START_DATE" --evaluate-from "$EVALUATE_FROM" --end "$END_DATE" \
             --min-history 500 --out research-output
       - name: Upload QA manifest and candidate events
         if: always()
