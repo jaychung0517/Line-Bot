@@ -64,7 +64,7 @@ def build_archive(source: Path, target: Path, run_id: str) -> dict:
 def validate_inputs(folder_id: str, filename: str) -> None:
     if not re.fullmatch(r"[A-Za-z0-9_-]{10,200}", folder_id):
         raise ValueError("Invalid target folder ID")
-    if not re.fullmatch(r"[A-Za-z0-9_.-]{1,200}\\.zip", filename):
+    if not re.fullmatch(r"[A-Za-z0-9_.-]{1,200}\.zip", filename):
         raise ValueError("Unsafe archive filename")
 
 
