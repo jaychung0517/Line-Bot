@@ -4,7 +4,7 @@ on:
   pull_request:
     paths:
       - 'research_backtest/**'
-      - 'tests/test_research_phase1.py'
+      - 'tests/test_research_*.py'
       - '.github/workflows/tw_volume_research_phase1.yml'
   workflow_dispatch:
     inputs:
@@ -28,6 +28,11 @@ on:
         type: string
         required: true
         default: '2026-11-06'
+      upload_to_drive:
+        description: 'Enable VERIFIED backup using your configured OAuth Secrets + folder Variable'
+        type: boolean
+        required: false
+        default: false
 
 permissions:
   contents: read
@@ -48,7 +53,7 @@ jobs:
       - name: Install test requirement
         run: python -m pip install pytest
       - name: Run offline regression suite
-        run: python -m pytest -q tests/test_research_phase1.py
+        run: python -m pytest -q tests/test_research_phase1.py tests/test_research_drive_backup.py tests/test_research_known_halts.py
 
   public-api-probe:
     if: github.event_name == 'pull_request'
@@ -66,6 +71,8 @@ jobs:
           python -m research_backtest.phase1 \
             --tickers "2330,2317,2603" --start "2020-01-01" --evaluate-from "2023-01-01" --end "2026-11-06" \
             --min-history 500 --out research-output
+      - name: Classify documented trading halts against sample dates
+        run: python -m research_backtest.qa_known_events research-output --output research-output/qa_known_events.json
       - name: Upload QA results when available
         if: always()
         uses: actions/upload-artifact@v4
@@ -104,3 +111,17 @@ jobs:
           path: research-output/
           if-no-files-found: warn
           retention-days: 14
+
+      - name: Upload verified research snapshot to Google Drive (explicit manual opt-in only)
+        if: ${{ inputs.upload_to_drive == true }}
+        env:
+          TW_VOLUME_GDRIVE_CLIENT_ID: ${{ secrets.TW_VOLUME_GDRIVE_CLIENT_ID }}
+          TW_VOLUME_GDRIVE_CLIENT_SECRET: ${{ secrets.TW_VOLUME_GDRIVE_CLIENT_SECRET }}
+          TW_VOLUME_GDRIVE_REFRESH_TOKEN: ${{ secrets.TW_VOLUME_GDRIVE_REFRESH_TOKEN }}
+          TW_VOLUME_GDRIVE_FOLDER_ID: ${{ vars.TW_VOLUME_GDRIVE_FOLDER_ID }}
+        run: |
+          python -m pip install --quiet google-api-python-client google-auth-httplib2 google-auth-oauthlib
+          python -m research_backtest.drive_backup \
+            --source-dir research-output \
+            --folder-id "$TW_VOLUME_GDRIVE_FOLDER_ID" \
+            --run-id "${{ github.run_id }}-${{ github.run_attempt }}"
