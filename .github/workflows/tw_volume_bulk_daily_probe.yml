@@ -1,0 +1,45 @@
+name: TW Volume Historical Whole-Market Day Probe (bounded)
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths:
+      - '.github/workflows/tw_volume_bulk_daily_probe.yml'
+      - 'research_backtest/bulk_daily_discovery.py'
+      - 'research_backtest/bulk_daily_gate.py'
+      - 'tests/test_research_bulk_daily.py'
+
+permissions:
+  contents: read
+
+concurrency:
+  group: tw-volume-bulk-daily-probe-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  market-wide-day-probe:
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - name: Install offline test dependency
+        run: python -m pip install pytest
+      - name: Verify research regression and market-day parsing
+        run: python -m pytest -q tests/test_research_*.py
+      - name: Fetch only six specified historical market-days
+        run: python -m research_backtest.bulk_daily_discovery --out bulk-day-output
+      - name: Validate source snapshots and halt on missing market evidence
+        if: always()
+        run: python -m research_backtest.bulk_daily_gate
+      - name: Retain raw official data and stop reasons
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: tw-volume-bulk-day-${{ github.run_id }}-${{ github.run_attempt }}
+          path: bulk-day-output/
+          retention-days: 14
+          if-no-files-found: warn
