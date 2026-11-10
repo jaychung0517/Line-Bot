@@ -172,3 +172,16 @@ def test_transient_cloudflare_522_retries_then_succeeds():
                                   sleep=delays.append, jitter=lambda: 0)
     assert raw == b'[{"Date":"1150101"}]'
     assert attempts == 3 and len(calls) == 3 and delays == [2.0, 4.0]
+
+
+def test_cloudflare_525_tls_error_not_retried():
+    calls = []
+    from research_backtest.official_market_probe import download_json
+    def opener(req, timeout):
+        calls.append(True)
+        raise urllib.error.HTTPError(req.full_url, 525, "TLS handshake failure", {}, None)
+    with pytest.raises(SourceRequestError) as error:
+        download_json(SOURCES[0][1], opener=opener,
+                      sleep=lambda _: pytest.fail("Never retry certificate/TLS failures"))
+    assert error.value.http_status == 525 and error.value.attempts == 1
+    assert len(calls) == 1
