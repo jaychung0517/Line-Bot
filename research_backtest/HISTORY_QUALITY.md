@@ -39,11 +39,15 @@ The isolated `tw_volume_history_quality.yml` workflow is triggered by the
 supports manual `workflow_dispatch`. There is **no recurring cron**, no
 automatic all-market backtest, and no Google Drive OAuth/Secret access.
 
-The job runs every research fixture regression, makes at most 14 public
-FinMind quality requests, hashes raw response snapshots, and writes
-`quality_report.json` plus `quality_gate_result.json`. The complete
-evidence is retained as a GitHub Actions artifact for 14 days, even when
-the gate rejects progression.
+Starting with the 2026-11-10 official-source update, this workflow runs
+the research regression suite then queries **six allowlisted TWSE/TPEx public
+datasets** with bounded retry. The prior FinMind-only `history_quality.py`
+remains available for read-only reproducibility, but it is no longer the
+default source in this workflow. Raw response SHA256 values, source identity,
+HTTP/network attempt counts, `quality_report.json`, and
+`quality_gate_result.json` are archived for 14 days even when the
+gate rejects progression. See `OFFICIAL_SOURCES.md` for exact endpoints,
+retry policy and coverage limitations.
 
 **Stop policy (no implicit approval):**
 

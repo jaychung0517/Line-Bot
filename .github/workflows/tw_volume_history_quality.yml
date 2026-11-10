@@ -1,4 +1,4 @@
-name: TW Volume Historical Quality (fail-closed automatic gate)
+name: TW Volume Historical Quality (TWSE-TPEx official-first)
 
 on:
   workflow_dispatch:
@@ -10,6 +10,9 @@ on:
       - 'research_backtest/history_auto_gate.py'
       - 'tests/test_research_history_quality.py'
       - 'tests/test_research_history_auto_gate.py'
+      - 'research_backtest/official_market_probe.py'
+      - 'research_backtest/official_market_gate.py'
+      - 'tests/test_research_official_market.py'
 
 permissions:
   contents: read
@@ -35,18 +38,18 @@ jobs:
       - name: All research safety and pattern fixture tests
         run: python -m pytest -q tests/test_research_*.py
 
-      - name: Fetch bounded provider sample (up to 14 public requests)
-        run: python -m research_backtest.history_quality --out history-quality-output
+      - name: Fetch TWSE and TPEx official public source sample (max 6 datasets, bounded retry)
+        run: python -m research_backtest.official_market_probe --out history-quality-output
 
-      - name: Verify response hashes and stop on missing official evidence
+      - name: Verify official raw hashes and fail closed on missing historical evidence
         if: always()
-        run: python -m research_backtest.history_auto_gate
+        run: python -m research_backtest.official_market_gate
 
       - name: Keep evidence and machine-readable stop reasons
         if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: tw-history-quality-${{ github.run_id }}
+          name: tw-official-history-quality-${{ github.run_id }}-${{ github.run_attempt }}
           path: history-quality-output/
           if-no-files-found: warn
           retention-days: 14
