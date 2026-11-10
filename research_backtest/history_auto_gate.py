@@ -20,7 +20,8 @@ GATES = (
     "license",
     "cross_vendor",
 )
-ACCEPTED_STATES = ("observed", "empty_not_verified", "unavailable", "request_failed")
+ACCEPTED_STATES = ("observed", "empty_not_verified", "unavailable", "request_failed",
+                   "not_requested_paid_tier")
 
 
 def evaluate(report: dict, root: Path) -> dict:
@@ -43,6 +44,17 @@ def evaluate(report: dict, root: Path) -> dict:
         if state in ("unavailable", "request_failed"):
             errors.append(f"Provider response unavailable for probe #{index}")
             continue
+        if state == "not_requested_paid_tier":
+            request = item.get("request")
+            if (not isinstance(request, dict)
+                    or request.get("dataset") != "TaiwanStockSuspended"
+                    or "data_id" in request
+                    or item.get("required_tier") != "Backer/Sponsor"
+                    or "file" in item or "sha256" in item):
+                errors.append(f"Invalid access restriction evidence #{index}")
+            else:
+                pending.append("Paid-tier trading suspension data not accessible; official halt evidence required")
+            continue
         filename, recorded_digest = item.get("file"), item.get("sha256")
         if (not isinstance(filename, str) or Path(filename).name != filename
                 or not re.fullmatch(r"[0-9]{2}_[A-Za-z0-9_]+\.json", filename)):
@@ -61,6 +73,12 @@ def evaluate(report: dict, root: Path) -> dict:
         if state == "empty_not_verified":
             pending.append(f"Empty response requires coverage classification #{index}")
 
+    actual_requests = report.get("actual_api_requests")
+    if actual_requests is not None:
+        expected_requests = sum(isinstance(p, dict) and p.get("state") != "not_requested_paid_tier"
+                                for p in probes)
+        if actual_requests != expected_requests or actual_requests > 14:
+            errors.append("API request count does not match audit report")
     gates = report.get("gates", {})
     if not isinstance(gates, dict):
         errors.append("Invalid quality gate mapping")
