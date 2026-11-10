@@ -18,7 +18,8 @@ def payload_for(market, target):
                   "成交股數", "成交金額(元)"]
         values = [target, "合成樣本", "101", "+1", "100", "102",
                   "99", "1,000", "100,000"]
-        tables = [{"fields": fields, "data": [values]}]
+        tables = [{"title": "上櫃股票行情", "fields": fields, "data": [values]},
+                  {"title": "管理股票", "fields": fields, "data": []}]
     return json.dumps({"stat": "OK", "tables": tables}, ensure_ascii=False).encode()
 
 
@@ -36,6 +37,9 @@ def test_select_by_table_header_not_fixed_table_index():
     assert twse["state"] == "observed" and twse["price_table"]["table_index"] == 1
     assert twse["price_table"]["four_digit_codes"] == 1
     assert tpex["state"] == "observed" and tpex["price_table"]["target_present"]
+    assert tpex["price_table"]["table_title"] == "上櫃股票行情"
+    assert tpex["separate_regulatory_categories"] == [{"title": "管理股票", "rows": 0, "four_digit_codes": 0}]
+    assert tpex["security_type_confirmed"] is False
 
 
 def test_schema_ambiguity_never_silent():
@@ -80,3 +84,48 @@ def test_bad_schema_and_failed_request_stops(tmp_path):
     report = run(folder, downloader=lambda _url: (b'{"stat":"OK","tables":[]}', 1),
                  sleep=lambda _: None, samples=samples)
     assert evaluate(report, folder, samples=samples)["status"] == "STOP_ERROR"
+
+
+
+def test_tpex_two_price_tables_are_distinguished_and_no_ordinary_stock_claim():
+    raw = json.loads(payload_for("tpex", "6488").decode())
+    raw["tables"][1]["data"] = [["9999", "管理股票", "101", "+1", "100",
+                                   "102", "99", "1,000", "100,000"]]
+    result = summarize(json.dumps(raw, ensure_ascii=False).encode(), "tpex", "6488")
+    assert result["state"] == "observed"
+    assert result["candidate_tables"] == 2
+    assert result["price_table"]["rows"] == 1
+    assert result["separate_regulatory_categories"][0]["rows"] == 1
+    assert result["security_type_confirmed"] is False
+
+
+def test_tpex_unknown_third_price_table_fails_closed():
+    raw = json.loads(payload_for("tpex", "6488").decode())
+    raw["tables"].append({"title": "未知分類", "fields": raw["tables"][0]["fields"],
+                          "data": raw["tables"][0]["data"]})
+    result = summarize(json.dumps(raw, ensure_ascii=False).encode(), "tpex", "6488")
+    assert result["state"] == "schema_unconfirmed"
+    assert "未知分類" in result["candidate_titles"]
+
+
+def test_twse_bulk_endpoint_allowlisted_but_not_unrelated_twse_paths():
+    from research_backtest.official_market_probe import download_json
+    class Response:
+        def __enter__(self): return self
+        def __exit__(self, *args): return False
+        def read(self, limit): return b'{"stat":"OK","tables":[]}'
+    called = []
+    def opener(req, timeout):
+        called.append((req.full_url, timeout))
+        return Response()
+
+    official = url_for("twse", "2025-01-02")
+    raw, attempts = download_json(official, opener=opener)
+    assert attempts == 1 and len(called) == 1
+    assert b'"tables"' in raw
+    import pytest
+    for bad in ("https://www.twse.com.tw/private/something",
+                "https://www.twse.com.tw/rwd/zh/afterTrading/STOCK_DAY"):
+        with pytest.raises(ValueError):
+            download_json(bad, opener=opener)
+    assert len(called) == 1
