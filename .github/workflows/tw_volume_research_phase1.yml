@@ -1,0 +1,126 @@
+name: TW Volume Research - Phase 1 (isolated)
+
+on:
+  pull_request:
+    paths:
+      - 'research_backtest/**'
+      - 'tests/test_research_*.py'
+      - '.github/workflows/tw_volume_research_phase1.yml'
+  workflow_dispatch:
+    inputs:
+      tickers:
+        description: '1-20 ticker IDs, comma separated'
+        type: string
+        required: true
+        default: '2330,2317,2603'
+      start_date:
+        description: 'YYYY-MM-DD'
+        type: string
+        required: true
+        default: '2020-01-01'
+      evaluate_from:
+        description: 'Evaluate events from YYYY-MM-DD, after 500 historical bars'
+        type: string
+        required: true
+        default: '2023-01-01'
+      end_date:
+        description: 'YYYY-MM-DD, completed sessions only'
+        type: string
+        required: true
+        default: '2026-11-06'
+      upload_to_drive:
+        description: 'Enable VERIFIED backup using your configured OAuth Secrets + folder Variable'
+        type: boolean
+        required: false
+        default: false
+
+permissions:
+  contents: read
+
+concurrency:
+  group: tw-volume-research-phase1-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  offline-tests:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - name: Install test requirement
+        run: python -m pip install pytest
+      - name: Run offline regression suite
+        run: python -m pytest -q tests/test_research_phase1.py tests/test_research_drive_backup.py tests/test_research_known_halts.py
+
+  public-api-probe:
+    if: github.event_name == 'pull_request'
+    needs: offline-tests
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - name: Public FinMind connectivity and 3-stock QA probe (no secrets)
+        run: |
+          python -m research_backtest.phase1 \
+            --tickers "2330,2317,2603" --start "2020-01-01" --evaluate-from "2023-01-01" --end "2026-11-06" \
+            --min-history 500 --out research-output
+      - name: Classify documented trading halts against sample dates
+        run: python -m research_backtest.qa_known_events research-output --output research-output/qa_known_events.json
+      - name: Upload QA results when available
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: tw-volume-pr-public-probe-${{ github.run_id }}
+          path: research-output/
+          if-no-files-found: warn
+          retention-days: 14
+
+  live-sample:
+    if: github.event_name == 'workflow_dispatch'
+    needs: offline-tests
+    runs-on: ubuntu-latest
+    timeout-minutes: 35
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - name: Fetch small real-data sample (not all-market backtest)
+        env:
+          FINMIND_API_TOKEN: ${{ secrets.FINMIND_API_TOKEN }}
+          TICKERS: ${{ inputs.tickers }}
+          START_DATE: ${{ inputs.start_date }}
+          EVALUATE_FROM: ${{ inputs.evaluate_from }}
+          END_DATE: ${{ inputs.end_date }}
+        run: |
+          python -m research_backtest.phase1 \
+            --tickers "$TICKERS" --start "$START_DATE" --evaluate-from "$EVALUATE_FROM" --end "$END_DATE" \
+            --min-history 500 --out research-output
+      - name: Upload QA manifest and candidate events
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: tw-volume-phase1-${{ github.run_id }}
+          path: research-output/
+          if-no-files-found: warn
+          retention-days: 14
+
+      - name: Upload verified research snapshot to Google Drive (explicit manual opt-in only)
+        if: ${{ inputs.upload_to_drive == true }}
+        env:
+          TW_VOLUME_GDRIVE_CLIENT_ID: ${{ secrets.TW_VOLUME_GDRIVE_CLIENT_ID }}
+          TW_VOLUME_GDRIVE_CLIENT_SECRET: ${{ secrets.TW_VOLUME_GDRIVE_CLIENT_SECRET }}
+          TW_VOLUME_GDRIVE_REFRESH_TOKEN: ${{ secrets.TW_VOLUME_GDRIVE_REFRESH_TOKEN }}
+          TW_VOLUME_GDRIVE_FOLDER_ID: ${{ vars.TW_VOLUME_GDRIVE_FOLDER_ID }}
+        run: |
+          python -m pip install --quiet google-api-python-client google-auth-httplib2 google-auth-oauthlib
+          python -m research_backtest.drive_backup \
+            --source-dir research-output \
+            --folder-id "$TW_VOLUME_GDRIVE_FOLDER_ID" \
+            --run-id "${{ github.run_id }}-${{ github.run_attempt }}"

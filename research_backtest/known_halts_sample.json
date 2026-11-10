@@ -1,0 +1,23 @@
+{
+  "purpose": "Known events for the three-stock PHASE1 QA sample only; not a full TWSE trading calendar",
+  "events": [
+    {
+      "stock_id": "2317",
+      "kind": "material_information_halt",
+      "first_date": "2025-07-30",
+      "last_date": "2025-07-30",
+      "resume_date": "2025-07-31",
+      "source": "https://www.cna.com.tw/news/afe/202507290294.aspx"
+    },
+    {
+      "stock_id": "2603",
+      "kind": "capital_reduction_share_replacement_halt",
+      "first_date": "2022-09-07",
+      "last_date": "2022-09-16",
+      "resume_date": "2022-09-19",
+      "shares_after_per_1000_before": 400,
+      "cash_return_twd_per_1000": 6000,
+      "source": "https://www.cna.com.tw/news/afe/202207010308.aspx"
+    }
+  ]
+}
