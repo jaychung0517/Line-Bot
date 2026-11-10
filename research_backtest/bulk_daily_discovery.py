@@ -64,27 +64,49 @@ def summarize(raw: bytes, market: str, target: str) -> dict:
     for index, table in enumerate(tables):
         if not isinstance(table, dict):
             continue
-        fields = table.get("fields")
-        rows = table.get("data")
+        fields, rows = table.get("fields"), table.get("data")
         if not isinstance(fields, list) or not isinstance(rows, list):
             continue
         normalized = [_label(f) for f in fields]
-        if REQUIRED[market].issubset(set(normalized)):
-            if any(not isinstance(row, list) or len(row) != len(fields) for row in rows[:10]):
-                raise ValueError("Price table row/field count mismatch")
-            code_index = normalized.index("證券代號" if market == "twse" else "代號")
-            names = [str(row[code_index]).strip() for row in rows
-                     if isinstance(row, list) and len(row) > code_index]
-            candidates.append({"table_index": index, "rows": len(rows),
-                               "field_names": normalized, "target_present": target in names,
-                               "four_digit_codes": sum(bool(re.fullmatch(r"[1-9][0-9]{3}", code))
-                                                       for code in names)})
+        if not REQUIRED[market].issubset(set(normalized)):
+            continue
+        # The official TPEx response has BOTH "上櫃股票行情" and "管理股票".
+        # They have the same OHLC schema but are different regulatory categories.
+        # Never silently collapse them or call the primary table ordinary shares.
+        if any(not isinstance(row, list) or len(row) != len(fields) for row in rows[:10]):
+            raise ValueError("Price table row/field count mismatch")
+        code_index = normalized.index("證券代號" if market == "twse" else "代號")
+        names = [str(row[code_index]).strip() for row in rows
+                 if isinstance(row, list) and len(row) > code_index]
+        candidates.append({
+            "table_index": index, "table_title": _label(table.get("title", "")),
+            "rows": len(rows), "field_names": normalized,
+            "target_present": target in names,
+            "four_digit_codes": sum(bool(re.fullmatch(r"[1-9][0-9]{3}", code))
+                                    for code in names),
+        })
+    if market == "tpex":
+        primary = [c for c in candidates if c["table_title"] == "上櫃股票行情"]
+        managed = [c for c in candidates if c["table_title"] == "管理股票"]
+        unknown = [c for c in candidates if c["table_title"] not in
+                   ("上櫃股票行情", "管理股票")]
+        if len(primary) != 1 or len(managed) > 1 or unknown:
+            return {"state": "schema_unconfirmed", "candidate_tables": len(candidates),
+                    "all_table_count": len(tables),
+                    "candidate_titles": [c["table_title"] for c in candidates]}
+        return {"state": "observed", "all_table_count": len(tables),
+                "candidate_tables": len(candidates),
+                "price_table": primary[0],
+                "separate_regulatory_categories": [
+                    {"title": c["table_title"], "rows": c["rows"],
+                     "four_digit_codes": c["four_digit_codes"]}
+                    for c in managed],
+                "security_type_confirmed": False}
     if len(candidates) != 1:
         return {"state": "schema_unconfirmed", "candidate_tables": len(candidates),
                 "all_table_count": len(tables)}
-    table = candidates[0]
     return {"state": "observed", "all_table_count": len(tables),
-            "price_table": table}
+            "price_table": candidates[0], "security_type_confirmed": False}
 
 
 def run(out: Path, *, downloader=download_json, sleep=time.sleep, samples=SAMPLES) -> dict:
