@@ -19,7 +19,7 @@ from pathlib import Path
 MAX_ATTEMPTS = 5                  # Initial request + up to 4 retries.
 TIMEOUT_SECONDS = 20
 MAX_BODY_BYTES = 12 * 1024 * 1024
-RETRYABLE_HTTP = frozenset((408, 429, 500, 502, 503, 504))
+RETRYABLE_HTTP = frozenset((408, 429, 500, 502, 503, 504, 520, 521, 522, 523, 524))
 OFFICIAL_HOSTS = frozenset(("openapi.twse.com.tw", "www.tpex.org.tw", "www.twse.com.tw"))
 SOURCES = (
     ("twse_halt_notices", "https://openapi.twse.com.tw/v1/exchangeReport/TWTAWU",
