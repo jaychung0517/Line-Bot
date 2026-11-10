@@ -92,7 +92,7 @@ def upload(source: Path, folder_id: str, filename: str, run_id: str) -> dict:
         drive = build("drive", "v3", credentials=creds, cache_discovery=False)
         # With drive.file the app only sees files it created/opened.
         query = "'" + folder_id + "' in parents and name = '" + filename + "' and trashed = false"
-        existing = drive.files().list(q=query, fields="files(id,name,md5Checksum,size),nextPageToken",page_size=100).execute().get("files", [])
+        existing = drive.files().list(q=query, fields="files(id,name,md5Checksum,size),nextPageToken",pageSize=100).execute().get("files", [])
         if len(existing) > 1:
             raise RuntimeError("Multiple same-name archives exist: refusing ambiguous overwrite")
         if existing:
