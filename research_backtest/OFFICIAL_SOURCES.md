@@ -32,7 +32,8 @@ evidence before a real-market pattern or PnL backtest is unblocked.
 - A maximum of **5 attempts per endpoint** (initial + 4 retries).
 - A 20-second HTTP timeout and maximum 12 MiB response size.
 - Retry *only* network resets/timeouts and HTTP 408, 429, 500, 502, 503,
-  and 504. Do **not** blindly retry HTTP 400, 401, 403 or 404.
+  504 and transient Cloudflare 520–524 (such as HTTP 522 origin timeout).
+  Do not treat 525/526 TLS/certificate failures as transient. Do **not** blindly retry HTTP 400, 401, 403 or 404.
 - Exponential delays 2, 4, 8, 16 seconds plus randomized 0–0.5 seconds,
   bounded at 30 seconds. Honor numeric Retry-After when longer,
   still capped at 30 seconds.
