@@ -20,7 +20,7 @@ MAX_ATTEMPTS = 5                  # Initial request + up to 4 retries.
 TIMEOUT_SECONDS = 20
 MAX_BODY_BYTES = 12 * 1024 * 1024
 RETRYABLE_HTTP = frozenset((408, 429, 500, 502, 503, 504))
-OFFICIAL_HOSTS = frozenset(("openapi.twse.com.tw", "www.tpex.org.tw"))
+OFFICIAL_HOSTS = frozenset(("openapi.twse.com.tw", "www.tpex.org.tw", "www.twse.com.tw"))
 SOURCES = (
     ("twse_halt_notices", "https://openapi.twse.com.tw/v1/exchangeReport/TWTAWU",
      "twse", "current_or_provider_window_not_verified"),
@@ -63,8 +63,9 @@ def download_json(url: str, *, opener=urllib.request.urlopen, sleep=time.sleep,
     from urllib.parse import urlsplit
 
     u = urlsplit(url)
-    if u.scheme != "https" or u.hostname not in OFFICIAL_HOSTS or u.username or u.password:
-        raise ValueError("Official source URL must match an approved HTTPS hostname")
+    if (u.scheme != "https" or u.hostname not in OFFICIAL_HOSTS or u.username or u.password
+            or (u.hostname == "www.twse.com.tw" and u.path != "/rwd/zh/afterTrading/MI_INDEX")):
+        raise ValueError("Official source URL must match an approved HTTPS hostname and path")
     if not 1 <= max_attempts <= MAX_ATTEMPTS:
         raise ValueError("max_attempts outside bounded range")
     request = urllib.request.Request(
