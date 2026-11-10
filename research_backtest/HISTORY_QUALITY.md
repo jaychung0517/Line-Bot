@@ -62,3 +62,28 @@ No Windows PC or new Google OAuth authorization is required to execute the
 public data quality probe. Important artifacts should be preserved before
 their 14-day retention period expires; there is no automatic Drive upload
 in this workflow.
+
+## FinMind restricted trading-suspension endpoint (2026-11-10 follow-up)
+
+A previous automated quality run (GitHub Actions #42831725502) received HTTP
+400 for `TaiwanStockSuspended` with a public request including `data_id=2603`.
+The upstream documentation lists the dataset as **Backer/Sponsor-only** and
+documents a **market-wide date query** (without a required `data_id`). The HTTP
+400 alone does **not** distinguish access restrictions from invalid parameters.
+
+Official provider documentation:
+https://finmind.github.io/tutor/TaiwanMarket/Technical/
+
+For a public, unauthenticated research probe, the code must **not query**
+this paid dataset. It emits an explicit `not_requested_paid_tier` record,
+`required_tier=Backer/Sponsor`, a documentation link, and **no invented raw
+response**, observation count, or hash. This is *not* a claim of no trading
+suspensions. The quality gate requires independent suspension/official
+announcement evidence and returns `STOP_REVIEW_REQUIRED` (exit 3) when other
+public requests are valid. Unexpected errors elsewhere still return
+`STOP_ERROR` (exit 2).
+
+No paid subscription, access token, OAuth scope, or production workflow is
+changed. Official TWSE/TPEX/MOPS sources may be investigated in a separate
+evidence-gathering step; they must be independently validated for historical
+coverage and point-in-time publication before use in any real-market backtest.
