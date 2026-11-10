@@ -73,3 +73,32 @@ def test_missing_raw_file_stops(tmp_path):
     report = fixture(tmp_path)
     (tmp_path / "00_TaiwanStockPrice_2330.json").unlink()
     assert evaluate(report, tmp_path)["status"] == "STOP_ERROR"
+
+
+def test_invalid_paid_tier_skip_cannot_bypass_raw_hash_requirement(tmp_path):
+    report = fixture(tmp_path)
+    report["probes"].append({
+        "state": "not_requested_paid_tier",
+        "required_tier": "Backer/Sponsor",
+        "request": {"dataset": "TaiwanStockPrice", "start_date": "2022-01-01"},
+    })
+    result = evaluate(report, tmp_path)
+    assert result["status"] == "STOP_ERROR"
+    assert any("access restriction" in message for message in result["errors"])
+
+
+def test_restricted_data_cannot_be_marked_verified(tmp_path):
+    report = fixture(tmp_path)
+    report["probes"].append({
+        "state": "not_requested_paid_tier",
+        "required_tier": "Backer/Sponsor",
+        "request": {"dataset": "TaiwanStockSuspended", "start_date": "2022-01-01"},
+    })
+    report["gates"] = dict.fromkeys(GATES, "VERIFIED")
+    report["coverage_denominator"] = 2
+    report["quality_review_approved"] = True
+    report["actual_api_requests"] = 1
+    result = evaluate(report, tmp_path)
+    assert result["status"] == "STOP_REVIEW_REQUIRED"
+    assert any("suspension" in message for message in result["pending"])
+    assert result["next_stage_started"] is False
