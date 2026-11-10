@@ -53,7 +53,7 @@ jobs:
       - name: Install test requirement
         run: python -m pip install pytest
       - name: Run offline regression suite
-        run: python -m pytest -q tests/test_research_phase1.py tests/test_research_drive_backup.py tests/test_research_known_halts.py tests/test_research_history_quality.py tests/test_research_pre_volume_patterns.py
+        run: python -m pytest -q tests/test_research_phase1.py tests/test_research_drive_backup.py tests/test_research_known_halts.py tests/test_research_history_quality.py tests/test_research_pre_volume_patterns.py tests/test_research_history_auto_gate.py
 
   public-api-probe:
     if: github.event_name == 'pull_request'

@@ -1,23 +1,48 @@
-name: TW Volume Historical Quality (isolated manual)
+name: TW Volume Historical Quality (fail-closed automatic gate)
+
 on:
   workflow_dispatch:
+  push:
+    branches: [main]
+    paths:
+      - '.github/workflows/tw_volume_history_quality.yml'
+
 permissions:
   contents: read
+
+concurrency:
+  group: tw-volume-history-qa-one-at-a-time
+  cancel-in-progress: false
+
 jobs:
-  quality:
+  historical-quality-gate:
     runs-on: ubuntu-latest
-    timeout-minutes: 15
+    timeout-minutes: 25
     steps:
       - uses: actions/checkout@v4
+
       - uses: actions/setup-python@v5
         with:
           python-version: '3.11'
-      - run: python -m pip install pytest
-      - run: python -m pytest -q tests/test_research_phase1.py tests/test_research_drive_backup.py tests/test_research_known_halts.py tests/test_research_history_quality.py
-      - run: python -m research_backtest.history_quality --out history-quality-output
-      - uses: actions/upload-artifact@v4
+
+      - name: Install offline test dependencies
+        run: python -m pip install pytest
+
+      - name: All research safety and pattern fixture tests
+        run: python -m pytest -q tests/test_research_*.py
+
+      - name: Fetch bounded provider sample (up to 14 public requests)
+        run: python -m research_backtest.history_quality --out history-quality-output
+
+      - name: Verify response hashes and stop on missing official evidence
         if: always()
+        run: python -m research_backtest.history_auto_gate
+
+      - name: Keep evidence and machine-readable stop reasons
+        if: always()
+        uses: actions/upload-artifact@v4
         with:
-          name: history-quality-${{ github.run_id }}
+          name: tw-history-quality-${{ github.run_id }}
           path: history-quality-output/
+          if-no-files-found: warn
           retention-days: 14

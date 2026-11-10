@@ -31,3 +31,34 @@ Until these pass all gates remain NOT_VERIFIED. Baseline helpers are tested on
 fixtures only; no pattern labels or return claims are produced. Keep T−1 features,
 T close confirmation, earliest T+1 execution; long only, <=5 positions, <=20% each,
 LINE one stock per line. Full V1.2 remains the existing Drive specification.
+
+## Automated execution and safe stopping point
+
+The isolated `tw_volume_history_quality.yml` workflow is triggered by the
+**one-time merge that modifies its own workflow file on `main`**. It also
+supports manual `workflow_dispatch`. There is **no recurring cron**, no
+automatic all-market backtest, and no Google Drive OAuth/Secret access.
+
+The job runs every research fixture regression, makes at most 14 public
+FinMind quality requests, hashes raw response snapshots, and writes
+`quality_report.json` plus `quality_gate_result.json`. The complete
+evidence is retained as a GitHub Actions artifact for 14 days, even when
+the gate rejects progression.
+
+**Stop policy (no implicit approval):**
+
+- `STOP_ERROR` (exit 2) for missing report, failed provider request,
+  unrecognized schemas, unsafe/missing raw bytes, or hash mismatches.
+- `STOP_REVIEW_REQUIRED` (exit 3) for any missing official historical
+  membership/calendar/corporate-action/PIT/usage-license/independent-provider
+  evidence or independent approval. This **is expected with current data**.
+- Only a separately reviewed, explicitly verified quality gate can permit
+  any eventual real-market pattern/return backtest. The historical-quality
+  workflow itself never triggers trading, LINE pushes, or later workflows.
+
+A failed GitHub Actions result at the review gate intentionally means
+**the automation stopped safely**, not that invalid data was accepted.
+No Windows PC or new Google OAuth authorization is required to execute the
+public data quality probe. Important artifacts should be preserved before
+their 14-day retention period expires; there is no automatic Drive upload
+in this workflow.
