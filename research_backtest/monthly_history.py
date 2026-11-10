@@ -34,7 +34,7 @@ FIELDS = ("date", "stock_id", "market", "open", "high", "low", "close",
 MAX_ATTEMPTS = 5
 TIMEOUT_SECONDS = 20
 MAX_BODY_BYTES = 8 * 1024 * 1024
-RETRYABLE_HTTP = frozenset((408, 429, 500, 502, 503, 504))
+RETRYABLE_HTTP = frozenset((408, 429, 500, 502, 503, 504, 520, 521, 522, 523, 524))
 ALLOWED_URL = {
     "twse": ("www.twse.com.tw", "/rwd/zh/afterTrading/STOCK_DAY"),
     "tpex": ("www.tpex.org.tw", "/www/zh-tw/afterTrading/tradingStock"),
