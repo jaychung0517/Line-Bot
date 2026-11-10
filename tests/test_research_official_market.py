@@ -157,3 +157,18 @@ def test_missing_source_not_silently_accepted(tmp_path):
     report = run(folder, downloader=lambda url: (b'[]', 1), sleep=lambda _: None)
     report["sources"].pop()
     assert evaluate(report, folder)["status"] == "STOP_ERROR"
+
+
+def test_transient_cloudflare_522_retries_then_succeeds():
+    calls, delays = [], []
+    from research_backtest.official_market_probe import download_json
+    response = Response(b'[{"Date":"1150101"}]')
+    def opener(req, timeout):
+        calls.append(req.full_url)
+        if len(calls) < 3:
+            raise urllib.error.HTTPError(req.full_url, 522, "origin timed out", {}, None)
+        return response
+    raw, attempts = download_json(SOURCES[0][1], opener=opener,
+                                  sleep=delays.append, jitter=lambda: 0)
+    assert raw == b'[{"Date":"1150101"}]'
+    assert attempts == 3 and len(calls) == 3 and delays == [2.0, 4.0]
