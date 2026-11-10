@@ -38,3 +38,27 @@ licensing. No unattended multi-year download is enabled.
 
 Manual review is needed before enabling full-scale real-market backtest,
 especially for historical delistings and changing instrument identity.
+
+## 2026-11-10 schema repair after run #42839925042
+
+Run #42839925042 failed closed with two distinct issues. Its artifact
+contains the three TPEx raw JSON files; no TWSE raw file was downloaded
+because the old shared downloader rejected `www.twse.com.tw` locally.
+
+- TWSE MI_INDEX is now permitted only under the exact
+  `/rwd/zh/afterTrading/MI_INDEX` HTTPS path. The downloader continues to
+  refuse unrelated `www.twse.com.tw` paths and arbitrary hosts.
+- TPEx snapshots contain **two price-shaped tables** named
+  `上櫃股票行情` (the main quotation sheet) and `管理股票` (managed stocks).
+  Both remain distinct in schema metadata; the management table is never
+  silently merged into the main table. Any unexpected third price table is
+  still an error requiring inspection.
+- Neither sheet is automatically labeled an ordinary-share historical
+  universe: both can contain other traded instruments, so security typing
+  and code reuse remain unverified.
+
+The repository keeps the historical run #42839925042 and its raw artifact
+as evidence. After test CI passes, this research-only PR is permitted to
+auto-run the same six bounded days to verify whether parsing the real
+TWSE response has any further schema differences. It does not turn on
+a full-market backfill or performance claims.
