@@ -1,0 +1,45 @@
+name: TW Volume Monthly OHLCV QA (official, bounded)
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths:
+      - '.github/workflows/tw_volume_monthly_history.yml'
+      - 'research_backtest/monthly_history.py'
+      - 'research_backtest/monthly_quality_gate.py'
+      - 'tests/test_research_monthly_history.py'
+
+permissions:
+  contents: read
+
+concurrency:
+  group: tw-volume-monthly-history-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  monthly-history-sample:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - name: Install offline test dependencies
+        run: python -m pip install pytest
+      - name: Verify research suite and retry/checkpoint guards
+        run: python -m pytest -q tests/test_research_*.py
+      - name: Download fixed TWSE and TPEx historical sample months
+        run: python -m research_backtest.monthly_history --out monthly-history-output
+      - name: Check historical hashes and refuse unverified market-wide backtest
+        if: always()
+        run: python -m research_backtest.monthly_quality_gate
+      - name: Preserve every available raw snapshot and failure report
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: tw-monthly-history-${{ github.run_id }}-${{ github.run_attempt }}
+          path: monthly-history-output/
+          if-no-files-found: warn
+          retention-days: 14
