@@ -6,6 +6,10 @@ on:
     branches: [main]
     paths:
       - '.github/workflows/tw_volume_history_quality.yml'
+      - 'research_backtest/history_quality.py'
+      - 'research_backtest/history_auto_gate.py'
+      - 'tests/test_research_history_quality.py'
+      - 'tests/test_research_history_auto_gate.py'
 
 permissions:
   contents: read

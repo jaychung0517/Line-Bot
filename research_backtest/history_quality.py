@@ -11,6 +11,16 @@ from pathlib import Path
 from research_backtest.phase1 import normalize_bars
 
 API = 'https://api.finmindtrade.com/api/v4/data'
+# Provider docs (2026-11-10): TaiwanStockSuspended is Backer/Sponsor-only.
+# Do not attempt it using the public, unauthenticated research probe.
+RESTRICTED_DATASETS = {
+    'TaiwanStockSuspended': {
+        'required_tier': 'Backer/Sponsor',
+        'source_url': 'https://finmind.github.io/tutor/TaiwanMarket/Technical/',
+        'reason': 'Paid-tier data unavailable to public probe; suspension coverage unverified',
+    }
+}
+
 
 
 def summarize(payload):
@@ -68,10 +78,17 @@ def run(out):
     while i < len(probes):
         dataset, ticker, start, end = probes[i]
         params = dict(dataset=dataset, start_date=start, end_date=end)
-        if ticker:
+        # Suspension dataset docs specify a market-wide date query, not data_id.
+        if ticker and dataset not in RESTRICTED_DATASETS:
             params['data_id'] = ticker
         name = f'{i:02d}_{dataset}_{ticker or "inventory"}.json'
         fetched = dt.datetime.now(dt.timezone.utc).isoformat()
+        if dataset in RESTRICTED_DATASETS:
+            # Policy skip, not an empty dataset or proof of no suspensions.
+            results.append(dict(request=params, checked_at=fetched,
+                                state='not_requested_paid_tier', **RESTRICTED_DATASETS[dataset]))
+            i += 1
+            continue
         try:
             request = urllib.request.Request(API+'?'+urllib.parse.urlencode(params),
                                              headers={'User-Agent': 'TWVolumeResearch/quality-gate'})
@@ -112,6 +129,7 @@ def run(out):
                                 'missing_interpretation': 'unclassified: listing dates and suspensions required'}
     report = {'schema_version': 1, 'scope': 'bounded_provider_probe_not_market_coverage',
               'probes': results, 'coverage_denominator': None,
+              'actual_api_requests': sum(r['state'] != 'not_requested_paid_tier' for r in results),
               'gates': {k: 'NOT_VERIFIED' for k in ('historical_universe', 'official_calendar',
                         'corporate_actions', 'point_in_time_availability', 'license', 'cross_vendor')},
               'pattern_labels_enabled': False, 'trade_simulation_enabled': False,
@@ -120,7 +138,8 @@ def run(out):
               'warnings': ['Current master is not historical membership',
                            'First/last returned dates do not prove continuous coverage',
                            'Provider date is not known_at; no inferred historical publication time',
-                           'Empty/unavailable event responses do not mean no corporate actions']}
+                           'Empty/unavailable event responses do not mean no corporate actions',
+                           'Paid-tier suspended-trading data was NOT queried and remains unverified']}
     (out/'quality_report.json').write_text(json.dumps(report, ensure_ascii=False, indent=2)+'\n', encoding='utf-8')
     return report
 
