@@ -1,0 +1,23 @@
+name: TW Volume Historical Quality (isolated manual)
+on:
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  quality:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - run: python -m pip install pytest
+      - run: python -m pytest -q tests/test_research_phase1.py tests/test_research_drive_backup.py tests/test_research_known_halts.py tests/test_research_history_quality.py
+      - run: python -m research_backtest.history_quality --out history-quality-output
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: history-quality-${{ github.run_id }}
+          path: history-quality-output/
+          retention-days: 14

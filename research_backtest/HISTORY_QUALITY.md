@@ -1,0 +1,33 @@
+# Historical quality gate — V1.2 preserved
+
+Run `python -m research_backtest.history_quality --out <new-directory>`.
+The directory must not exist: reruns preserve earlier observations. Requests are
+bounded (maximum 14), public, without OAuth or LINE access. Raw response bytes,
+request parameters, retrieval timestamps, SHA256 and schema summaries are saved.
+No schedules, production imports, order placement or pattern/trade execution.
+
+The probe samples 2006/2016/2025 January for 2330 and 6488, plus two non-zero-leading
+four-digit delisting inventory candidates. The latter remain **unclassified** until
+official security type and stable instrument identity have been established. The
+inventory date is never interpreted as listing date or historical knowledge time.
+Calendar comparisons are against the same provider and do not establish accuracy.
+Missing dates are unclassified, never filled with zero-volume bars.
+
+## Required acceptance before scaling
+
+- Official TWSE and TPEX historical listing, delisting, market transfers, code
+  reuse and instrument identifiers, with evidence dates and ordinary-stock type.
+- Market-specific official sessions including Saturday makeup days, typhoon
+  closures and instrument suspension intervals. Separate missing from not listed.
+- Cash dividends, stock dividends, reductions, splits and suspensions verified
+  against official announcements; effective/announcement/payment dates distinct.
+- Compare a stratified sample with an independent source. Quantify matched
+  instrument-days over an official denominator by market, year and delisting status.
+- Provider revision policy, licensing/retention permission and historical known_at
+  evidence. Snapshots fetched today cannot by themselves establish historical PIT.
+- Repeat retrieval and classify revisions; replay frozen bytes and verify hashes.
+
+Until these pass all gates remain NOT_VERIFIED. Baseline helpers are tested on
+fixtures only; no pattern labels or return claims are produced. Keep T−1 features,
+T close confirmation, earliest T+1 execution; long only, <=5 positions, <=20% each,
+LINE one stock per line. Full V1.2 remains the existing Drive specification.
