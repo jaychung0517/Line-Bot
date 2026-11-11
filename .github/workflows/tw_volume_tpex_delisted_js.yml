@@ -1,0 +1,45 @@
+name: TW Volume TPEx Delisting JS Route Qualification (bounded)
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths:
+      - '.github/workflows/tw_volume_tpex_delisted_js.yml'
+      - 'research_backtest/tpex_delisted_js_discovery.py'
+      - 'research_backtest/tpex_delisted_js_gate.py'
+      - 'tests/test_research_tpex_delisted_js.py'
+
+permissions:
+  contents: read
+
+concurrency:
+  group: tw-volume-tpex-js-route-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  tpex-js-evidence:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - name: Install test dependency
+        run: python -m pip install pytest
+      - name: Run historical research safety tests
+        run: python -m pytest -q tests/test_research_*.py
+      - name: Inspect only three page-linked official TPEx JS files
+        run: python -m research_backtest.tpex_delisted_js_discovery --out tpex-delisting-js-output
+      - name: Audit raw JS bytes and refuse any unsupported data query
+        if: always()
+        run: python -m research_backtest.tpex_delisted_js_gate
+      - name: Archive original JS sources, route cues, hashes, and gate reasons
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: tpex-js-qualification-${{ github.run_id }}-${{ github.run_attempt }}
+          path: tpex-delisting-js-output/
+          retention-days: 14
+          if-no-files-found: warn
