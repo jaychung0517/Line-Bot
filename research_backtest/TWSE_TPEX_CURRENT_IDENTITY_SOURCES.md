@@ -20,3 +20,39 @@ Each government portal dataset explicitly names its **政府資料開放授權�
 - **Next research task**: read the two existing **licensed** snapshot artifacts plus the official TWSE termination list to produce independently SHA-verified code/registration-ID overlap candidates with no new API requests; analyze ambiguous same-code/different-ID collisions and dated listing transitions. Do not claim a full 2006–2026 stock universe or performance before independent historical listing interval, official trading sessions, price/calendar/corporate actions, and data use rights gates pass.
 
 No production scanner, LINE, Kronos, broker credentials, or live trading functions are modified.
+
+## 2026-11-12 actual dual current-snapshot status and offline join
+
+The TWSE source-specific [run #43123111678](https://github.com/jaychung0517/Line-Bot/actions/runs/43123111678)
+retrieved **1,099 current TWSE issuer rows**, with zero missing
+registration IDs, invalid codes/names or invalid observed listing dates,
+following one transient retry. It passed **284 offline research tests**.
+[Source artifact #13901438662](https://github.com/jaychung0517/Line-Bot/actions/runs/43123111678/artifacts/13901438662).
+Together with 897 TPEx issuer rows, this yields **1,996 distinct
+market-scoped source rows before cross-market reconciliation**,
+not a count of unique all-time issuers.
+
+The next fully offline, **artifact-only** workflow
+`.github/workflows/tw_volume_dual_market_identity.yml`
+reads these two already archived *specifically licensed*
+government-company-snapshot datasets, verifies each original input's
+independent source/normalized SHA256 and schema, and compares:
+
+1. Same 4–6 digit stock code across TWSE and TPEx **today**.
+2. Same 8-digit company registration ID across market snapshots, even
+   if stock codes differ.
+3. Within-market multiple codes for one registration ID, marked as an
+   ambiguity requiring independent identity/lifecycle evidence.
+
+The output stores review candidates with both source codes/names,
+registration IDs and **observed** listing dates. A match is only a
+**current snapshot identity clue**: it does NOT prove board transfer,
+simultaneous tradability, a valid 2006–2026 point-in-time universe,
+historical delisting coverage or trading profits.
+
+All market-history/security-identity/corporate-action/PIT gates remain
+`NOT_VERIFIED`; successful replay returns `STOP_REVIEW_REQUIRED`
+with reproducible raw/checkpoint evidence. This workflow does **not**
+request market data or previously restricted TPEx website endpoints.
+Older artifacts expire at their original 14-day deadline; it must not
+replace a missing artifact with a silently fetched new data version.
