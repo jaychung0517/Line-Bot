@@ -63,7 +63,12 @@ def require_action_safe_window(actions, security_id, start_day, end_day,
         raise ValueError("invalid window")
     if coverage_verified is not True:
         raise ValueError("corporate-action coverage NOT_VERIFIED")
-    known = known_actions_asof(actions, security_id, decision_at)
-    if any(start_day <= a.ex_date <= end_day for a in known):
+    # Decision features use PIT-filtered announcements, but ex-post raw-return
+    # integrity must consider *all* actual actions in the holding window.
+    # A later-announced split is not a permissible decision feature, yet it
+    # still invalidates naive unadjusted price returns.
+    known_actions_asof(actions, security_id, decision_at)
+    if any(a.security_id == security_id and start_day <= a.ex_date <= end_day
+           for a in actions):
         raise ValueError("corporate action requires audited return treatment")
     return True
