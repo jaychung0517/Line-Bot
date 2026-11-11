@@ -1,0 +1,45 @@
+name: TW Volume TPEx Official Delisted First-Page Probe (bounded)
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths:
+      - '.github/workflows/tw_volume_tpex_delisted_rows.yml'
+      - 'research_backtest/tpex_delisted_rows_probe.py'
+      - 'research_backtest/tpex_delisted_rows_gate.py'
+      - 'tests/test_research_tpex_delisted_rows.py'
+
+permissions:
+  contents: read
+
+concurrency:
+  group: tw-volume-tpex-delisted-10-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  tpex-official-ten:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - name: Install offline regression dependency
+        run: python -m pip install pytest
+      - name: Verify research guards before the official bounded request
+        run: python -m pytest -q tests/test_research_*.py
+      - name: Official company deListed query — POST first ten rows only
+        run: python -m research_backtest.tpex_delisted_rows_probe --out tpex-delisted-rows-output
+      - name: Check raw JSON bytes and refuse full historical backtest
+        if: always()
+        run: python -m research_backtest.tpex_delisted_rows_gate
+      - name: Keep bounded TPEx response and full stop diagnostics
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: tpex-delisted-ten-${{ github.run_id }}-${{ github.run_attempt }}
+          path: tpex-delisted-rows-output/
+          retention-days: 14
+          if-no-files-found: warn
