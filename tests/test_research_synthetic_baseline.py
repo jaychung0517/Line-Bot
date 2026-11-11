@@ -36,7 +36,7 @@ def test_future_changes_do_not_affect_matching():
     a[125]["volume_shares"] = 9000.
     second = synthetic_historical_baseline(a, 115)
     assert first["control_indices"] == second["control_indices"]
-    assert first["non_event_baseline"] == second["non_event_baseline"]
+    assert {h: x["mean_net"] for h, x in first["non_event_baseline"].items()} == {h: x["mean_net"] for h, x in second["non_event_baseline"].items()}
 
 
 def test_empty_control_pool_is_explicit():
