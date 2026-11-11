@@ -92,3 +92,33 @@ these archived official scripts, then separately test a narrow query
 and validate real historical codes, dates and categories. The action
 token `company/deListed` alone is **not** sufficient to authorize a
 market-wide historical crawl or prove complete delisting membership.
+
+## Exact official POST API, verified from original live scripts
+
+The successful official script artifact from [run #43014663196](https://github.com/jaychung0517/Line-Bot/actions/runs/43014663196)
+documents the website's JavaScript implementation, not a guessed API:
+
+- `main.js`: `API_PATTERN="/www/{LANG}/{ACTION}"`
+- Terminated-listing HTML: `action:"company/deListed"`, language `zh-tw`,
+  form fields `code`, `date`, `reason`, and `serverPaging:true` with
+  `pagin:10`
+- `tables.js`: `$.post(_.apiAction, oData, ..., 'json')`, adds
+  `response=json`, `paging-offset=0`, `paging-size=10` to first page
+
+Therefore, the **separately verified fixed URL to qualify** is:
+`POST https://www.tpex.org.tw/www/zh-tw/company/deListed`
+
+The next bounded probe sends the exact website-style initial form fields
+`code=""`, `date=""`, `reason="-1"`,
+`response="json"`, `paging-offset="0"`, `paging-size="10"`.
+This is one *first-page* request, **not** a whole-universe fetch.
+Any additional pages, years, types, or dates require their own authorization
+and independent technical/legal coverage review. Original bytes and SHA256
+are archived for 14 days, with fail-closed quality gates.
+
+Even if ten TPEx rows are returned, this alone **does not prove** those
+are ordinary shares, identify all historical delisted instruments, or
+make termination information available before the announcement date.
+The raw table must be independently reconciled with official notices,
+listing-start dates, transfers, corporate actions and price histories
+before historical return research can use the data.
