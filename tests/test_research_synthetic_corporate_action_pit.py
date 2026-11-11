@@ -70,3 +70,13 @@ def test_inverted_window_rejected():
         require_action_safe_window([], "synthetic-issuer-1",
                                    DAY, DAY - timedelta(days=1), AT,
                                    coverage_verified=True)
+
+
+def test_later_announced_action_still_blocks_ex_post_raw_returns():
+    # The announcement is invisible at decision time, but its ex-date
+    # invalidates an unadjusted return calculated after the holding window.
+    late = action(announced_at=AT + timedelta(days=5))
+    assert known_actions_asof([late], "synthetic-issuer-1", AT) == ()
+    with pytest.raises(ValueError, match="audited"):
+        require_action_safe_window([late], "synthetic-issuer-1",
+                                   DAY, DAY, AT, coverage_verified=True)
