@@ -1,0 +1,45 @@
+name: TW Volume TPEx Delisting Page Qualification (bounded)
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths:
+      - '.github/workflows/tw_volume_tpex_delisted_page.yml'
+      - 'research_backtest/tpex_delisted_page_probe.py'
+      - 'research_backtest/tpex_delisted_page_gate.py'
+      - 'tests/test_research_tpex_delisted_page.py'
+
+permissions:
+  contents: read
+
+concurrency:
+  group: tw-volume-tpex-delist-qa-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  tpex-official-page:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - name: Install offline test dependencies
+        run: python -m pip install pytest
+      - name: Verify research suite before contacting TPEx
+        run: python -m pytest -q tests/test_research_*.py
+      - name: Download one fixed TPEx official public delisting query page
+        run: python -m research_backtest.tpex_delisted_page_probe --out tpex-delisting-page-output
+      - name: Audit original HTML hash and stop before guessing historical API
+        if: always()
+        run: python -m research_backtest.tpex_delisted_page_gate
+      - name: Archive source HTML, hints and machine-readable stop reasons
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: tpex-delisting-page-${{ github.run_id }}-${{ github.run_attempt }}
+          path: tpex-delisting-page-output/
+          retention-days: 14
+          if-no-files-found: warn
