@@ -1,0 +1,30 @@
+# TPEx terminated OTC listing history — source qualification (NOT_VERIFIED)
+
+Research-only evidence protocol, 2026-11-11. This is **not** an ingested dataset, successful endpoint probe, or a pass of the historical-universe quality gate.
+
+## Candidate official source
+
+- TPEx mainboard terminated-listing page: https://www.tpex.org.tw/zh-tw/mainboard/listed/delisted.html
+- Authority: Taipei Exchange (TPEx); separate from TWSE's already verified 265 terminated-listing records.
+- Current status: **candidate URL identified from existing project documentation; response format, date coverage, security types, completeness and reuse rights NOT_VERIFIED**.
+- Do not infer that all OTC issuers are covered, or that the page is a historical PIT snapshot. Do not invent an API endpoint from page URL patterns.
+
+## Bounded next live qualification
+
+1. Manually inspect the public official page and its network requests **without credentials**. Record the actual resolved HTTPS endpoint, redirect chain, page publication/collection time, and parameters; pin an explicit host+path allowlist before any automated request.
+2. A single small retrieval only: maximum five attempts on 408/429/500/502/503/504/520–524 or transient network errors; no retry for 400/401/403/404 or certificate failures; 20-second timeout, capped response size and backoff. Fail closed on unknown schema or redirect. No all-year crawl.
+3. Save **unaltered response bytes**, timestamp, request parameters, response status, SHA256 and a separately derived normalized table with its own hash. Preserve partial files on failure. No secrets or personal account access.
+4. Validate source column names, code/name, first/last observed listing dates if supplied, termination date, termination reason, issuer/security type, transfer-to-TWSE flags and potential code reuse. Explicitly mark each absent field UNKNOWN, never synthesize it from other columns.
+5. Test at least three real rows against separately retrieved official announcements, including a historical termination and any market transfer. Record contradictory evidence and numerator/denominator of validated rows.
+6. Confirm legal terms for automated retrieval and storage before bulk retention or any external backup. Artifact 14-day retention is **not** durable storage.
+
+## PIT and survivorship restrictions
+
+- Termination data collected today is retrospective and cannot become a feature known at historical T. Use it only to audit missing dead securities, with independently established listing intervals and identifiers.
+- A four-digit code is not an issuer identity; a market transfer, renamed company, security-type change, or code reuse creates distinct instrument intervals until verified.
+- Historical TWSE and TPEx membership denominators must be reconstructed independently. A six-date OHLCV sample and the TWSE termination list are insufficient.
+- Until official source schema, scope, retention permission, listing intervals and independent validation pass, keep historical-universe gate **NOT_VERIFIED** and do not enable real-stock/full-market backtests.
+
+## Acceptance artifact for follow-up
+
+A bounded research-only run should publish: source URL and retrieval timestamp, SHA256 of raw bytes and normalized rows, schema inventory, dated row samples, coverage/unknown-field counts, independent cross-checks, explicit license status and STOP_ERROR / STOP_REVIEW_REQUIRED gate decision. Do not alter production scanner, LINE, or Kronos.
