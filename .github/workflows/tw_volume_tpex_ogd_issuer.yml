@@ -1,0 +1,45 @@
+name: TW Volume TPEx Issuer Identity OGD 25036 (one licensed CSV)
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths:
+      - '.github/workflows/tw_volume_tpex_ogd_issuer.yml'
+      - 'research_backtest/tpex_ogd_issuer_snapshot.py'
+      - 'research_backtest/tpex_ogd_issuer_gate.py'
+      - 'tests/test_research_tpex_ogd_issuer.py'
+
+permissions:
+  contents: read
+
+concurrency:
+  group: tw-volume-tpex-ogd-issuer-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  licensed-issuer-csv:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - name: Install test dependency
+        run: python -m pip install pytest
+      - name: Verify complete offline research suite
+        run: python -m pytest -q tests/test_research_*.py
+      - name: Fetch one open-licensed OGD 25036 current issuer CSV
+        run: python -m research_backtest.tpex_ogd_issuer_snapshot --out tpex-ogd-issuer-output
+      - name: Verify source/normalized hashes and stop before historic membership inference
+        if: always()
+        run: python -m research_backtest.tpex_ogd_issuer_gate
+      - name: Preserve licensed source bytes and QA evidence
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: tw-volume-tpex-ogd-25036-${{ github.run_id }}-${{ github.run_attempt }}
+          path: tpex-ogd-issuer-output/
+          if-no-files-found: warn
+          retention-days: 14
