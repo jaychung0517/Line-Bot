@@ -29,3 +29,44 @@ The portal metadata pages provide license labels, update frequencies and resourc
 5. A later dataset acceptance report must show covered years, distinct issuer/security counts, duplicates, missingness, transfer/code-reuse checks, official sessions and corporate-action checks, independent validation numerator/denominator, source licenses and restore proof. Six external gates remain **NOT_VERIFIED** until supported by actual evidence.
 
 No production scanner, LINE, or Kronos changes; no bulk market download; no real-market profitability claims.
+
+## 2026-11-12: specifically licensed current TPEx issuer snapshot experiment
+
+The [government data portal dataset #25036](https://data.gov.tw/dataset/25036)
+publishes **上櫃公司基本資料** and explicitly labels its resource
+**政府資料開放授權條款－第1版 (OGD 1.0)**. Its CSV download points to
+the specific official resource:
+
+`https://mopsfin.twse.com.tw/opendata/t187ap03_O.csv`
+
+Portal fields relevant for research are `出表日期`, `公司代號`,
+`公司名稱`, `營利事業統一編號`, `上櫃日期`; additional director/contact
+columns may be present but are **excluded from the normalized output**.
+
+A bounded, independent **one-resource** research workflow is
+`.github/workflows/tw_volume_tpex_ogd_issuer.yml`. On its first merge,
+it downloads only this declared publicly licensed CSV, without scanning
+company profiles or paginating the separate restricted TPEx website.
+It verifies complete byte SHA256, raw CSV encoding/schema, company code,
+registration-ID presence and ROC/Gregorian listing-date format. It
+produces a minimal code/name/registration/listing-date CSV with SHA256
+and a QA manifest; original source bytes remain in a private GitHub
+Artifact with 14-day retention, **not permanent archive**.
+
+**Important evidence boundary:** a present-day issuer CSV is a
+**current snapshot**. Its reported `上櫃日期` is a retrospective
+attribute; it does NOT prove an earlier date's available stock universe
+or the exact first trade, issuer survival, historical market transfers,
+code reuse, delisted securities or data release time. The OGD license
+is source-specific; it cannot be transferred to the undocumented
+`/www/zh-tw/company/deListed` web API. The quality gate must return
+`STOP_REVIEW_REQUIRED` when successfully fetched, with all long-range
+historical/PIT/corporate-action gates unverified. The accepted rows may
+be used as **current identity leads only**, never as a lookahead-free
+backtest denominator.
+
+Next priority after qualification: map existing official TWSE 265
+termination records and the 43 already sampled TPEx termination
+records into an independent reconciliation protocol with source-specific
+rights, market listing intervals, and a missing-identifier report. Do not
+retrieve the 583 TPEx web API rows without authorization.
