@@ -1,0 +1,86 @@
+name: TW Volume Synthetic Checkpoint Auto Restore (research only)
+
+on:
+  workflow_run:
+    workflows:
+      - TW Volume Synthetic Checkpoint Cross-Run (isolated)
+    types: [completed]
+
+permissions:
+  contents: read
+  actions: read
+
+concurrency:
+  group: tw-volume-synthetic-cross-run-restore-${{ github.event.workflow_run.id }}
+  cancel-in-progress: false
+
+jobs:
+  auto-restore:
+    # Triggered ONLY after the one-time main-branch push that auto-seals.
+    # Never run for untrusted pull requests or manually initiated restore runs.
+    if: >-
+      ${{ github.event.workflow_run.conclusion == 'success'
+          && github.event.workflow_run.event == 'push'
+          && github.event.workflow_run.head_branch == 'main'
+          && github.event.workflow_run.repository.full_name == github.repository }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: Checkout the exact tested source-run commit
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.workflow_run.head_sha }}
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+
+      - name: Download prior-run ZIP without extracting ZIP members
+        uses: actions/download-artifact@v4
+        with:
+          name: tw-synthetic-checkpoint
+          run-id: ${{ github.event.workflow_run.id }}
+          github-token: ${{ github.token }}
+          path: downloaded
+
+      - name: Download separately uploaded source-run SHA256
+        uses: actions/download-artifact@v4
+        with:
+          name: tw-synthetic-checkpoint-digest
+          run-id: ${{ github.event.workflow_run.id }}
+          github-token: ${{ github.token }}
+          path: downloaded-digest
+
+      - name: Fail closed, independently check ZIP bytes, then restore in this distinct run
+        shell: bash
+        env:
+          SOURCE_RUN_ID: ${{ github.event.workflow_run.id }}
+          CURRENT_RUN_ID: ${{ github.run_id }}
+        run: |
+          set -euo pipefail
+          test -f downloaded-digest/checkpoint.sha256
+          EXPECTED_SHA256="$(tr -d '\r\n' < downloaded-digest/checkpoint.sha256)"
+          python -m research_backtest.cross_run_checkpoint validate \
+            --source-run-id "$SOURCE_RUN_ID" \
+            --current-run-id "$CURRENT_RUN_ID" \
+            --expected-sha256 "$EXPECTED_SHA256"
+          python -m research_backtest.checkpoint_restore \
+            --archive downloaded/checkpoint.zip \
+            --destination restored-checkpoint \
+            --expected-sha256 "$EXPECTED_SHA256"
+          python -m research_backtest.checkpoint_integrity verify --dir restored-checkpoint
+          mkdir -p restore-evidence
+          python -c 'import json,os,pathlib;pathlib.Path("restore-evidence/result.json").write_text(json.dumps(dict(status="CROSS_RUN_SYNTHETIC_RESTORE_VERIFIED_ONLY", source_run_id=os.environ["SOURCE_RUN_ID"], restore_run_id=os.environ["CURRENT_RUN_ID"], synthetic_only=True, durable_backup_verified=False, history_quality_verified=False), indent=2)+"\n", encoding="utf-8")'
+          echo "CROSS_RUN_SYNTHETIC_RESTORE_VERIFIED_ONLY" >> "$GITHUB_STEP_SUMMARY"
+          echo "Source run: $SOURCE_RUN_ID; restore run: $CURRENT_RUN_ID" >> "$GITHUB_STEP_SUMMARY"
+          echo "Synthetic fixture only; durable backup and market history quality remain NOT_VERIFIED" >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Preserve bounded synthetic restoration evidence
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: tw-synthetic-auto-restore-${{ github.run_id }}
+          path: restore-evidence/
+          if-no-files-found: warn
+          retention-days: 14
