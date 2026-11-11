@@ -28,3 +28,36 @@ Research-only evidence protocol, 2026-11-11. This is **not** an ingested dataset
 ## Acceptance artifact for follow-up
 
 A bounded research-only run should publish: source URL and retrieval timestamp, SHA256 of raw bytes and normalized rows, schema inventory, dated row samples, coverage/unknown-field counts, independent cross-checks, explicit license status and STOP_ERROR / STOP_REVIEW_REQUIRED gate decision. Do not alter production scanner, LINE, or Kronos.
+
+## Bounded public-page inspection implementation (follow-up)
+
+The isolated research workflow `.github/workflows/tw_volume_tpex_delisted_page.yml`
+will automatically run once after its own merge to `main`, or on manual dispatch.
+It performs **only one fixed query-page GET** to
+`https://www.tpex.org.tw/zh-tw/mainboard/listed/delisted.html`.
+The page is an official *search UI*, not a documented dataset API.
+
+- Maximum five attempts with 20-second timeout, 6-MiB body cap,
+  2/4/8/16-second exponential backoff and 0–0.5s jitter. Only retry
+  transient network failures and HTTP 408/429/500/502/503/504/520–524.
+  Do not retry authentication, parameter or TLS failures. Reject redirects
+  to any changed URL.
+- Save original official HTML response, retrieval time, SHA256 and a small
+  machine-readable inventory of visible forms, script names, and HTML action
+  hints. **Action hints are not approved API endpoints and are never fetched
+  automatically.**
+- The gate independently re-parses and hashes the response. On valid page
+  evidence it yields `STOP_REVIEW_REQUIRED`, because no historical rows
+  have yet been proven. If the host blocks cloud runners, the page changes
+  or evidence cannot be verified, it returns `STOP_ERROR` and preserves
+  the raw file/diagnostics when available.
+- There is no all-year crawl, user login, proprietary dataset, production
+  write, real-market performance claim, or automatic progression past
+  historical identity/PIT/licensing gates.
+- GitHub Actions artifacts are temporary (14 days) and must not be called
+  independently verified permanent storage.
+
+The next phase must examine the archived official page and identify the
+actual query mechanism, along with any documented terms, before adding
+an allowlisted source-data request. Avoid silently assuming OpenAPI
+snapshots provide historical terminating-listing coverage.
