@@ -36,6 +36,10 @@ def seal(workdir: Path) -> str:
         for path in sorted(payload.iterdir()):
             zf.write(path, path.name)
     digest = hashlib.sha256(archive.read_bytes()).hexdigest()
+    # Outside of the ZIP, emitted as a SEPARATE immutable workflow artifact.
+    # This is a cross-run transport check, not an independent trust authority
+    # or long-term cloud backup.
+    (workdir / "checkpoint.sha256").write_text(digest + "\n", encoding="ascii")
     result = restore(archive, workdir / "local-restore-proof", digest)
     if not result["restored"] or result["durable_backup_verified"]:
         raise IntegrityError("Synthetic restore safety flags invalid")
