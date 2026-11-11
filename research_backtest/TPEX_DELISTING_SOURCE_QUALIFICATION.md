@@ -61,3 +61,34 @@ The next phase must examine the archived official page and identify the
 actual query mechanism, along with any documented terms, before adding
 an allowlisted source-data request. Avoid silently assuming OpenAPI
 snapshots provide historical terminating-listing coverage.
+
+## Page-linked JavaScript qualification: next bounded automatic step
+
+Official query-page [run #43013935293](https://github.com/jaychung0517/Line-Bot/actions/runs/43013935293)
+succeeded on the first request and preserved real TPEx HTML. The actual
+page shows a `tables.init` call with `pattern: API_PATTERN`,
+`action: "company/deListed"`, `autoLoad:true`, `serverPaging:true`,
+and form inputs `code`, `date`, `reason`.
+
+**A complete documented API URL has not yet been verified.** The page
+references three official scripts, which the *new* bounded workflow now
+retrieves from explicitly pinned official URLs:
+
+- `https://www.tpex.org.tw/rsrc/asset/js/global.js`
+- `https://www.tpex.org.tw/rsrc/js/main.js`
+- `https://www.tpex.org.tw/rsrc/js/tables.js`
+
+Only these three scripts are fetched, with strict HTTPS URL allowlist,
+20-second timeout, 3-MiB maximum source size, 5 maximum attempts on
+transient network/HTTP 408/429/500/502/503/504/520–524 errors,
+exponential delays, 1.5-second gaps, original SHA256/bytes inventory,
+and bounded route keyword excerpts. No JavaScript is executed and no
+inferred data URL is contacted. The gate returns `STOP_REVIEW_REQUIRED`
+after successful script source inspection, preserving original JS and
+quality report as a 14-day GitHub artifact.
+
+The *next* phase must derive the exact URL and query parameters from
+these archived official scripts, then separately test a narrow query
+and validate real historical codes, dates and categories. The action
+token `company/deListed` alone is **not** sufficient to authorize a
+market-wide historical crawl or prove complete delisting membership.
