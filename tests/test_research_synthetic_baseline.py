@@ -11,9 +11,11 @@ def sample(n=130):
     bars = [dict(stock_id="SYNTHETIC", date=(start + dt.timedelta(days=i)).isoformat(),
                  open=100., high=110., low=90., close=100., volume_shares=100.)
             for i in range(n)]
-    bars[115]["close"] = 105.
-    bars[115]["volume_shares"] = 250.
-    bars[116]["close"] = 109.
+    if n > 115:
+        bars[115]["close"] = 105.
+        bars[115]["volume_shares"] = 250.
+    if n > 116:
+        bars[116]["close"] = 109.
     return bars
 
 
