@@ -14,6 +14,7 @@ def test_synthetic_seal_restore_and_digest(tmp_path):
     root = tmp_path / "new"
     digest = seal(root)
     assert digest == hashlib.sha256((root / "checkpoint.zip").read_bytes()).hexdigest()
+    assert (root / "checkpoint.sha256").read_text(encoding="ascii") == digest + "\n"
     with zipfile.ZipFile(root / "checkpoint.zip") as zf:
         assert sorted(zf.namelist()) == ["checkpoint_sha256.json", "synthetic_only.json"]
         assert json.loads(zf.read("synthetic_only.json"))["market_data"] is False
@@ -53,3 +54,18 @@ def test_wrong_archive_digest_rejected(tmp_path):
     with pytest.raises(IntegrityError):
         restore(tmp_path / "checkpoint" / "checkpoint.zip", tmp_path / "restored", "0" * 64)
     assert not (tmp_path / "restored").exists()
+
+
+def test_separate_digest_file_never_fabricates_durable_backup(tmp_path):
+    root = tmp_path / "sealed-fixture"
+    digest = seal(root)
+    digest_file = root / "checkpoint.sha256"
+    assert digest_file.is_file()
+    assert digest_file.read_text(encoding="ascii").strip() == digest
+    with zipfile.ZipFile(root / "checkpoint.zip") as zf:
+        assert "checkpoint.sha256" not in zf.namelist()
+    result = restore(root / "checkpoint.zip", tmp_path / "restored-fixture",
+                     digest_file.read_text(encoding="ascii").strip())
+    assert result["restored"]
+    assert result["durable_backup_verified"] is False
+    assert result["history_quality_verified"] is False
