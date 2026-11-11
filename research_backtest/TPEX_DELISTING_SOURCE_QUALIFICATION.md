@@ -146,3 +146,26 @@ Even a reported table `totalCount` is **retrospective server metadata**,
 not proof of listing-event completeness, ordinary-stock type, PIT-safe
 trading knowledge or licensing rights. Continue to STOP_REVIEW_REQUIRED
 unless independent evidence resolves these gates.
+
+## 2026-11-11 verified official retrospective server count and depth sample
+
+Two-query official [run #43016113218](https://github.com/jaychung0517/Line-Bot/actions/runs/43016113218)
+returned **2025: 6 records, ALL: 10 first-page records and an official
+table-level `totalCount=583`**, both on first attempts. It confirms
+the site supports a retrospective all-year paginated view, but **only
+the retrieved pages have been source-verified**.
+
+A new separate, fixed-scope discovery step will retrieve the first
+`ALL` page, read its bounded server `totalCount`, then sample
+up to four additional offsets near 25%, 50%, 75% and the **final page**,
+with at most 10 records per request. For the observed count 583, the
+sampled offsets would be **0, 140, 290, 430, 580**, i.e. up to
+43 source rows, never the complete 583. Total count must remain stable,
+each requested page must match the source SHA256 and expected row count.
+Transient network/HTTP 522 retries are bounded, with a 1.5-second
+inter-request pause. Any mismatch stops with preserved partial artifacts.
+
+This establishes sample historical *depth* only, not completeness of
+TPEx terminated-listing membership or unbiased instrument identities.
+No full 59-page archive, market-trading strategy, corporate-action
+backfill, PIT assertion, or independent permanent backup is enabled.
