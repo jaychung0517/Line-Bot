@@ -122,3 +122,27 @@ make termination information available before the announcement date.
 The raw table must be independently reconciled with official notices,
 listing-start dates, transfers, corporate actions and price histories
 before historical return research can use the data.
+
+## 2026-11-11 live first-page result and bounded year-filter extension
+
+[Run #43015364282](https://github.com/jaychung0517/Line-Bot/actions/runs/43015364282)
+successfully retrieved 7 **current-year (2026)** terminated-listing rows,
+on the first official POST request. The response has one table and exactly
+five fields: `股票代號`, `公司名稱`, `終止上櫃日期`,
+`終止上櫃原因`, `公司資料網址`. Server `totalCount=7`
+lives **inside the table**, not at JSON root; the previous first-page
+manifest conservatively marked that outer-root total as unknown.
+
+The original official page date selector is `data-format=YA` with a
+2021-01-01 picker floor. Its archived JavaScript explicitly renders
+option values `"ALL"` (all) or `"YYYY"` (specific year). The next
+**two-query** experiment validates only `date=2025` and `date=ALL`,
+with `paging-offset=0`, `paging-size=10`, keeping the original
+official endpoint fixed and using separate SHA256-pinned response bytes.
+It must never automatically iterate pages or years, and it does not
+imply any coverage before the official UI's 2021 floor.
+
+Even a reported table `totalCount` is **retrospective server metadata**,
+not proof of listing-event completeness, ordinary-stock type, PIT-safe
+trading knowledge or licensing rights. Continue to STOP_REVIEW_REQUIRED
+unless independent evidence resolves these gates.
