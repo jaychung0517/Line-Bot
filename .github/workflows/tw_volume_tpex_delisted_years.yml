@@ -1,0 +1,45 @@
+name: TW Volume TPEx Delisting Two-Year First-Page QA
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths:
+      - '.github/workflows/tw_volume_tpex_delisted_years.yml'
+      - 'research_backtest/tpex_delisted_year_probe.py'
+      - 'research_backtest/tpex_delisted_year_gate.py'
+      - 'tests/test_research_tpex_delisted_years.py'
+
+permissions:
+  contents: read
+
+concurrency:
+  group: tw-volume-tpex-two-year-filters-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  tpex-two-filter-probe:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - name: Install offline tests
+        run: python -m pip install pytest
+      - name: Verify research regression suite
+        run: python -m pytest -q tests/test_research_*.py
+      - name: Fetch only 2025 and ALL first pages, max 10 rows each
+        run: python -m research_backtest.tpex_delisted_year_probe --out tpex-delisted-years-output
+      - name: Check SHA256, official dates and stop on incomplete historical evidence
+        if: always()
+        run: python -m research_backtest.tpex_delisted_year_gate
+      - name: Keep official raw JSON and quality diagnostics
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: tpex-delisted-years-${{ github.run_id }}-${{ github.run_attempt }}
+          path: tpex-delisted-years-output/
+          if-no-files-found: warn
+          retention-days: 14
