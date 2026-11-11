@@ -53,7 +53,7 @@ jobs:
       - name: Install test requirement
         run: python -m pip install pytest
       - name: Run offline regression suite
-        run: python -m pytest -q tests/test_research_phase1.py tests/test_research_drive_backup.py tests/test_research_known_halts.py tests/test_research_history_quality.py tests/test_research_pre_volume_patterns.py tests/test_research_history_auto_gate.py tests/test_research_official_market.py tests/test_research_monthly_history.py tests/test_research_bulk_daily.py tests/test_research_checkpoint_integrity.py tests/test_research_checkpoint_restore.py tests/test_research_fixture_outcomes.py tests/test_research_cross_run_checkpoint.py tests/test_research_synthetic_baseline.py tests/test_research_event_driven_restore.py tests/test_research_twse_delisted.py tests/test_research_tpex_delisted_page.py tests/test_research_tpex_delisted_js.py
+        run: python -m pytest -q tests/test_research_phase1.py tests/test_research_drive_backup.py tests/test_research_known_halts.py tests/test_research_history_quality.py tests/test_research_pre_volume_patterns.py tests/test_research_history_auto_gate.py tests/test_research_official_market.py tests/test_research_monthly_history.py tests/test_research_bulk_daily.py tests/test_research_checkpoint_integrity.py tests/test_research_checkpoint_restore.py tests/test_research_fixture_outcomes.py tests/test_research_cross_run_checkpoint.py tests/test_research_synthetic_baseline.py tests/test_research_event_driven_restore.py tests/test_research_twse_delisted.py tests/test_research_tpex_delisted_page.py tests/test_research_tpex_delisted_js.py tests/test_research_tpex_delisted_rows.py
 
   public-api-probe:
     if: github.event_name == 'pull_request'
