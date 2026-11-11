@@ -1,0 +1,75 @@
+name: TW Volume Dual-Market Current Identity (two licensed artifacts)
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths:
+      - '.github/workflows/tw_volume_dual_market_identity.yml'
+      - 'research_backtest/dual_market_current_identity.py'
+      - 'research_backtest/dual_market_current_identity_gate.py'
+      - 'tests/test_research_dual_market_current_identity.py'
+
+permissions:
+  contents: read
+  actions: read
+
+concurrency:
+  group: tw-volume-current-issuer-join-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  current-issuer-register-audit:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+
+      - name: Install regression dependencies
+        run: python -m pip install pytest
+
+      - name: Verify every research fixture and quality guard
+        run: python -m pytest -q tests/test_research_*.py
+
+      - name: Fetch ONLY previously saved government-licensed TWSE company snapshot
+        uses: actions/download-artifact@v4
+        with:
+          name: tw-volume-twse-ogd-18419-43123111678-1
+          run-id: 43123111678
+          github-token: ${{ github.token }}
+          path: prior/twse-current
+
+      - name: Fetch ONLY previously saved government-licensed TPEx company snapshot
+        uses: actions/download-artifact@v4
+        with:
+          name: tw-volume-tpex-ogd-25036-43118031373-1
+          run-id: 43118031373
+          github-token: ${{ github.token }}
+          path: prior/tpex-current
+
+      - name: Audit source hashes and compare current codes and registration IDs
+        run: |
+          python -m research_backtest.dual_market_current_identity \
+            --twse prior/twse-current \
+            --tpex prior/tpex-current \
+            --out dual-market-identity-output
+
+      - name: Recalculate and refuse unsupported historical PIT conclusions
+        if: always()
+        run: |
+          python -m research_backtest.dual_market_current_identity_gate \
+            --twse prior/twse-current \
+            --tpex prior/tpex-current \
+            --out dual-market-identity-output
+
+      - name: Retain bounded current-only identity review and stop reasons
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: tw-volume-dual-market-identity-${{ github.run_id }}-${{ github.run_attempt }}
+          path: dual-market-identity-output/
+          if-no-files-found: warn
+          retention-days: 14
