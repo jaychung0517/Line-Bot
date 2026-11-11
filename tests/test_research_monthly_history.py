@@ -199,3 +199,16 @@ def test_persistent_failure_saves_partial_checkpoint(tmp_path):
     assert (folder / "monthly_manifest.json").exists()
     verdict = evaluate(result, folder, samples=(("twse", "2330", "2016-01"),))
     assert verdict["status"] == "STOP_ERROR"
+
+
+def test_cloudflare_522_monthly_retry_then_success():
+    calls, delays = [], []
+    def opener(req, timeout):
+        calls.append(req.full_url)
+        if len(calls) == 1:
+            raise urllib.error.HTTPError(req.full_url, 522, "origin timed out", {}, None)
+        return Response(raw_sample("twse", "2025-01"))
+    raw, attempts = fetch(url_for("twse", "2330", "2025-01"),
+                          opener=opener, sleep=delays.append, jitter=lambda: 0)
+    assert attempts == 2 and len(calls) == 2 and delays == [2.0]
+    assert parse_month(raw, "twse", "2330", "2025-01")["state"] == "observed"

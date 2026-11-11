@@ -51,7 +51,8 @@ https://accessibility.twse.com.tw/zh/trading/historical/stock-day.html
 - Five requests at most per stock-month, HTTP timeout 20s, 8-MiB body limit,
   exponential 2/4/8/16s backoff with bounded jitter, numeric Retry-After
   respected, and 1.5s pause between sample requests.
-- Retry only connection/reset/timeouts, 408/429/500/502/503/504 and
+- Retry only connection/reset/timeouts, 408/429/500/502/503/504,
+  transient Cloudflare 520–524 (e.g., HTTP 522 origin timeout), and
   transient HTTP-200 non-JSON (e.g., HTML WAF page). Stop on 400/401/403/404
   after one attempt; stop and preserve partial data on exhausted attempts.
 - The machine-checkable QA gate verifies source identity, month alignment,
