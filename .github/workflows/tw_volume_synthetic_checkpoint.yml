@@ -1,6 +1,10 @@
 name: TW Volume Synthetic Checkpoint Cross-Run (isolated)
 
 on:
+  push:
+    branches: [main]
+    paths:
+      - '.github/workflows/tw_volume_synthetic_checkpoint.yml'
   workflow_dispatch:
     inputs:
       mode:
@@ -27,7 +31,7 @@ concurrency:
 
 jobs:
   synthetic-seal:
-    if: inputs.mode == 'seal'
+    if: github.event_name == 'push' || inputs.mode == 'seal'
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
@@ -43,6 +47,13 @@ jobs:
         with:
           name: tw-synthetic-checkpoint
           path: checkpoint-work/checkpoint.zip
+          if-no-files-found: error
+          retention-days: 14
+      - name: Upload separate checkpoint digest (same source run)
+        uses: actions/upload-artifact@v4
+        with:
+          name: tw-synthetic-checkpoint-digest
+          path: checkpoint-work/checkpoint.sha256
           if-no-files-found: error
           retention-days: 14
 
