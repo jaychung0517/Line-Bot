@@ -1,0 +1,78 @@
+name: TW Volume FSC 2012 Feb04 Saturday Evidence and Website Rights Gate (offline)
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths:
+      - '.github/workflows/tw_volume_2012feb04_fsc_saturday_source_triage.yml'
+      - 'research_backtest/historic_2012feb04_source_admission_rights_triage.py'
+      - 'tests/test_research_historic_2012feb04_source_admission_rights_triage.py'
+      - 'research_backtest/HISTORIC_2012_FEB04_FSC_PRIMARY_WORKDAY_AND_TWSE_TERMS_GATE.md'
+
+permissions:
+  contents: read
+  actions: read
+
+concurrency:
+  group: tw-volume-fsc-2012feb04-source-tier-rights-no-webpage-crawl
+  cancel-in-progress: false
+
+jobs:
+  first-original-prior-replay-and-limited-evidence-register:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - name: Install offline regression test runner only
+        run: python -m pip install pytest
+      - name: All existing research regressions plus new 2012 Feb04 source/admission tests
+        run: python -m pytest -q tests/test_research_*.py
+      - name: Restore original pinned prior private 2232 event source-impact archive only
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh api 'repos/jaychung0517/Line-Bot/actions/artifacts/13993494627/zip' > original-private-2232-events-historic-saturday.zip
+          echo 'c25e0ca77eff80103d0a41bb04eead10b7b73e38fbb7c1e52262ebac8cf0c1a7  original-private-2232-events-historic-saturday.zip' | sha256sum -c -
+      - name: Evaluate 2012 official FSC workday and secondary actual-trade citation as NON-admitted tier
+        run: |
+          python -m research_backtest.historic_2012feb04_source_admission_rights_triage \
+            --previous-2232-saturday-impact-zip original-private-2232-events-historic-saturday.zip \
+            --out private-fsc-2012-feb04-source-rights-gate
+      - name: Private derived source dates and URLs only; never copyrighted PDF, FinMind, prices
+        uses: actions/upload-artifact@v4
+        with:
+          name: tw-volume-private-fsc-2012-feb04-source-rights-${{ github.run_id }}
+          path: private-fsc-2012-feb04-source-rights-gate/
+          retention-days: 14
+          if-no-files-found: error
+
+  automatically-followup-independent-source-bytes-gate-replay:
+    needs: first-original-prior-replay-and-limited-evidence-register
+    if: success()
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - name: Restore first job's private newly derived evidence
+        uses: actions/download-artifact@v4
+        with:
+          name: tw-volume-private-fsc-2012-feb04-source-rights-${{ github.run_id }}
+          path: private-fsc-2012-feb04-source-rights-gate
+      - name: Independently reacquire only user's original SHA-pinned GitHub derived artifact
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh api 'repos/jaychung0517/Line-Bot/actions/artifacts/13993494627/zip' > original-private-2232-events-historic-saturday.zip
+          echo 'c25e0ca77eff80103d0a41bb04eead10b7b73e38fbb7c1e52262ebac8cf0c1a7  original-private-2232-events-historic-saturday.zip' | sha256sum -c -
+      - name: Rebuild date-tier and admission/rights manifest; compare all output bytes EXACT
+        run: |
+          python -m research_backtest.historic_2012feb04_source_admission_rights_triage \
+            --previous-2232-saturday-impact-zip original-private-2232-events-historic-saturday.zip \
+            --out private-fsc-2012-feb04-source-rights-gate --verify
