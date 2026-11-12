@@ -137,7 +137,7 @@ def parse_quote(data,month):
         return {"state":"WRONG_CODE_OR_SCHEMA","matched":[]}
     tabs=obj.get("tables",[])
     if not isinstance(tabs,list):return {"state":"UNRECOGNIZED_QUOTE_TABLE","matched":[]}
-    dates={d.replace("-","/") for p in STOCK_DATES for d in p if d.startswith(month[:7])}
+    dates={d.replace("-","/") for p in STOCK_DATES for d in p if d.replace("-","/").startswith(month[:7])}
     dates_roc={(str(int(d[:4])-1911)+d[4:]) for d in dates}
     found=[]
     for t in tabs:
