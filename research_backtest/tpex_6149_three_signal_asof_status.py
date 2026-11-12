@@ -202,6 +202,12 @@ def orig_stock_events(cohort_zip,price_zip,official_zip):
                 })
         return out
 
+def roc_from_iso(day):
+    """A provider 2008-04-25 date maps to official ROC 97/04/25."""
+    import datetime
+    parsed=datetime.date.fromisoformat(day)
+    return f"{parsed.year-1911}/{parsed.month:02d}/{parsed.day:02d}"
+
 def collect(cohort_zip,price_zip,official_zip,out,*,getter=None,sleep=time.sleep):
     original_legs=orig_stock_events(cohort_zip,price_zip,official_zip)
     out.mkdir(parents=True,exist_ok=False)
@@ -249,7 +255,7 @@ def collect(cohort_zip,price_zip,official_zip,out,*,getter=None,sleep=time.sleep
             # June OFFICIAL quote exists in the previously pinned archive;
             # do not pretend we fetched it again.
             hist=original_official_quote_source(official_zip)["2008/06/01"]
-            roc=f"{int(day[:4])-1911}/{day[5:]}"
+            roc=roc_from_iso(day)
             target=next((r for r in hist["all_days"] if r["roc_day"]==roc),None)
             quote={"state":"PINNED_PRIOR_PUBLIC_JUNE_OFFICIAL_QUOTE",
                 "matched":[{
@@ -259,7 +265,7 @@ def collect(cohort_zip,price_zip,official_zip,out,*,getter=None,sleep=time.sleep
                     "quoted_close":None if target["raw_close"]=="--" else float(target["raw_close"]),
                     "zero_trade_quote":target["no_transaction_quote"],
                 }]} if target else {"state":"NO_FIXED_DATES_QUOTED_UNCONFIRMED","matched":[]}
-        roc=f"{int(day[:4])-1911}/{day[5:]}"
+        roc=roc_from_iso(day)
         qr=next((z for z in (quote or {}).get("matched",[]) if z["official_roc_date"]==roc),None)
         st=(stat or {}).get("state","SOURCE_UNAVAILABLE_UNCONFIRMED")
         row={
