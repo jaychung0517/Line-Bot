@@ -1,0 +1,60 @@
+name: TW Volume Frozen 16 Real Historic T-minus-1 Patterns + Nonspike Controls
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths:
+      - '.github/workflows/tw_volume_historic_sixteen_tminus1_controls.yml'
+      - 'research_backtest/historic_exit_sixteen_tminus1_controls.py'
+      - 'tests/test_research_historic_exit_sixteen_tminus1_controls.py'
+
+permissions:
+  contents: read
+  actions: read
+
+concurrency:
+  group: tw-volume-frozen-historic-sixteen-offline-pattern-controls
+  cancel-in-progress: false
+
+jobs:
+  offline-archived-16-code-pattern-and-control-audit:
+    runs-on: ubuntu-latest
+    timeout-minutes: 35
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - name: Install offline research test runner
+        run: python -m pip install pytest
+      - name: Entire research-only regression suite (no market data calls)
+        run: python -m pytest -q tests/test_research_*.py
+      - name: Restore previously archived immutable PRIVATE NONCOMMERCIAL data
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh api 'repos/jaychung0517/Line-Bot/actions/artifacts/13936187268/zip' > frozen-historic-16-selection.zip
+          echo '2dffe977edbf50e1fd172a70ba39f871d4dc5ac88cc6970f29fc73d3fdbe6b93  frozen-historic-16-selection.zip' | sha256sum -c -
+          gh api 'repos/jaychung0517/Line-Bot/actions/artifacts/13937221202/zip' > frozen-historic-16-source.zip
+          echo '5878ae1cc2b312418fc3efa5742b3bbc4182bb64249e9086047f08df5e576952  frozen-historic-16-source.zip' | sha256sum -c -
+      - name: Regenerate seven T-1 pattern labels, raw quality gates and nonspike controls
+        run: |
+          python -m research_backtest.historic_exit_sixteen_tminus1_controls \
+            --source-zip frozen-historic-16-source.zip \
+            --cohort-zip frozen-historic-16-selection.zip \
+            --out sixteen-historic-tminus1-control-research
+      - name: Independently replay both provider archives and all derived bytes
+        run: |
+          python -m research_backtest.historic_exit_sixteen_tminus1_controls \
+            --source-zip frozen-historic-16-source.zip \
+            --cohort-zip frozen-historic-16-selection.zip \
+            --out sixteen-historic-tminus1-control-research --verify
+      - name: Preserve only derived private source/QA/pair ledgers, NOT original provider data
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: tw-volume-historic-16-tminus1-nonspike-pairs-${{ github.run_id }}
+          path: sixteen-historic-tminus1-control-research/
+          retention-days: 14
+          if-no-files-found: warn
