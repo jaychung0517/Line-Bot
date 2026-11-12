@@ -82,3 +82,28 @@ Old runs remain valid evidence of what was received, but their
 normalized corporate-registration join is no longer approved.
 Do not silently substitute or rewrite old immutable GitHub Artifacts.
 Historical PIT membership and market transfers remain NOT_VERIFIED.
+
+## Correction actually verified and superseding artifact IDs
+
+[PR #34](https://github.com/jaychung0517/Line-Bot/pull/34)
+fixed the `00000000` registration sentinel in both specifically licensed
+current-company source normalizers; 296 offline research tests passed.
+
+- **TWSE corrected source run
+  [#43124449227](https://github.com/jaychung0517/Line-Bot/actions/runs/43124449227)**
+  is **1,099 companies**, 8 explicitly missing registration IDs, 0 bad
+  codes/names or listing dates. SHA-verified corrected
+  [artifact #13902486056](https://github.com/jaychung0517/Line-Bot/actions/runs/43124449227/artifacts/13902486056).
+- **TPEx corrected source run
+  [#43124449233](https://github.com/jaychung0517/Line-Bot/actions/runs/43124449233)**
+  remains **897 companies**, 0 placeholders/missing IDs and the same
+  source-specific OGD #25036 restriction.
+- Both source jobs intentionally return exit 3 / `STOP_REVIEW_REQUIRED`
+  with `errors=[]`. They do **not** claim complete historical or PIT
+  market membership.
+
+The next dual-market audit must download only these **two corrected**
+source artifacts. It will explicitly report missing registration ID
+counts and reject old source normalized artifacts which no longer
+match the strengthened parser. Matching code or registration ID across
+present-day snapshots still cannot prove a historical transfer.
