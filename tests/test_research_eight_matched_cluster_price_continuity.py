@@ -105,3 +105,13 @@ def test_source_and_all_profit_claims_immutably_locked():
     for k in ("volume_causal_effect_established","live_order_fill_and_pnl_verified",
               "corporate_actions_adjusted","issuer_day_ordinary_stock_identity_verified"):
         assert k in LOCKS
+
+def test_previous_match_status_is_normalized_exactly_once():
+    from research_backtest.eight_matched_cluster_price_continuity import normalize_matched_status
+    for state in ("MATCHED","NOT_MATCHED","SOURCE_QUALITY_EXCLUDED",
+                  "FORWARD_ACTION_OR_CENSOR"):
+        assert normalize_matched_status({"match_status":state})=={"matched_status":state}
+    with pytest.raises(ValueError,match="Unknown previous"):
+        normalize_matched_status({"matched_status":"MATCHED"})
+    with pytest.raises(ValueError,match="Unknown previous"):
+        normalize_matched_status({"match_status":"UNVERIFIED_SUCCESS"})
