@@ -118,7 +118,10 @@ def provider_price(code: str, start: str, end: str, *, sleep_fn=time.sleep):
                 raw = response.read(MAX_RESPONSE_BYTES + 1)
             if len(raw) > MAX_RESPONSE_BYTES:
                 raise ProviderBlocked("Excessive or unauthorized source response")
-            response_data = json.loads(raw)
+            try:
+                response_data = json.loads(raw)
+            except (ValueError, UnicodeDecodeError) as exc:
+                raise ProviderBlocked("Provider response not parseable; stop on ambiguous rights") from exc
             if (not isinstance(response_data, dict)
                 or str(response_data.get("status")) != "200"
                 or not isinstance(response_data.get("data"), list)):
