@@ -1,0 +1,59 @@
+name: TW Volume Archived Six-Day Price Readiness Audit
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths:
+      - '.github/workflows/tw_volume_archived_day_count.yml'
+      - 'research_backtest/archived_day_count_audit.py'
+      - 'tests/test_research_archived_day_count.py'
+
+permissions:
+  contents: read
+  actions: read
+
+concurrency:
+  group: tw-volume-archived-day-count
+  cancel-in-progress: false
+
+jobs:
+  six-day-audit:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - name: Install pytest
+        run: python -m pip install pytest
+      - name: Run all research regressions
+        run: python -m pytest -q tests/test_research_*.py
+      - name: Restore old six-day original market data
+        uses: actions/download-artifact@v4
+        with:
+          name: tw-volume-bulk-day-42842506926-1
+          run-id: 42842506926
+          github-token: ${{ github.token }}
+          path: prior/bulk
+      - name: Restore existing licensed FSC monthly company census
+        uses: actions/download-artifact@v4
+        with:
+          name: tw-volume-fsc-103533-monthly-evidence
+          run-id: 43146796047
+          github-token: ${{ github.token }}
+          path: prior/fsc
+      - name: Compute ONLY derived six-day code vs OHLCV count diagnostics
+        run: python -m research_backtest.archived_day_count_audit --bulk prior/bulk --fsc prior/fsc --out archived-day-count-output
+      - name: Independently verify previous source hashes and protect PIT
+        if: always()
+        run: python -m research_backtest.archived_day_count_audit --verify --bulk prior/bulk --fsc prior/fsc --out archived-day-count-output
+      - name: Retain derived counts only, never raw website contents
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: tw-volume-six-day-derived-${{ github.run_id }}
+          path: archived-day-count-output/
+          retention-days: 14
+          if-no-files-found: warn
