@@ -1,0 +1,79 @@
+name: TW Volume 8053 Six Historical Unpriced-Volume TPEx Source Checks (bounded)
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths:
+      - '.github/workflows/tw_volume_8053_six_unpriced_tpex_source.yml'
+      - 'research_backtest/tpex_8053_six_unpriced_original_source_probe.py'
+      - 'research_backtest/HISTORIC_8053_SAMPLED_OFFICIAL_SOURCE_PREREG.md'
+      - 'tests/test_research_tpex_8053_six_unpriced_original_source_probe.py'
+
+permissions:
+  contents: read
+  actions: read
+
+concurrency:
+  group: tw-volume-research-only-8053-six-original-official-samples
+  cancel-in-progress: false
+
+jobs:
+  bounded-public-official-sources-for-six-frozen-8053-anomaly-days:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - name: Offline regression runner
+        run: python -m pip install pytest
+      - name: Entire original research-only synthetic/offline regression suite
+        run: python -m pytest -q tests/test_research_*.py
+      - name: Restore only pinned original 16-code PRIVATE NONCOMMERCIAL source ZIP
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh api 'repos/jaychung0517/Line-Bot/actions/artifacts/13937221202/zip' > frozen-private-16-provider-stock.zip
+          echo '5878ae1cc2b312418fc3efa5742b3bbc4182bb64249e9086047f08df5e576952  frozen-private-16-provider-stock.zip' | sha256sum -c -
+      - name: Exactly five single-code TPEx monthly quotes plus six dated special-status tables
+        run: |
+          python -m research_backtest.tpex_8053_six_unpriced_original_source_probe \
+            --original-price-zip frozen-private-16-provider-stock.zip \
+            --out private-8053-original-public-official-sample
+      - name: Archive private original official responses and 8053 derived source QA
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: tw-volume-private-8053-six-official-samples-${{ github.run_id }}
+          path: private-8053-original-public-official-sample/
+          retention-days: 14
+          if-no-files-found: warn
+
+  automatically-follow-up-independent-source-verification:
+    needs: bounded-public-official-sources-for-six-frozen-8053-anomaly-days
+    if: success()
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - name: Restore original private official evidence artifact from preceding job
+        uses: actions/download-artifact@v4
+        with:
+          name: tw-volume-private-8053-six-official-samples-${{ github.run_id }}
+          path: private-8053-original-public-official-sample
+      - name: Restore original pinned PRIVATE code price source with independent ZIP SHA
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh api 'repos/jaychung0517/Line-Bot/actions/artifacts/13937221202/zip' > frozen-private-16-provider-stock.zip
+          echo '5878ae1cc2b312418fc3efa5742b3bbc4182bb64249e9086047f08df5e576952  frozen-private-16-provider-stock.zip' | sha256sum -c -
+      - name: Reparse all six original source anomalies and every original public official response body SHA
+        run: |
+          python -m research_backtest.tpex_8053_six_unpriced_original_source_probe \
+            --original-price-zip frozen-private-16-provider-stock.zip \
+            --out private-8053-original-public-official-sample --verify
