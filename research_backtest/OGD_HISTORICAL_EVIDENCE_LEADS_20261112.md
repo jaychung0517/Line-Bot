@@ -61,3 +61,43 @@ must never automatically imply a valid simulated fill.
 No market-wide price history, return backtest, trade execution,
 brokerage APIs, production scanner, LINE, Kronos or unlicensed TPEx
 delisting web endpoints are altered.
+
+## 2026-11-12 actual government CSV — fixed ROC representation
+
+After [run #43132536751](https://github.com/jaychung0517/Line-Bot/actions/runs/43132536751)
+the official *single* OGD #48665 CSV was successfully retrieved
+on the first attempt and source+normalized SHA256 preserved
+([artifact #13905582797](https://github.com/jaychung0517/Line-Bot/actions/runs/43132536751/artifacts/13905582797)).
+**362 source rows** were present, but the initial date parser
+misclassified all 362 because the official fields are:
+
+- `資料日期="115"` = **ROC YEAR 115 (2026), not an exact announcement date**.
+- `暫停交易日期="1150618"`, `恢復交易日期="1150622"` are
+  **7-digit compact ROC dates**.
+- `暫停交易時間="080000"` and corresponding resume times are
+  raw HHMMSS strings. They are **not yet interpreted as verified
+  market-hours availability**.
+- The 362 rows have 181 suspend-only and 181 resume-only source
+  observations, with 181 codes appearing twice in the
+  original file; this does **not** automatically prove 181 complete,
+  PIT-available or executable halt intervals.
+- The data includes ordinary-format 4-digit codes but also 5/6-digit
+  instruments and alphanumeric suffixes (e.g. `72597U`);
+  consequently these are **not 362 ordinary-stock announcements**.
+- The actual source `資料日期` field is **115 on every row**.
+  Despite its title containing 「歷史」, this retrieved CSV shows
+  **only 2026**, not a proven 2010–2026 historical suspension database.
+
+The follow-up decoder now separates an observed ROC record year
+from an exact publication date, supports compact ROC dates, accepts
+non-equity code strings *only as source observations*, independently
+counts non-four-digit codes, and leaves all ordinary-equity, PIT,
+historical census, and tradability gates **NOT_VERIFIED**.
+Incorrect or unknown dates/code types must fail closed instead of
+inventing empty or nonexistent market sessions. Do not construct
+historical strategy fill rules from this CSV alone.
+
+The previous archive remains immutable evidence of the source at
+retrieval time, but its **normalized date columns are superseded**.
+A verified fresh normalized Artifact is required before any further
+research join.
