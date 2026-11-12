@@ -20,6 +20,12 @@ MAX_BODY=1500000
 BLOCKED=("exact_6149_halt_effective_day_verified","no_6149_row_proves_suspension",
          "legal_issuer_PIT_ordinary_share_universe_verified",
          "historical_6149_cash_adjustment_verified","executable_Tplus1_trade_PnL_verified")
+PARENT_UNVERIFIED=("actual_6149_2008_09_11_stop_day_verified",
+  "no_missing_official_quote_means_suspension",
+  "p_it_6149_legal_issuer_and_share_class_verified",
+  "full_twse_tpex_issuer_day_universe_verified",
+  "realistic_short_hold_trade_fills_verified",
+  "price_gaps_are_capital_actions_adjusted")
 
 def pinned_source(zipped):
     if sha(zipped)!=SOURCE_ZIP_SHA:raise ValueError("Pinned original TPEx artifact ZIP SHA mismatch")
@@ -34,7 +40,7 @@ def pinned_source(zipped):
     manifest=json.loads(raw["manifest.json"])
     rows=manifest["originals"]
     if (manifest["requested"]!=7 or len(rows)!=7
-        or manifest["blocked"] is not False or any(manifest.get(k) is not False for k in BLOCKED)
+        or manifest["blocked"] is not False or any(manifest.get(k) is not False for k in PARENT_UNVERIFIED)
         or sha(raw["official_original/response_01.bin"])!=SOURCE_PAGE_SHA):
         raise ValueError("Original official source manifest/state invalid")
     page=raw["official_original/response_01.bin"].decode("utf-8",errors="replace")
