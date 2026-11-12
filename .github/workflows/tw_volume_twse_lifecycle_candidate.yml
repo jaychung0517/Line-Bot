@@ -1,0 +1,59 @@
+name: TW Volume TWSE Listing-vs-Delisting Code and OTC Transfer Candidates
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths:
+      - '.github/workflows/tw_volume_twse_lifecycle_candidate.yml'
+      - 'research_backtest/twse_lifecycle_candidate_replay.py'
+      - 'tests/test_research_twse_lifecycle_candidate.py'
+
+permissions:
+  contents: read
+  actions: read
+
+concurrency:
+  group: tw-volume-twse-lifecycle-candidate
+  cancel-in-progress: false
+
+jobs:
+  existing-source-offline-compare:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - name: Install pytest
+        run: python -m pip install pytest
+      - name: Run full offline research regression suite
+        run: python -m pytest -q tests/test_research_*.py
+      - name: Restore ONLY previously archived licensed TWSE OGD 11542 listing CSV
+        uses: actions/download-artifact@v4
+        with:
+          name: tw-volume-twse-ogd11542-evidence
+          run-id: 43151110317
+          github-token: ${{ github.token }}
+          path: prior/newlisting
+      - name: Restore ONLY previously archived licensed TWSE OGD 11543 delisting HTML
+        uses: actions/download-artifact@v4
+        with:
+          name: twse-delisting-evidence-43011367739-1
+          run-id: 43011367739
+          github-token: ${{ github.token }}
+          path: prior/delisting
+      - name: Compare source dates, names, stock-code overlaps and observed transfer notes
+        run: python -m research_backtest.twse_lifecycle_candidate_replay --listings prior/newlisting --delistings prior/delisting --out twse-lifecycle-candidates
+      - name: Independently replay raw source SHA256, derived CSVs and anti-PIT gates
+        if: always()
+        run: python -m research_backtest.twse_lifecycle_candidate_replay --verify --listings prior/newlisting --delistings prior/delisting --out twse-lifecycle-candidates
+      - name: Retain only derived open-licensed TWSE candidate lists, never fake intervals
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: tw-volume-twse-lifecycle-candidates-${{ github.run_id }}
+          path: twse-lifecycle-candidates/
+          retention-days: 14
+          if-no-files-found: warn
