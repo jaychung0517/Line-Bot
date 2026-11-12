@@ -84,6 +84,8 @@ def analyze_bars(ticker,bars,events,*,evaluate_from=EVALUATE_FROM):
     if any(a["date"]>=b["date"] for a,b in zip(bars,bars[1:])):
         raise ValueError("Duplicated/unsorted source bars")
     index={bar["date"]:i for i,bar in enumerate(bars)}
+    if len(events)!=len({e["date"] for e in events}):
+        raise ValueError("Duplicate event dates in archived observations")
     expected=event_rows(bars,min_history=500,evaluate_from=evaluate_from)
     if set(x["date"] for x in expected)!=set(x["date"] for x in events):
         raise ValueError("Event dates not reproducible from T-1 volume and T close")
