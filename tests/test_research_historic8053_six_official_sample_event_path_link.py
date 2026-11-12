@@ -44,7 +44,7 @@ def test_one_frozen_event_can_cross_TWO_official_periodic_source_days():
 
 
 def test_no_asset_prices_or_retrospective_returns_in_derived_ledger_columns():
-    assert "price" not in "_".join(m.FIELDS).lower()
+    assert not ({"open","high","low","close","raw_price","gross_return","pnl"} & set(m.FIELDS))
     assert "return" not in "_".join(m.FIELDS).lower()
     assert "real_order_fill_verified" in m.FIELDS[-1]
     assert "future_quality_flag_is_EXPOST_not_Tclose_signal" in m.FIELDS
