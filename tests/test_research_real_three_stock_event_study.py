@@ -79,7 +79,7 @@ def test_reconstructed_event_disagrees_if_same_date_price_altered():
 def test_event_duplicate_and_unsorted_source_rejected():
     bars=synthetic()
     signal=event(bars)
-    with pytest.raises(ValueError,match="Event dates not reproducible"):
+    with pytest.raises(ValueError,match="Duplicate event dates"):
         analyze_bars("2330",bars,[signal,signal],evaluate_from="2020-01-01")
     with pytest.raises(ValueError,match="Duplicated/unsorted"):
         analyze_bars("2330",[bars[1],bars[0]]+bars[2:],[signal],evaluate_from="2020-01-01")
