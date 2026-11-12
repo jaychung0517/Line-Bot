@@ -1,0 +1,65 @@
+name: TW Volume 16-Code Historic Observed-Bar vs Trading-Session Risk Audit (offline)
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths:
+      - '.github/workflows/tw_volume_historic_sixteen_observed_calendar_audit.yml'
+      - 'research_backtest/historic_sixteen_observed_calendar_audit.py'
+      - 'research_backtest/HISTORIC_16_OBSERVED_BAR_CALENDAR_AUDIT_PREREG.md'
+      - 'tests/test_research_historic_sixteen_observed_calendar_audit.py'
+
+permissions:
+  contents: read
+  actions: read
+
+concurrency:
+  group: tw-volume-16-historic-observed-bar-source-only-calendar
+  cancel-in-progress: false
+
+jobs:
+  independently-replay-private-historic-16:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - name: Install offline test runner
+        run: python -m pip install pytest
+      - name: Complete research-only regression tests (no market HTTP)
+        run: python -m pytest -q tests/test_research_*.py
+      - name: Restore exactly three pinned prior private NONCOMMERCIAL sources
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh api 'repos/jaychung0517/Line-Bot/actions/artifacts/13936187268/zip' > fixed-original-16-cohort.zip
+          echo '2dffe977edbf50e1fd172a70ba39f871d4dc5ac88cc6970f29fc73d3fdbe6b93  fixed-original-16-cohort.zip' | sha256sum -c -
+          gh api 'repos/jaychung0517/Line-Bot/actions/artifacts/13937221202/zip' > fixed-original-16-private-provider.zip
+          echo '5878ae1cc2b312418fc3efa5742b3bbc4182bb64249e9086047f08df5e576952  fixed-original-16-private-provider.zip' | sha256sum -c -
+          gh api 'repos/jaychung0517/Line-Bot/actions/artifacts/13942492513/zip' > fixed-original-16-signal-controls.zip
+          echo 'c47f792d3e7cb14be0296f9950eb32e3168304c0ccd6d8cc8d90294dd0290b24  fixed-original-16-signal-controls.zip' | sha256sum -c -
+      - name: Audit actual observed bars and low observed-volume without inferring session or trading eligibility
+        run: |
+          python -m research_backtest.historic_sixteen_observed_calendar_audit \
+            --cohort-zip fixed-original-16-cohort.zip \
+            --source-zip fixed-original-16-private-provider.zip \
+            --pairs-zip fixed-original-16-signal-controls.zip \
+            --out historic-16-observation-time-risk
+      - name: Independently reparse all source archives and replay output bytes
+        run: |
+          python -m research_backtest.historic_sixteen_observed_calendar_audit \
+            --cohort-zip fixed-original-16-cohort.zip \
+            --source-zip fixed-original-16-private-provider.zip \
+            --pairs-zip fixed-original-16-signal-controls.zip \
+            --out historic-16-observation-time-risk --verify
+      - name: Save ONLY private derived stock-observability ledgers, not original provider quotes
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: tw-volume-historic-16-observed-time-audit-${{ github.run_id }}
+          path: historic-16-observation-time-risk/
+          retention-days: 14
+          if-no-files-found: warn
