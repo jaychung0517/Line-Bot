@@ -1,0 +1,65 @@
+name: TW Volume Historic 4725 Disclosed July 2020 Capital Reduction Case (offline)
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths:
+      - '.github/workflows/tw_volume_historic_4725_reduction_case.yml'
+      - 'research_backtest/historic_4725_reduction_case_replay.py'
+      - 'research_backtest/HISTORIC_4725_REDUCTION_EVIDENCE_AND_RULE.md'
+      - 'tests/test_research_historic_4725_reduction_case_replay.py'
+
+permissions:
+  contents: read
+  actions: read
+
+concurrency:
+  group: tw-volume-historic-4725-one-confirmed-corporate-action
+  cancel-in-progress: false
+
+jobs:
+  offline-dated-capital-reduction-replay:
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - name: Install offline tests only
+        run: python -m pip install pytest
+      - name: Entire independent research regression suite
+        run: python -m pytest -q tests/test_research_*.py
+      - name: Restore THREE previous pinned private NONCOMMERCIAL source archives only
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh api 'repos/jaychung0517/Line-Bot/actions/artifacts/13936187268/zip' > frozen-16-cohort.zip
+          echo '2dffe977edbf50e1fd172a70ba39f871d4dc5ac88cc6970f29fc73d3fdbe6b93  frozen-16-cohort.zip' | sha256sum -c -
+          gh api 'repos/jaychung0517/Line-Bot/actions/artifacts/13937221202/zip' > frozen-16-private-original-prices.zip
+          echo '5878ae1cc2b312418fc3efa5742b3bbc4182bb64249e9086047f08df5e576952  frozen-16-private-original-prices.zip' | sha256sum -c -
+          gh api 'repos/jaychung0517/Line-Bot/actions/artifacts/13942492513/zip' > frozen-16-matched-pairs.zip
+          echo 'c47f792d3e7cb14be0296f9950eb32e3168304c0ccd6d8cc8d90294dd0290b24  frozen-16-matched-pairs.zip' | sha256sum -c -
+      - name: Recompute only documented 4725 2020-07-20 share conversion sensitivity
+        run: |
+          python -m research_backtest.historic_4725_reduction_case_replay \
+            --source-price-zip frozen-16-private-original-prices.zip \
+            --cohort-zip frozen-16-cohort.zip \
+            --matched-zip frozen-16-matched-pairs.zip \
+            --out historic-4725-reduction-case-only
+      - name: Independently replay all original source prices and exact adjusted output bytes
+        run: |
+          python -m research_backtest.historic_4725_reduction_case_replay \
+            --source-price-zip frozen-16-private-original-prices.zip \
+            --cohort-zip frozen-16-cohort.zip \
+            --matched-zip frozen-16-matched-pairs.zip \
+            --out historic-4725-reduction-case-only --verify
+      - name: Retain only derived private noncommercial case diagnostics, NO raw OHLCV
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: tw-volume-historic-4725-disclosed-capital-reduction-${{ github.run_id }}
+          path: historic-4725-reduction-case-only/
+          retention-days: 14
+          if-no-files-found: warn
