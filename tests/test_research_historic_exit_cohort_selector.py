@@ -50,7 +50,7 @@ def archive_fixture(rows, mutate=None):
     manifest = {
         "state": SOURCE_STATE,
         "source_runs": {"finmind": FIN_RUN, "official_twse": TWSE_RUN},
-        "source_file_sha256": PIN,
+        "source_file_sha256": dict(PIN),
         "date_window": {"first": "2006-01-01", "last": "2025-12-31"},
         "derived_csv_sha256": digest(data), "derived_csv_bytes": len(data),
         "finmind_source_is_noncommercial_private": True,
