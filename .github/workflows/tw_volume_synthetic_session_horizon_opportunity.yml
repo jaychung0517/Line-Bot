@@ -1,0 +1,64 @@
+name: TW Volume Synthetic Session-Aligned Tplus1 Tplus3 Tplus5 Order-Opportunity QA
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths:
+      - '.github/workflows/tw_volume_synthetic_session_horizon_opportunity.yml'
+      - 'research_backtest/synthetic_exchange_session_horizon_opportunity.py'
+      - 'tests/test_research_synthetic_exchange_session_horizon_opportunity.py'
+      - 'research_backtest/SYNTHETIC_SESSION_ALIGNED_ORDER_OPPORTUNITY_ACCEPTANCE.md'
+
+permissions:
+  contents: read
+  actions: read
+
+concurrency:
+  group: tw-volume-research-synthetic-exchange-session-horizon-failclosed
+  cancel-in-progress: false
+
+jobs:
+  synthetic-session-alignment-no-fill-audit:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - name: Install offline-only regression runner
+        run: python -m pip install pytest
+      - name: ALL independent research test regressions no market HTTP
+        run: python -m pytest -q tests/test_research_*.py
+      - name: Generate deterministic FICTIONAL Tplus1 Tplus3 Tplus5 session fixtures ONLY
+        run: |
+          python -m research_backtest.synthetic_exchange_session_horizon_opportunity \
+            --out private-fictional-session-alignment-check
+      - name: Upload synthetic derived QA only not market data
+        uses: actions/upload-artifact@v4
+        with:
+          name: tw-volume-research-only-fictional-TplusH-session-gate-${{ github.run_id }}
+          path: private-fictional-session-alignment-check/
+          retention-days: 14
+          if-no-files-found: error
+
+  automatic-followup-separate-runner-source-replay:
+    needs: synthetic-session-alignment-no-fill-audit
+    if: success()
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - name: Restore FIRST job's immutable synthetic fixture output
+        uses: actions/download-artifact@v4
+        with:
+          name: tw-volume-research-only-fictional-TplusH-session-gate-${{ github.run_id }}
+          path: private-fictional-session-alignment-check
+      - name: Independently rebuild fictional session sources and compare EVERY output byte
+        run: |
+          python -m research_backtest.synthetic_exchange_session_horizon_opportunity \
+            --out private-fictional-session-alignment-check --verify
