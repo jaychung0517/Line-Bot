@@ -66,3 +66,45 @@ retrospective `totalCount=583` with these monthly aggregate counts.
 
 This research stage does not modify production scanner, LINE, Kronos,
 trading execution, brokerage credentials or any other workflow.
+
+## Actual 2026-11-12 official response: only TWO months, one blank count
+
+[PR #40](https://github.com/jaychung0517/Line-Bot/pull/40)
+passed **362 offline tests** and merged; the one-request licensed
+[GitHub run #43137412224](https://github.com/jaychung0517/Line-Bot/actions/runs/43137412224)
+successfully downloaded the source CSV on its **first HTTP attempt**.
+[Raw/QA artifact #13907673216](https://github.com/jaychung0517/Line-Bot/actions/runs/43137412224/artifacts/13907673216)
+contains 576 unmodified source bytes and SHA256
+`bdbfbfb06d15971ce3f42513fa877b889380afca439879fec719f3cb096f3a48`.
+The initial parser correctly STOP_ERROR'ed rather than guessing unknown
+count formats.
+
+Direct inspection of **that archived original source** found only:
+
+| Source year/month | Initial OTC listings | Terminated OTC listings | Publication field |
+| --- | ---: | ---: | --- |
+| 202604 | 3 | **blank / unknown, NOT 0** | 20260617 |
+| 202605 | 5 | 1.0 (integer-valued 1) | 20260617 |
+
+The source **does not deliver a long 2006–2026 historical monthly
+series**. Months before 2026-04 are entirely absent from the single
+official CSV; the missing termination count in 2026-04 is **unknown**.
+The document title and government license cannot justify inventing
+missing history or concluding that no historical issuer delistings
+occurred. `1.0` is an integer-valued numeric representation, unlike a
+fractional occurrence which must be rejected.
+
+[Corrective parser] now distinguishes missing-vs-zero count values,
+accepts integer-valued decimals only, records count-field missingness
+*separately* from missing month rows and returns a conservative
+`STOP_REVIEW_REQUIRED` once raw and normalized SHA256 are reproducible.
+Only observed **nonblank** monthly values contribute to totals, which
+must **not** be labelled a complete history or a denominator for the
+reported 583 retrospective individual delisting records. A raw
+`公告日期` is not an independently verified historic as-of release time.
+
+**Research implication:** Do NOT re-download/re-probe this same
+two-month CSV to try to manufacture 20 years of history; seek a
+different specifically licensed historical archive or authoritative
+dated issuer-level source. Continue work on market-day OHLCV coverage
+and event-PIT gates separately.

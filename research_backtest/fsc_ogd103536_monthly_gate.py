@@ -55,7 +55,7 @@ def evaluate(m: dict, folder: Path) -> dict:
                     actual = list(rd)
                     if tuple(rd.fieldnames or []) != FIELDS:
                         errors.append("Unexpected normalized monthly aggregate columns")
-                    elif actual != [{k: str(x[k]) for k in FIELDS} for x in rows]:
+                    elif actual != [{k: ("" if x[k] is None else str(x[k])) for k in FIELDS} for x in rows]:
                         errors.append("Normalized monthly counts do not replay official raw bytes")
                 if m.get("observed_months") != sum(
                         v.get("observed_months", 0) for v in m.get("yearly_observed_counts", {}).values()):
@@ -72,6 +72,10 @@ def evaluate(m: dict, folder: Path) -> dict:
     ]
     if type(m.get("missing_months_in_span")) is int and m["missing_months_in_span"] > 0:
         pending.append(f"Observed-month span has {m['missing_months_in_span']} missing months; do not fill with zero")
+    if type(m.get("missing_termination_count_months")) is int and m["missing_termination_count_months"] > 0:
+        pending.append(f"Even retrieved monthly rows lack {m['missing_termination_count_months']} terminated-listing counts; these are UNKNOWN, not zero")
+    if type(m.get("observed_months")) is int and m["observed_months"] < 12:
+        pending.append("Fewer than 12 months of source history: insufficient for multi-year delisting-denominator claims")
     return {
         "status": "STOP_ERROR" if errors else "STOP_REVIEW_REQUIRED",
         "exit_code": 2 if errors else 3, "errors": errors, "pending": pending,

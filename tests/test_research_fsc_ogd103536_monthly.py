@@ -175,3 +175,71 @@ def test_http_403_not_mistaken_for_no_historical_exits(tmp_path):
     assert m["state"] == "request_failed" and m["http_status"] == 403
     assert (folder / "manifest.json").is_file()
     assert evaluate(m, folder)["status"] == "STOP_ERROR"
+
+
+# The exact *formats* observed in official first-run #43137412224;
+# unlike our original synthetic data, there are only 2 months, a blank
+# terminated count and an integer-looking "1.0" entry.
+ACTUAL_SOURCE_FORMAT = ("""公告日期,初次上櫃家次,年月,終止上櫃家次
+20260617,3,202604,
+20260617,5,202605,1.0
+""").encode("utf-8-sig")
+
+
+def test_real_official_two_month_null_count_never_becomes_zero(tmp_path):
+    data = parse_csv(ACTUAL_SOURCE_FORMAT)
+    assert data["state"] == "monthly_aggregate_observed"
+    assert data["observed_months"] == 2
+    assert data["first_month"] == "2026-04"
+    assert data["last_month"] == "2026-05"
+    assert data["missing_months_in_span"] == 0
+    assert data["missing_termination_count_months"] == 1
+    assert data["known_termination_count_months"] == 1
+    assert data["rows"] == [
+        {"month": "2026-04", "first_listed_count": 3, "terminated_count": None},
+        {"month": "2026-05", "first_listed_count": 5, "terminated_count": 1},
+    ]
+    assert data["observed_termination_total"] == 1  # only 1 known month
+    assert data["observed_first_listing_total"] == 8
+    assert data["company_level_exit_inventory_verified"] is False
+    folder = tmp_path / "actual-fsc"
+    m = run(folder, downloader=lambda: (ACTUAL_SOURCE_FORMAT, 1))
+    assert m["state"] == "monthly_aggregate_observed"
+    verdict = evaluate(m, folder)
+    assert verdict["status"] == "STOP_REVIEW_REQUIRED"
+    assert verdict["errors"] == []
+    assert any("UNKNOWN, not zero" in t for t in verdict["pending"])
+    assert any("Fewer than 12" in t for t in verdict["pending"])
+
+
+def test_integer_looking_decimal_only_without_truncating_fraction():
+    assert nonnegative_int("1.0") == 1
+    assert nonnegative_int("12.000") == 12
+    assert nonnegative_int("0.0") == 0
+    for bad in ("1.50", "-1.0", "nan", "", "--"):
+        with pytest.raises(ValueError):
+            nonnegative_int(bad)
+
+
+def test_unknown_count_and_missing_month_are_distinct(tmp_path):
+    data = ("""年月,初次上櫃家次,終止上櫃家次
+202601,2,
+202603,0,0
+""").encode()
+    info = parse_csv(data)
+    assert info["missing_months_in_span"] == 1
+    assert info["missing_termination_count_months"] == 1
+    assert info["known_termination_count_months"] == 1
+    assert info["observed_termination_total"] == 0
+    assert info["observed_months"] == 2
+    folder = tmp_path / "partial"
+    report = run(folder, downloader=lambda: (data, 1))
+    assert evaluate(report, folder)["status"] == "STOP_REVIEW_REQUIRED"
+
+
+def test_fsc_current_year_only_does_not_prove_2006_to_2026():
+    data = parse_csv(ACTUAL_SOURCE_FORMAT)
+    assert set(data["yearly_observed_counts"]) == {"2026"}
+    assert data["yearly_observed_counts"]["2026"]["observed_months"] == 2
+    assert data["yearly_observed_counts"]["2026"]["known_termination_count_months"] == 1
+    assert data["full_historical_months_verified"] is False
