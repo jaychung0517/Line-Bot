@@ -1,0 +1,67 @@
+name: TW Volume Real 8-Stock Matched Cluster and Price-Continuity Audit
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths:
+      - '.github/workflows/tw_volume_eight_cluster_price_continuity.yml'
+      - 'research_backtest/eight_matched_cluster_price_continuity.py'
+      - 'tests/test_research_eight_matched_cluster_price_continuity.py'
+
+permissions:
+  contents: read
+  actions: read
+
+concurrency:
+  group: tw-volume-eight-cluster-continuity-audit
+  cancel-in-progress: false
+
+jobs:
+  replay-pinned-real-sources:
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - name: Install isolated research test dependency
+        run: python -m pip install pytest
+      - name: All offline research regression tests
+        run: python -m pytest -q tests/test_research_*.py
+      - name: Restore original privately archived noncommercial FinMind eight-stock source
+        uses: actions/download-artifact@v4
+        with:
+          name: tw-volume-diverse-eight-source-evidence-43172586047
+          run-id: 43172586047
+          github-token: ${{ github.token }}
+          path: original-eight-price
+      - name: Restore source-verified matched nonspike event comparisons
+        uses: actions/download-artifact@v4
+        with:
+          name: tw-volume-eight-real-nonspike-controls-43175905873
+          run-id: 43175905873
+          github-token: ${{ github.token }}
+          path: original-matched-controls
+      - name: Verify source SHA and calculate matched robustness and discontinuity diagnostic
+        run: |
+          python -m research_backtest.eight_matched_cluster_price_continuity \
+            --original original-eight-price \
+            --matched original-matched-controls \
+            --out eight-matched-cluster-continuity
+      - name: Independently reproduce all original and derived source hashes and counts
+        if: always()
+        run: |
+          python -m research_backtest.eight_matched_cluster_price_continuity --verify \
+            --original original-eight-price \
+            --matched original-matched-controls \
+            --out eight-matched-cluster-continuity
+      - name: Preserve derived PRIVATE noncommercial audit files (not raw provider prices)
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: tw-volume-eight-cluster-continuity-${{ github.run_id }}
+          path: eight-matched-cluster-continuity/
+          retention-days: 14
+          if-no-files-found: warn
