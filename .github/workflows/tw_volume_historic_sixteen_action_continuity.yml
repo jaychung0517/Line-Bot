@@ -1,0 +1,65 @@
+name: TW Volume 16 Archived Gaps and 4 Historical Corporate Action Cases (private offline)
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths:
+      - '.github/workflows/tw_volume_historic_sixteen_action_continuity.yml'
+      - 'research_backtest/HISTORIC_SIXTEEN_FOUR_ACTIONS_SOURCE_PREREGISTRATION.md'
+      - 'research_backtest/historic_sixteen_action_continuity.py'
+      - 'tests/test_research_historic_sixteen_action_continuity.py'
+
+permissions:
+  contents: read
+  actions: read
+
+concurrency:
+  group: tw-volume-private-16-historic-4-action-source-reviewed-only
+  cancel-in-progress: false
+
+jobs:
+  replay-private-16-source-and-four-dated-actions:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - name: Install offline research tester
+        run: python -m pip install pytest
+      - name: Entire independent research suite
+        run: python -m pytest -q tests/test_research_*.py
+      - name: Restore exactly THREE immutable original PRIVATE NONCOMMERCIAL archives
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh api 'repos/jaychung0517/Line-Bot/actions/artifacts/13936187268/zip' > sixteen-frozen-cohort.zip
+          echo '2dffe977edbf50e1fd172a70ba39f871d4dc5ac88cc6970f29fc73d3fdbe6b93  sixteen-frozen-cohort.zip' | sha256sum -c -
+          gh api 'repos/jaychung0517/Line-Bot/actions/artifacts/13937221202/zip' > sixteen-frozen-private-raw-prices.zip
+          echo '5878ae1cc2b312418fc3efa5742b3bbc4182bb64249e9086047f08df5e576952  sixteen-frozen-private-raw-prices.zip' | sha256sum -c -
+          gh api 'repos/jaychung0517/Line-Bot/actions/artifacts/13942492513/zip' > sixteen-frozen-pair-ledger.zip
+          echo 'c47f792d3e7cb14be0296f9950eb32e3168304c0ccd6d8cc8d90294dd0290b24  sixteen-frozen-pair-ledger.zip' | sha256sum -c -
+      - name: Recompute original 16 prices, matched controls, 13 discontinuity leads and 4 historical share-action cases
+        run: |
+          python -m research_backtest.historic_sixteen_action_continuity \
+            --source-zip sixteen-frozen-private-raw-prices.zip \
+            --cohort-zip sixteen-frozen-cohort.zip \
+            --pairs-zip sixteen-frozen-pair-ledger.zip \
+            --out sixteen-historic-action-continuity-output
+      - name: Reconstruct entire analysis independently and verify exact derived byte equality
+        run: |
+          python -m research_backtest.historic_sixteen_action_continuity \
+            --source-zip sixteen-frozen-private-raw-prices.zip \
+            --cohort-zip sixteen-frozen-cohort.zip \
+            --pairs-zip sixteen-frozen-pair-ledger.zip \
+            --out sixteen-historic-action-continuity-output --verify
+      - name: Archive derived PRIVATE case review ledgers only, not original provider OHLCV
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: tw-volume-historic-sixteen-four-action-review-${{ github.run_id }}
+          path: sixteen-historic-action-continuity-output/
+          retention-days: 14
+          if-no-files-found: warn
