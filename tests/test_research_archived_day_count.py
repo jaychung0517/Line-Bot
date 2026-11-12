@@ -6,7 +6,7 @@ from research_backtest.fsc_ogd103533_market_monthly import run as fsc_run
 from research_backtest.archived_day_count_audit import (
     compare,run,verify,bar_valid,BULK_HASHES,FSC_SHA)
 
-FSC=b"年月,上市家數,上櫃家數\n201001,1,3\n201601,1,3\n202501,1,3\n"
+FSC=("年月,上市家數,上櫃家數\n201001,1,3\n201601,1,3\n202501,1,3\n").encode("utf-8")
 
 
 def fake_day(market,ticker):
