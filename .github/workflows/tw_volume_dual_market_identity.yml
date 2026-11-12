@@ -37,16 +37,16 @@ jobs:
       - name: Fetch ONLY previously saved government-licensed TWSE company snapshot
         uses: actions/download-artifact@v4
         with:
-          name: tw-volume-twse-ogd-18419-43123111678-1
-          run-id: 43123111678
+          name: tw-volume-twse-ogd-18419-43124449227-1
+          run-id: 43124449227
           github-token: ${{ github.token }}
           path: prior/twse-current
 
       - name: Fetch ONLY previously saved government-licensed TPEx company snapshot
         uses: actions/download-artifact@v4
         with:
-          name: tw-volume-tpex-ogd-25036-43118031373-1
-          run-id: 43118031373
+          name: tw-volume-tpex-ogd-25036-43124449233-1
+          run-id: 43124449233
           github-token: ${{ github.token }}
           path: prior/tpex-current
 

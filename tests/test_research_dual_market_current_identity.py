@@ -38,6 +38,8 @@ def test_current_cross_market_collision_candidates_are_not_transfers(tmp_path):
     assert result["counts"]["current_twse"] == 3
     assert result["counts"]["current_tpex"] == 3
     assert result["counts"]["combined_market_code_rows"] == 6
+    assert result["counts"]["twse_missing_registration_id"] == 0
+    assert result["counts"]["tpex_missing_registration_id"] == 0
     assert result["counts"]["same_code_pairs"] == 1
     assert result["counts"]["same_registration_id_keys"] == 2
     assert result["counts"]["review_candidate_pairs"] == 3
@@ -126,3 +128,39 @@ def test_missing_official_source_artifact_is_error_not_zero_members(tmp_path):
     l, o = fixtures(tmp_path)
     (o / "manifest.json").unlink()
     assert run(l, o, tmp_path / "results")["status"] == "STOP_ERROR"
+
+
+def test_zero_registration_placeholders_do_not_match_across_markets(tmp_path):
+    l, o = fixtures(tmp_path, twse=[
+        ("9103", "合成上市外國證券", "00000000"),
+        ("2330", "合成上市本國證券", "11111111")],
+        tpex=[("8069", "合成上櫃外國證券", "00000000")])
+    data = compare(l, o)
+    assert data["counts"]["twse_missing_registration_id"] == 1
+    assert data["counts"]["tpex_missing_registration_id"] == 1
+    assert data["counts"]["same_registration_id_keys"] == 0
+    assert data["counts"]["review_candidate_pairs"] == 0
+    assert data["counts"]["ambiguous_registration_ids_within_market"][
+        "twse_registration_ids_with_multiple_codes"] == 0
+    assert data["historical_universe_verified"] is False
+
+
+def test_stale_normalized_zero_registration_artifact_fails_source_replay(tmp_path):
+    l, o = fixtures(tmp_path, twse=[
+        ("9103", "合成上市外國證券", "00000000")],
+        tpex=[("8069", "合成上櫃證券", "11111111")])
+    file = l / "normalized_current_issuers.csv"
+    old = file.read_text(encoding="utf-8")
+    # Simulate the old normalizer that incorrectly left the zero placeholder
+    # as a valid registration ID. Even after refreshing the recorded digest,
+    # independent raw-source re-normalization MUST catch the mismatch.
+    corrupted = old.replace(",9103,合成上市外國證券,,", ",9103,合成上市外國證券,00000000,")
+    assert corrupted != old
+    file.write_text(corrupted, encoding="utf-8")
+    mpath = l / "manifest.json"
+    meta = json.loads(mpath.read_text(encoding="utf-8"))
+    import hashlib
+    meta["normalized_sha256"] = hashlib.sha256(file.read_bytes()).hexdigest()
+    meta["normalized_bytes"] = file.stat().st_size
+    mpath.write_text(json.dumps(meta), encoding="utf-8")
+    assert run(l, o, tmp_path / "out")["status"] == "STOP_ERROR"
