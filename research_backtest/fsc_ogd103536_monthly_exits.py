@@ -96,9 +96,12 @@ def month_iso(value: str) -> str:
 
 def nonnegative_int(value: str) -> int:
     x = str(value or "").strip().replace(",", "").replace("，", "")
-    if not re.fullmatch(r"\d{1,9}", x):
+    # Official FSC export uses integer-looking decimals, e.g. "1.0",
+    # but fractional counts must never be truncated.
+    match = re.fullmatch(r"(\d{1,9})(?:\.0+)?", x)
+    if not match:
         raise ValueError("Missing/noninteger aggregate count")
-    return int(x)
+    return int(match[1])
 
 
 def parse_csv(raw: bytes) -> dict:
@@ -127,10 +130,16 @@ def parse_csv(raw: bytes) -> dict:
         if month in seen:
             raise ValueError("Duplicate reporting month (revisions unresolved)")
         seen.add(month)
+        first_raw = str(row[mapping["初次上櫃家次"]] or "").strip()
+        exit_raw = str(row[mapping["終止上櫃家次"]] or "").strip()
+        # Empty official count = UNKNOWN, never zero. Keep the month and
+        # expose missing-field coverage rather than fabricating a count.
+        first_count = nonnegative_int(first_raw) if first_raw else None
+        exit_count = nonnegative_int(exit_raw) if exit_raw else None
         rows.append({
             "month": month,
-            "first_listed_count": nonnegative_int(row[mapping["初次上櫃家次"]]),
-            "terminated_count": nonnegative_int(row[mapping["終止上櫃家次"]]),
+            "first_listed_count": first_count,
+            "terminated_count": exit_count,
         })
     if not rows:
         raise ValueError("Empty census cannot prove zero historical exits")
@@ -145,10 +154,16 @@ def parse_csv(raw: bytes) -> dict:
     annual = {}
     for row in rows:
         year = row["month"][:4]
-        value = annual.setdefault(year, {"observed_months": 0, "terminations": 0, "first_listings": 0})
+        value = annual.setdefault(year, {
+            "observed_months": 0, "known_termination_count_months": 0,
+            "known_first_listing_count_months": 0, "terminations": 0, "first_listings": 0})
         value["observed_months"] += 1
-        value["terminations"] += row["terminated_count"]
-        value["first_listings"] += row["first_listed_count"]
+        if row["terminated_count"] is not None:
+            value["known_termination_count_months"] += 1
+            value["terminations"] += row["terminated_count"]
+        if row["first_listed_count"] is not None:
+            value["known_first_listing_count_months"] += 1
+            value["first_listings"] += row["first_listed_count"]
     return {
         "state": "monthly_aggregate_observed",
         "encoding": encoding, "source_columns": list(fields),
@@ -156,8 +171,13 @@ def parse_csv(raw: bytes) -> dict:
         "months_in_span": expected_months_in_observed_span,
         "missing_months_in_span": gaps,
         "yearly_observed_counts": dict(sorted(annual.items())),
-        "observed_termination_total": sum(x["terminated_count"] for x in rows),
-        "observed_first_listing_total": sum(x["first_listed_count"] for x in rows),
+        "known_termination_count_months": sum(x["terminated_count"] is not None for x in rows),
+        "known_first_listing_count_months": sum(x["first_listed_count"] is not None for x in rows),
+        "missing_termination_count_months": sum(x["terminated_count"] is None for x in rows),
+        "missing_first_listing_count_months": sum(x["first_listed_count"] is None for x in rows),
+        # Totals apply ONLY to observed nonblank months, not a complete census.
+        "observed_termination_total": sum(x["terminated_count"] or 0 for x in rows),
+        "observed_first_listing_total": sum(x["first_listed_count"] or 0 for x in rows),
         "rows": rows,
         "company_level_exit_inventory_verified": False,
         "as_of_publication_time_verified": False,
@@ -211,7 +231,8 @@ def main() -> None:
     m = run(parser.parse_args().out)
     print(json.dumps({k: m.get(k) for k in (
         "state", "observed_months", "first_month", "last_month",
-        "missing_months_in_span", "observed_termination_total",
+        "missing_months_in_span", "missing_termination_count_months",
+        "known_termination_count_months", "observed_termination_total",
         "observed_first_listing_total", "yearly_observed_counts",
         "attempts", "error_kind", "http_status")}, ensure_ascii=False))
 
