@@ -1,0 +1,90 @@
+name: TW Volume Offline 6149 TPEx Twelve-Day PIT Trade Gate + Chained Verification
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths:
+      - '.github/workflows/tw_volume_historic_6149_tristate_gate.yml'
+      - 'research_backtest/historic_6149_tpex_source_tristate_gate.py'
+      - 'research_backtest/HISTORIC_6149_OFFICIAL_SOURCE_TRISTATE_GATE_PREREG.md'
+      - 'tests/test_research_historic_6149_tpex_source_tristate_gate.py'
+
+permissions:
+  contents: read
+  actions: read
+
+concurrency:
+  group: tw-volume-private-offline-6149-tristate-chained-verification
+  cancel-in-progress: false
+
+jobs:
+  derive-private-source-gates:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - name: Install offline-only test runner
+        run: python -m pip install pytest
+      - name: Entire isolated research regression suite (NO market HTTP)
+        run: python -m pytest -q tests/test_research_*.py
+      - name: Download exactly three immutable original PRIVATE owner-sourced TPEx artifacts
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh api 'repos/jaychung0517/Line-Bot/actions/artifacts/13951005900/zip' > original-6149-three-real-events.zip
+          echo 'b075a8d6c4a56cdc32fd57c0777b23d844839ff88517b19931162018139434d1  original-6149-three-real-events.zip' | sha256sum -c -
+          gh api 'repos/jaychung0517/Line-Bot/actions/artifacts/13948122555/zip' > original-6149-september-six-chtm.zip
+          echo '079c5cc498099874e1e3df0acd29fbc7d30d5e56c8a18117a72d5d3ef20cd2c4  original-6149-september-six-chtm.zip' | sha256sum -c -
+          gh api 'repos/jaychung0517/Line-Bot/actions/artifacts/13948225663/zip' > original-6149-public-six-months.zip
+          echo '5b54edfb728f4f8e8fa71e68d9519e64667848103e5e2aa3693b08afaee2d6cd  original-6149-public-six-months.zip' | sha256sum -c -
+      - name: Construct 12-date source-verified fail-closed PIT status gate
+        run: |
+          python -m research_backtest.historic_6149_tpex_source_tristate_gate \
+            --three-signal-zip original-6149-three-real-events.zip \
+            --sep-status-zip original-6149-september-six-chtm.zip \
+            --official-month-zip original-6149-public-six-months.zip \
+            --out private-6149-tristate-review-output
+      - name: Archive derived classification manifest and date ledger ONLY
+        uses: actions/upload-artifact@v4
+        with:
+          name: tw-volume-private-6149-tristate-evidence-${{ github.run_id }}
+          path: private-6149-tristate-review-output/
+          retention-days: 14
+          if-no-files-found: error
+
+  automatically-followup-independently-verify:
+    needs: derive-private-source-gates
+    if: success()
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - name: Restore previous GitHub job's immutable derived artifact
+        uses: actions/download-artifact@v4
+        with:
+          name: tw-volume-private-6149-tristate-evidence-${{ github.run_id }}
+          path: private-6149-tristate-review-output
+      - name: Independently reacquire exact 3 PINNED originals and validate SHA
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh api 'repos/jaychung0517/Line-Bot/actions/artifacts/13951005900/zip' > original-6149-three-real-events.zip
+          echo 'b075a8d6c4a56cdc32fd57c0777b23d844839ff88517b19931162018139434d1  original-6149-three-real-events.zip' | sha256sum -c -
+          gh api 'repos/jaychung0517/Line-Bot/actions/artifacts/13948122555/zip' > original-6149-september-six-chtm.zip
+          echo '079c5cc498099874e1e3df0acd29fbc7d30d5e56c8a18117a72d5d3ef20cd2c4  original-6149-september-six-chtm.zip' | sha256sum -c -
+          gh api 'repos/jaychung0517/Line-Bot/actions/artifacts/13948225663/zip' > original-6149-public-six-months.zip
+          echo '5b54edfb728f4f8e8fa71e68d9519e64667848103e5e2aa3693b08afaee2d6cd  original-6149-public-six-months.zip' | sha256sum -c -
+      - name: Rebuild all actual source classifications from scratch and compare three output files BYTE EXACT
+        run: |
+          python -m research_backtest.historic_6149_tpex_source_tristate_gate \
+            --three-signal-zip original-6149-three-real-events.zip \
+            --sep-status-zip original-6149-september-six-chtm.zip \
+            --official-month-zip original-6149-public-six-months.zip \
+            --out private-6149-tristate-review-output --verify
