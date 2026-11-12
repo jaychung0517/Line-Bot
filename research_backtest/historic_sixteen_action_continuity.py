@@ -105,9 +105,9 @@ def gap_candidate(prev_close, next_open, prior, after):
     if d < 1:
         raise ValueError("Source bars not strictly ordered")
     abs_gap = abs(next_open / prev_close - 1)
-    if abs_gap >= GAP_ABS_SINGLE:
+    if abs_gap + 1e-12 >= GAP_ABS_SINGLE:
         return "ABS_OPEN_TO_PREV_CLOSE_GE_18PCT"
-    if d >= GAP_LONG_DAYS and abs_gap >= GAP_LONG_ABS:
+    if d >= GAP_LONG_DAYS and abs_gap + 1e-12 >= GAP_LONG_ABS:
         return "CALENDAR_GE8_AND_ABS_OPEN_GAP_GE8PCT"
     return None
 
