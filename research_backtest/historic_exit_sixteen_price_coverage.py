@@ -47,7 +47,8 @@ class ProviderBlocked(Exception):
     """403/429 or ambiguous access terms: stop entire cohort; no bypass."""
 
 
-def verified_cohort_zip(blob: bytes, *, expected_sha=COHORT_ARCHIVE_SHA):
+def verified_cohort_zip(blob: bytes, *, expected_sha=COHORT_ARCHIVE_SHA,
+                        expected_cohort_sha=COHORT_SHA):
     if not blob or len(blob) > 100_000 or digest(blob) != expected_sha:
         raise ValueError("Frozen sixteen-episode ZIP bytes SHA256 mismatch")
     with zipfile.ZipFile(io.BytesIO(blob)) as z:
@@ -65,7 +66,7 @@ def verified_cohort_zip(blob: bytes, *, expected_sha=COHORT_ARCHIVE_SHA):
     if (manifest.get("selection_protocol") != SEED
         or manifest.get("selected_n") != 16 or manifest.get("source_candidate_rows_n") != 262
         or manifest.get("original_artifact_zip_sha256") != CROSSWALK_SHA
-        or manifest.get("cohort_file_sha256") != COHORT_SHA
+        or manifest.get("cohort_file_sha256") != expected_cohort_sha
         or manifest.get("cohort_file_sha256") != digest(parts["cohort.json"])
         or manifest.get("cohort_file_bytes") != len(parts["cohort.json"])
         or manifest.get("quality_status") != "STOP_REVIEW_REQUIRED"
