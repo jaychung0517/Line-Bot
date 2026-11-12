@@ -1,0 +1,47 @@
+name: TW Volume Free 2001+ Delisting, Corporate Action and Index Evidence
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths:
+      - '.github/workflows/tw_volume_free_historical_evidence.yml'
+      - 'research_backtest/free_historic_market_evidence.py'
+      - 'research_backtest/free_historic_market_evidence_gate.py'
+      - 'tests/test_research_free_historic_market_evidence.py'
+
+permissions:
+  contents: read
+
+concurrency:
+  group: tw-volume-finmind-free-historic-issuer-action-index
+  cancel-in-progress: false
+
+jobs:
+  verify-frozen-thirteen-free-requests:
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - name: Install isolated research tests
+        run: python -m pip install pytest
+      - name: All research-only regression tests
+        run: python -m pytest -q tests/test_research_*.py
+      - name: Fetch only documented FinMind Free noncommercial historical sources
+        run: |
+          python -m research_backtest.free_historic_market_evidence --out free-historical-issuer-action-benchmark-evidence
+      - name: Independently reparse pinned original data and validate scope
+        if: always()
+        run: |
+          python -m research_backtest.free_historic_market_evidence_gate --input free-historical-issuer-action-benchmark-evidence
+      - name: Archive PRIVATE source/QA evidence for replay, NO public raw redistribution
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: tw-volume-free-history-exit-action-index-${{ github.run_id }}
+          path: free-historical-issuer-action-benchmark-evidence/
+          retention-days: 14
+          if-no-files-found: warn
