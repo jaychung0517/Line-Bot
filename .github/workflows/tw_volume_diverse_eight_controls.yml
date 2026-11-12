@@ -1,0 +1,56 @@
+name: TW Volume 8-Stock Quality-Matched NON-Spike Red-K Controls
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths:
+      - '.github/workflows/tw_volume_diverse_eight_controls.yml'
+      - 'research_backtest/diverse_eight_real_matched_controls.py'
+      - 'tests/test_research_diverse_eight_real_matched_controls.py'
+
+permissions:
+  contents: read
+  actions: read
+
+concurrency:
+  group: tw-volume-eight-source-nonspike-controls
+  cancel-in-progress: false
+
+jobs:
+  compare-eight-fixed-historical-code-windows:
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - name: Install offline test runtime
+        run: python -m pip install pytest
+      - name: Run all isolated research regression tests
+        run: python -m pytest -q tests/test_research_*.py
+      - name: Restore existing PRIVATE eight-stock original noncommercial source artifact
+        uses: actions/download-artifact@v4
+        with:
+          name: tw-volume-diverse-eight-source-evidence-43172586047
+          run-id: 43172586047
+          github-token: ${{ github.token }}
+          path: original-eight-evidence
+      - name: Recompute original 875 events and independently match no-spike historical controls
+        run: |
+          python -m research_backtest.diverse_eight_real_matched_controls \
+            --source original-eight-evidence --out eight-source-matched-controls
+      - name: Independently replay source validation and all source events/control pairs
+        if: always()
+        run: |
+          python -m research_backtest.diverse_eight_real_matched_controls --verify \
+            --source original-eight-evidence --out eight-source-matched-controls
+      - name: Preserve PRIVATE derived matched pair ledger and audit only
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: tw-volume-eight-real-nonspike-controls-${{ github.run_id }}
+          path: eight-source-matched-controls/
+          retention-days: 14
+          if-no-files-found: warn
