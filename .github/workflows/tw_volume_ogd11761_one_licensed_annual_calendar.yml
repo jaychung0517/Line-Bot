@@ -1,0 +1,64 @@
+name: TW Volume OGD11761 Licensed ONE TWSE Annual Holiday Source Evidence
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths:
+      - '.github/workflows/tw_volume_ogd11761_one_licensed_annual_calendar.yml'
+      - 'research_backtest/ogd11761_one_resource_calendar_license_probe.py'
+      - 'tests/test_research_ogd11761_one_resource_calendar_license_probe.py'
+      - 'research_backtest/OGD11761_EXACT_LICENSED_ANNUAL_CALENDAR_SOURCE_QA.md'
+
+permissions:
+  contents: read
+
+concurrency:
+  group: tw-volume-licensed-ogd11761-single-original-annual-calendar-only
+  cancel-in-progress: false
+
+jobs:
+  one-licensed-original-government-csv:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - name: Only offline regression runner, no market packages
+        run: python -m pip install pytest
+      - name: Entire isolated research-only regression suite
+        run: python -m pytest -q tests/test_research_*.py
+      - name: ONE bounded officially government-licensed exact source CSV resource GET
+        run: |
+          python -m research_backtest.ogd11761_one_resource_calendar_license_probe \
+            --out private-exact-ogd11761-original-license-audit
+      - name: Archive PRIVATE original official open-data CSV, exact SHA and source scope QA
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: tw-volume-private-ogd11761-one-original-calendar-${{ github.run_id }}
+          path: private-exact-ogd11761-original-license-audit/
+          if-no-files-found: warn
+          retention-days: 14
+
+  automatic-followup-independent-byte-and-license-replay-with-no-http:
+    needs: one-licensed-original-government-csv
+    if: success()
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - name: Restore first job's original TWSE annual CSV source and pinned SHA manifest
+        uses: actions/download-artifact@v4
+        with:
+          name: tw-volume-private-ogd11761-one-original-calendar-${{ github.run_id }}
+          path: private-exact-ogd11761-original-license-audit
+      - name: Independently reparse EXACT original annual market announcement source; ZERO HTTP calls
+        run: |
+          python -m research_backtest.ogd11761_one_resource_calendar_license_probe \
+            --out private-exact-ogd11761-original-license-audit --verify
