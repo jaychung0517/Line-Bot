@@ -180,8 +180,8 @@ def summarize(rows: list[dict], gap_cohorts: dict[int, set]):
             group_rows = [r for r in rows if r["group"] == group]
             included = [r for r in group_rows
                         if (r["stock_id"], r["event_day"]) in selected]
-            statuses = Counter(r["match_status"] for r in included)
-            matched = [r for r in included if r["match_status"] == "MATCHED"]
+            statuses = Counter(r["matched_status"] for r in included)
+            matched = [r for r in included if r["matched_status"] == "MATCHED"]
             stats = {
                 "source_group_signal_n": len(group_rows),
                 "kept_group_signal_n": len(included),
