@@ -208,12 +208,22 @@ def summary_for_pairs(rows):
     return result
 
 
+def validate_prior_pilot_result(result):
+    """First return is the prior pilot manifest, second is the 192-row event list."""
+    if not isinstance(result, tuple) or len(result) != 2:
+        raise ValueError("Previous pilot replay returned wrong container")
+    prior_manifest, previous = result
+    if (not isinstance(prior_manifest, dict) or not isinstance(previous, list)
+        or prior_manifest.get("event_count") != EXPECTED_SPIKES
+        or prior_manifest.get("full_market_backtest_enabled") is not False
+        or len(previous) != EXPECTED_SPIKES):
+        raise ValueError("Archived prior real pilot evidence drifted")
+    return prior_manifest, previous
+
+
 def compute(root):
     """First re-verify all original source SHA256 and the full prior pilot."""
-    previous, prior_manifest = recompute_pilot(root)
-    if (len(previous)!=EXPECTED_SPIKES or prior_manifest["event_count"]!=EXPECTED_SPIKES
-        or prior_manifest["full_market_backtest_enabled"] is not False):
-        raise ValueError("Archived prior real pilot evidence drifted")
+    prior_manifest, previous = validate_prior_pilot_result(recompute_pilot(root))
     bars=load_price_history(root)
     event_map={}
     index={}
