@@ -22,7 +22,6 @@ from collections import Counter, defaultdict
 from datetime import date
 from pathlib import Path
 
-import exchange_calendars as xcals
 
 PRICE_SHA = "5878ae1cc2b312418fc3efa5742b3bbc4182bb64249e9086047f08df5e576952"
 INDEX_SHA = "e58e633edba44d6c38bebe35eb38660617f7d374dfd4622fc41fbb8b3a649c92"
@@ -102,6 +101,9 @@ def original_raw_dates(source:bytes)->dict:
     return stock_days
 
 def candidate_calendar():
+    # Import only in the real standalone research workflow. Generic PR CI
+    # executes synthetic tests without installing the extra market dependency.
+    import exchange_calendars as xcals
     if xcals.__version__!=EXPECTED_XCALS:
         raise ValueError("Reference calendar package version changed, must re-preregister")
     # XTAI is an open-source EXCHANGE CALENDAR RULE SET, not the stock
