@@ -62,3 +62,17 @@ def test_no_upgrade_to_market_trading_claims():
     assert len(GROUPS)==8
     assert {"full_market_backtest_enabled","causal_pattern_effect_verified",
             "trade_fill_verified","matched_controls_pit_verified"}.issubset(SAFETY)
+
+def test_actual_upstream_pilot_return_signature_is_manifest_then_events():
+    from research_backtest.real_three_stock_matched_controls import (
+        EXPECTED_SPIKES,validate_prior_pilot_result)
+    manifest={"event_count":EXPECTED_SPIKES,"full_market_backtest_enabled":False}
+    observations=[{"stock_id":"SYNTHETIC"} for _ in range(EXPECTED_SPIKES)]
+    header,events=validate_prior_pilot_result((manifest,observations))
+    assert header is manifest and events is observations
+    with pytest.raises(ValueError,match="prior real pilot evidence drifted"):
+        validate_prior_pilot_result((observations,manifest))
+    with pytest.raises(ValueError,match="prior real pilot evidence drifted"):
+        validate_prior_pilot_result((manifest,observations[:-1]))
+    with pytest.raises(ValueError,match="wrong container"):
+        validate_prior_pilot_result([manifest,observations])
