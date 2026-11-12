@@ -1,0 +1,70 @@
+name: TW Volume 6149 Three Original T/Tplus1 Official Trading-State Source Audit
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths:
+      - '.github/workflows/tw_volume_6149_three_signal_official_status.yml'
+      - 'research_backtest/tpex_6149_three_signal_asof_status.py'
+      - 'research_backtest/HISTORIC_6149_TPLUS1_THREE_EVENTS_OFFICIAL_SOURCE_PREREG.md'
+      - 'tests/test_research_tpex_6149_three_signal_asof_status.py'
+
+permissions:
+  contents: read
+  actions: read
+
+concurrency:
+  group: tw-volume-research-only-6149-three-signal-official-asof
+  cancel-in-progress: false
+
+jobs:
+  exact-original-6149-three-event-official-status-replay:
+    runs-on: ubuntu-latest
+    timeout-minutes: 18
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - name: Install offline tests only
+        run: python -m pip install pytest
+      - name: Run all independent research offline regression tests before official HTTP
+        run: python -m pytest -q tests/test_research_*.py
+      - name: Restore exact three historic PRIVATE original source ZIPs
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh api 'repos/jaychung0517/Line-Bot/actions/artifacts/13936187268/zip' > 16-frozen-code-episode-source.zip
+          echo '2dffe977edbf50e1fd172a70ba39f871d4dc5ac88cc6970f29fc73d3fdbe6b93  16-frozen-code-episode-source.zip' | sha256sum -c -
+          gh api 'repos/jaychung0517/Line-Bot/actions/artifacts/13937221202/zip' > original-16-private-price-evidence.zip
+          echo '5878ae1cc2b312418fc3efa5742b3bbc4182bb64249e9086047f08df5e576952  original-16-private-price-evidence.zip' | sha256sum -c -
+          gh api 'repos/jaychung0517/Line-Bot/actions/artifacts/13948225663/zip' > original-6149-public-official-quote-and-page.zip
+          echo '5b54edfb728f4f8e8fa71e68d9519e64667848103e5e2aa3693b08afaee2d6cd  original-6149-public-official-quote-and-page.zip' | sha256sum -c -
+      - name: Do only 8 predeclared historical official TPEx single-stock/status GETs
+        run: |
+          python -m research_backtest.tpex_6149_three_signal_asof_status \
+            --cohort-zip 16-frozen-code-episode-source.zip \
+            --price-zip original-16-private-price-evidence.zip \
+            --official-zip original-6149-public-official-quote-and-page.zip \
+            --out private-6149-three-signal-asof-trading-sources
+      - name: Verify original official response bytes and all parsed source statuses independently
+        if: always()
+        run: |
+          if [ ! -f private-6149-three-signal-asof-trading-sources/manifest.json ]; then
+            echo 'NO MANIFEST, so NO claim of official data verified'
+            exit 2
+          fi
+          python -m research_backtest.tpex_6149_three_signal_asof_status \
+            --cohort-zip 16-frozen-code-episode-source.zip \
+            --price-zip original-16-private-price-evidence.zip \
+            --official-zip original-6149-public-official-quote-and-page.zip \
+            --out private-6149-three-signal-asof-trading-sources --verify
+      - name: Retain derived matching evidence and ORIGINAL official public replies PRIVATE, not FinMind raw
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: tw-volume-private-6149-three-original-signal-status-${{ github.run_id }}
+          path: private-6149-three-signal-asof-trading-sources/
+          retention-days: 14
+          if-no-files-found: warn
