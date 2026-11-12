@@ -68,5 +68,5 @@ def test_exact_source_archive_hash_pins_are_different():
 
 
 def test_no_fake_source_archive_allowed():
-    with pytest.raises(ValueError, match="original provider price ZIP SHA256"):
+    with pytest.raises(ValueError, match="Original provider price ZIP SHA256"):
         compute(b"not original zip", b"not source", b"not source")
