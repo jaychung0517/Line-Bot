@@ -20,7 +20,7 @@ FIELDS = (
     "tpex_listed_date_observed", "match_class",
     "same_issuer_verified", "market_transfer_verified", "pit_verified",
 )
-LICENSED_RUNS = {"TWSE": "43123111678", "TPEX": "43118031373"}
+LICENSED_RUNS = {"TWSE": "43124449227", "TPEX": "43124449233"}
 DATASETS = {"TWSE": "18419", "TPEX": "25036"}
 
 
@@ -75,7 +75,8 @@ def load_snapshot(folder: Path, market: str) -> tuple[dict[str, dict], dict]:
     return companies, {
         "run_id": LICENSED_RUNS[market], "portal_dataset_id": DATASETS[market],
         "snapshot_only": True, "historical_membership_verified": False,
-        "record_count": len(rows), "source_manifest_sha256": file_sha(manifest_path),
+        "record_count": len(rows), "missing_registration_id": m.get("missing_registration_id"),
+        "source_manifest_sha256": file_sha(manifest_path),
         "normalized_sha256": file_sha(source_path),
     }
 
@@ -134,6 +135,8 @@ def compare(twse_dir: Path, tpex_dir: Path) -> dict:
         "sources": {"TWSE": meta_twse, "TPEX": meta_tpex},
         "counts": {
             "current_twse": len(twse), "current_tpex": len(tpex),
+            "twse_missing_registration_id": meta_twse["missing_registration_id"],
+            "tpex_missing_registration_id": meta_tpex["missing_registration_id"],
             "combined_market_code_rows": len(twse) + len(tpex),
             "same_code_pairs": len(twse.keys() & tpex.keys()),
             "same_registration_id_keys": len(by_reg_twse.keys() & by_reg_tpex.keys()),
