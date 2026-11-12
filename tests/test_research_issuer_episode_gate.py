@@ -12,7 +12,9 @@ def valid_episode():
 def test_pre_2025_requires_qualified_investor():
     e = valid_episode()
     assert "QUALIFIED_INVESTOR_NOT_VERIFIED" in eligible_at(e, date(2024, 6, 1), Investor())[1]
-    assert eligible_at(e, date(2024, 6, 1), Investor(innovation_qualified=True))[0]
+    assert "RISK_NOTICE_NOT_VERIFIED" in eligible_at(e, date(2024, 6, 1), Investor(innovation_qualified=True))[1]
+    assert eligible_at(e, date(2024, 6, 1), Investor(innovation_qualified=True,
+               risk_notice_signed_at=date(2024, 5, 31)))[0]
 
 
 def test_post_2025_requires_prior_risk_notice():
@@ -49,3 +51,18 @@ def test_missing_identity_session_rights_actions_fail_closed():
 def test_unknown_board_fails_closed():
     e = replace(valid_episode(), board="UNKNOWN")
     assert "BOARD_AT_DATE_NOT_VERIFIED" in eligible_at(e, date(2025, 2, 1), Investor())[1]
+
+
+def test_official_termination_date_first_nonlisted_day_fails():
+    e = replace(valid_episode(), board="MAIN",
+                end=date(2025, 6, 1))
+    assert eligible_at(e, date(2025, 5, 31), Investor())[0]
+    assert "OUTSIDE_LISTING_EPISODE" in eligible_at(e, date(2025, 6, 1), Investor())[1]
+
+
+def test_pre_2025_risk_notice_cannot_be_signed_in_future():
+    e = valid_episode()
+    errors = eligible_at(e, date(2024, 6, 1),
+                         Investor(innovation_qualified=True,
+                                  risk_notice_signed_at=date(2024, 6, 2)))[1]
+    assert "RISK_NOTICE_NOT_VERIFIED" in errors
