@@ -1,0 +1,45 @@
+name: TW Volume Licensed TWSE OGD 11542 Recent Listing Dates (one CSV)
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths:
+      - '.github/workflows/tw_volume_twse_11542_newlisting.yml'
+      - 'research_backtest/twse_ogd11542_listings.py'
+      - 'research_backtest/twse_ogd11542_gate.py'
+      - 'tests/test_research_twse_ogd11542.py'
+
+permissions:
+  contents: read
+
+concurrency:
+  group: tw-volume-twse-11542-newlisting
+  cancel-in-progress: false
+
+jobs:
+  one-licensed-listing-source:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - name: Install pytest
+        run: python -m pip install pytest
+      - name: Run full isolated research regression suite
+        run: python -m pytest -q tests/test_research_*.py
+      - name: Download one portal-linked open licensed TWSE recent listing CSV
+        run: python -m research_backtest.twse_ogd11542_listings --out twse-ogd11542-output
+      - name: Independent source SHA256 replay and fail-closed historical coverage gate
+        if: always()
+        run: python -m research_backtest.twse_ogd11542_gate
+      - name: Save source original, normalized evidence and review result
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: tw-volume-twse-ogd11542-evidence
+          path: twse-ogd11542-output/
+          retention-days: 14
+          if-no-files-found: warn
