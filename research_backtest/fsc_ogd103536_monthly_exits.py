@@ -73,7 +73,7 @@ def download(*, opener=official_open, sleep=time.sleep,
         except (urllib.error.URLError, TimeoutError, ConnectionError) as exc:
             if attempt == max_attempts:
                 raise SourceError("network_retries_exhausted", attempt) from exc
-            sleep(min(30, 2 ** attempt + max(0, min(.5, float(jitter()))))
+            sleep(min(30, 2 ** attempt + max(0, min(.5, float(jitter())))))
     raise AssertionError("Bounded retry exhausted")
 
 
