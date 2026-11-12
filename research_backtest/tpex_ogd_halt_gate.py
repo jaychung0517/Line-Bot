@@ -18,7 +18,8 @@ def evaluate(m: dict, folder: Path) -> dict:
             or m.get("license_from_portal") != "OGDL-Taiwan-1.0"):
         errors.append("Wrong license/source identity/schema")
     for key in ("historical_nontradability_census_verified", "point_in_time_verified",
-                "historical_universe_verified", "real_backtest_enabled"):
+                "historical_universe_verified", "real_backtest_enabled",
+                "ordinary_equity_classification_verified"):
         if m.get(key) is not False:
             errors.append(f"Unverified market/PIT claim: {key}")
     if m.get("state") != "announcement_rows_observed":
@@ -47,7 +48,17 @@ def evaluate(m: dict, folder: Path) -> dict:
                         errors.append("Normalized source differs from original licensed bytes")
             except (OSError, ValueError, TypeError, UnicodeError):
                 errors.append("Official source cannot be re-parsed with approved schema")
+    if m.get("state") == "announcement_rows_observed":
+        if m.get("invalid_dates") or m.get("invalid_codes"):
+            errors.append("Unrecognized date/security code fields must not pass as usable evidence")
+        if not isinstance(m.get("source_year_counts"), dict) or not m["source_year_counts"]:
+            errors.append("Official source-year evidence missing")
+        if m.get("row_count") != sum(m.get("source_year_counts", {}).values()):
+            errors.append("Unresolved year-only or malformed source-year records")
     pending = [
+        "This official CSV's 資料日期 may be a ROC YEAR ONLY, NOT an announcement-day publication timestamp",
+        "Source-specific observed-year counts do not prove all years of historical trading halts were supplied",
+        "Securities include non-four-digit codes; ordinary-share classification is NOT verified",
         "Historical announcements are NOT proof of complete daily suspension or tradability for each security",
         "No publication timestamp/revision record to prove information available at historic entry time",
         "Need source coverage by year and independent trading-date/calendar reconciliation",
