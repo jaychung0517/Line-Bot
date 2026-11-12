@@ -1,0 +1,59 @@
+name: TW Volume Official TWSE Ex-post Terminations for Four Current-Absence Leads
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths:
+      - '.github/workflows/tw_volume_four_expost_exit_leads.yml'
+      - 'research_backtest/four_expost_exit_candidates.py'
+      - 'tests/test_research_four_expost_exit_candidates.py'
+
+permissions:
+  contents: read
+  actions: read
+
+concurrency:
+  group: tw-volume-four-expost-twse-exits
+  cancel-in-progress: false
+
+jobs:
+  reuse-two-licensed-official-artifacts:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - name: Install pytest
+        run: python -m pip install pytest
+      - name: Full research regression
+        run: python -m pytest -q tests/test_research_*.py
+      - name: Restore prior current registration-ID overlay
+        uses: actions/download-artifact@v4
+        with:
+          name: tw-volume-49-current-reg-id-leads-43158899402
+          run-id: 43158899402
+          github-token: ${{ github.token }}
+          path: prior/current-overlay
+      - name: Restore already licensed TWSE official 265 termination events
+        uses: actions/download-artifact@v4
+        with:
+          name: twse-delisting-evidence-43011367739-1
+          run-id: 43011367739
+          github-token: ${{ github.token }}
+          path: prior/terminated-twse
+      - name: Reconcile four currently missing codes with ex-post TWSE terminated-listing records
+        run: python -m research_backtest.four_expost_exit_candidates --current prior/current-overlay --terminated prior/terminated-twse --out expost-exit-evidence
+      - name: Reparse original source SHA256 and fail-closed quality gates
+        if: always()
+        run: python -m research_backtest.four_expost_exit_candidates --verify --current prior/current-overlay --terminated prior/terminated-twse --out expost-exit-evidence
+      - name: Retain four candidate exit dates and independent verdict only
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: tw-volume-four-expost-exit-leads-${{ github.run_id }}
+          path: expost-exit-evidence/
+          retention-days: 14
+          if-no-files-found: warn
