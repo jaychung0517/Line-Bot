@@ -241,6 +241,14 @@ def summarize(rows: list[dict], gap_cohorts: dict[int, set]):
     return report
 
 
+def normalize_matched_status(previous: dict) -> dict:
+    """Prior stage calls it match_status; this ledger calls it matched_status."""
+    if previous.get("match_status") not in (
+            "MATCHED","NOT_MATCHED","SOURCE_QUALITY_EXCLUDED","FORWARD_ACTION_OR_CENSOR"):
+        raise ValueError("Unknown previous quality/matching status")
+    return {"matched_status": previous["match_status"]}
+
+
 def derive(original: Path, matched: Path):
     old, source_manifest = replay_prior(original, matched)
     data = bar_indexes(original, source_manifest)
@@ -259,7 +267,7 @@ def derive(original: Path, matched: Path):
             discontinuity = max(both)
         ledger.append({
             "group":item["group"],"stock_id":code,"event_day":item["event_day"],
-            "event_year":item["event_year"],"match_status":item["match_status"],
+            "event_year":item["event_year"],**normalize_matched_status(item),
             "matched_control_day":item["reference_nonspike_day"],
             "source_quality_pass":item["source_event_strict_outcome_qa"],
             **{f"keep_event_gap{gap}":event in selected[gap] for gap in GAPS},
