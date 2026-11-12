@@ -95,3 +95,26 @@ def test_underlying_source_keeps_Tplus1_as_expost():
     assert mod.SOURCE_SNAPSHOT_DAY=="2008-04-09"
     assert "PIT" not in mod.STATE
     assert "status" in mod.url("status","2008/06/06") or "chtm" in mod.url("status","2008/06/06")
+
+
+def test_official_roc_date_matches_frozen_six_source_sessions():
+    expected={
+        "2008-04-25":"97/04/25",
+        "2008-04-28":"97/04/28",
+        "2008-05-12":"97/05/12",
+        "2008-05-13":"97/05/13",
+        "2008-06-05":"97/06/05",
+        "2008-06-06":"97/06/06",
+    }
+    assert {d:mod.roc_from_iso(d) for d in expected}==expected
+    assert mod.roc_from_iso("2008-09-10")=="97/09/10"
+    with pytest.raises(ValueError):
+        mod.roc_from_iso("2008/04/25")
+
+
+def test_actual_official_roc_quote_join_uses_slash_separator():
+    original_quote=mod.parse_quote(quote("2008/04/01"),"2008/04/01")
+    assert any(
+        r["official_roc_date"]==mod.roc_from_iso("2008-04-25")
+        for r in original_quote["matched"]
+    )
