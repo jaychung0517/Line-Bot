@@ -202,6 +202,7 @@ def summarize_group(pairs, events_by_key, h):
         "original_leave_one_ticker_out_pp": loo_range(pairs, h, "ticker"),
         "unflagged_leave_one_ticker_out_pp": loo_range(no_jump, h, "ticker"),
         "original_leave_one_ticker_year_out_pp": loo_range(pairs, h, "ticker_year"),
+        "unflagged_leave_one_ticker_year_out_pp": loo_range(no_jump, h, "ticker_year"),
         "most_influential_absolute_pair": {
             "stock_id": worst["stock_id"], "event_day": worst["event_day"],
             "difference_event_minus_control_pp": round(
