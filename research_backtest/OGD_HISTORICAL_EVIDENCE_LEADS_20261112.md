@@ -19,3 +19,45 @@
 4. Require independently restorable persistence beyond 14-day Actions artifacts before bulk ingestion. No full-market expansion until six external quality gates have evidence.
 
 **Next smallest executable task:** independently qualify OGD #48665 metadata/resource and implement a **research-only, bounded, fail-closed** parser plus synthetic tests, with no site request to TPEx restricted historical delisting endpoint. Keep production scanner, LINE, and Kronos untouched.
+
+## Implemented follow-up: OGD #48665 official file qualification
+
+The government portal's **specific CSV resource link** for
+[上櫃歷史公布暫停/恢復交易股票](https://data.gov.tw/dataset/48665)
+is precisely:
+
+`https://www.tpex.org.tw/web/stock/aftertrading/spendi/sprc_result.php?l=zh-tw&o=data`
+
+This is **not** the separately restricted historical terminated-listings
+`/www/zh-tw/company/deListed` endpoint. The portal explicitly indicates
+**政府資料開放授權條款－第1版** for dataset 48665. The portal also
+documents an official OAS operation `GET /tpex_spendi_history` at
+[TPEx OpenAPI](https://www.tpex.org.tw/openapi/), but this experiment
+requests **only the exact portal-linked CSV URL**, never an invented
+OAS base URL or wider web query. Endpoint 403/404 or any schema changes
+must remain genuine `STOP_ERROR` and not be interpreted as zero halts.
+
+The isolated research-only workflow
+`.github/workflows/tw_volume_ogd_tpex_halts.yml`
+runs once after merging its own code. It performs exactly **one resource
+GET**, 20-second timeout, 8-MiB maximum bytes, at most five retries on
+transient network failures and HTTP 408/429/500/502/503/504/520–524
+(including 522), with bounded exponential pauses. It rejects unexpected
+redirects, 4xx auth/parameter errors and HTML/JSON masquerading as CSV.
+Both UTF-8 BOM and legacy CP950 are explicitly decoded.
+
+Raw CSV bytes, retrieved-at UTC, SHA256, normalized rows and a quality
+manifest are preserved for 14 days. The independent gate re-parses the
+raw file, checks byte sizes and both SHA256s, and only accepts the
+publication/announcement date plus *observed* halt/resumption date/time
+fields as historical **source evidence**. Time-of-day strings remain
+uninterpreted until venue trading-hour and notice-publication semantics
+are verified. A valid dataset intentionally produces
+`STOP_REVIEW_REQUIRED`: an announcement dataset is **not** a complete
+census of nontradable sessions, nor proof that each announcement was
+available to the trading model at date/time T. An absent announcement
+must never automatically imply a valid simulated fill.
+
+No market-wide price history, return backtest, trade execution,
+brokerage APIs, production scanner, LINE, Kronos or unlicensed TPEx
+delisting web endpoints are altered.
