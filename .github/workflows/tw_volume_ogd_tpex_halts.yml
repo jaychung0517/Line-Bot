@@ -1,0 +1,50 @@
+name: TW Volume TPEx Historical Halt Announcements OGD 48665 (one file)
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths:
+      - '.github/workflows/tw_volume_ogd_tpex_halts.yml'
+      - 'research_backtest/tpex_ogd_halt_history.py'
+      - 'research_backtest/tpex_ogd_halt_gate.py'
+      - 'tests/test_research_tpex_ogd_halt_history.py'
+
+permissions:
+  contents: read
+
+concurrency:
+  group: tw-volume-tpex-ogd-halts-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  official-licensed-halt-evidence:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+
+      - name: Install regression dependency
+        run: python -m pip install pytest
+
+      - name: Verify all research tests before source download
+        run: python -m pytest -q tests/test_research_*.py
+
+      - name: Get exactly one government-listed licensed TPEx suspension CSV
+        run: python -m research_backtest.tpex_ogd_halt_history --out tpex-ogd48665-output
+
+      - name: Independently verify source and normalized hashes; block PIT trading
+        if: always()
+        run: python -m research_backtest.tpex_ogd_halt_gate
+
+      - name: Preserve original official response, normalized observations and QA report
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: tw-volume-ogd48665-halt-evidence-${{ github.run_id }}-${{ github.run_attempt }}
+          path: tpex-ogd48665-output/
+          retention-days: 14
+          if-no-files-found: warn
