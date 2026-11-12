@@ -62,7 +62,7 @@ def test_price_jump_diagnostic_not_automatically_a_corporate_action():
 
 def make_pair(group,code,day,delta,status="MATCHED"):
     return dict(group=group,stock_id=code,event_day=day,
-        event_year=day[:4],match_status=status,
+        event_year=day[:4],matched_status=status,
         source_quality_pass=status=="MATCHED",
         matched_control_day="2020-02-01",
         max_absolute_overnight_or_close_jump_tplus1_to_tplus3=.085 if code=="1101" else .04,
