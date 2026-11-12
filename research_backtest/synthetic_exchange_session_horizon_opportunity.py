@@ -215,9 +215,10 @@ def opportunity(*, event_T: date, market: str, stock_id: str,
                 special_status=source.special_status,
                 quote_state=source.quote_state,
                 ordinary_share_pit_verified=source.ordinary_share_pit_verified,
-                status_published_before_order=(
-                    source.published_at is not None
-                    and source.published_at.date()<=day),
+                # Publication DAY is not sufficient: a 13:40 notice cannot
+                # justify a 09:00 order. No verified exact order-time cutoff
+                # exists for this fictional QA; fail closed.
+                status_published_before_order=False,
                 order_price_limit_settlement_verified=source.constraints_verified,
             )
         out[leg_name]={
