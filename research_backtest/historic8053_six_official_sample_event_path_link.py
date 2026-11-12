@@ -74,7 +74,7 @@ def original_events(price_zip):
 
 def approved_official_samples(official_zip):
     z=unzip(official_zip,OFFICIAL_SHA)
-    expected={"manifest.json","quality_gate.json","independent_qa.json"} | {
+    expected={"manifest.json","quality_gate.json"} | {
         f"original_public_tpex/response_{i:02d}.json" for i in range(1,12)}
     if set(z)!=expected:raise ValueError("Official 8053 archived source files changed")
     m=json.loads(z["manifest.json"])
