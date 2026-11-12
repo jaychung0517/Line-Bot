@@ -155,3 +155,18 @@ def test_live_403_keeps_failure_manifest_and_no_empty_market_claim(tmp_path):
     assert manifest["http_status"] == 403
     assert (folder / "manifest.json").is_file()
     assert evaluate(manifest, folder)["status"] == "STOP_ERROR"
+
+
+def test_all_zero_registration_id_is_missing_not_a_company_match(tmp_path):
+    header = "出表日期,公司代號,公司名稱,營利事業統一編號,上櫃日期\n"
+    raw = (header + "115/11/12,9103,合成外國公司,00000000,114/01/01\n").encode("utf-8-sig")
+    parsed = parse_csv(raw)
+    assert parsed["record_count"] == 1
+    assert parsed["missing_registration_id"] == 1
+    assert parsed["rows"][0]["company_registration_id"] == ""
+    folder = tmp_path / "placeholder"
+    manifest = run(folder, downloader=lambda: (raw, 1))
+    assert manifest["state"] == "issuer_snapshot_observed"
+    assert manifest["missing_registration_id"] == 1
+    assert evaluate(manifest, folder)["status"] == "STOP_REVIEW_REQUIRED"
+    assert evaluate(manifest, folder)["errors"] == []

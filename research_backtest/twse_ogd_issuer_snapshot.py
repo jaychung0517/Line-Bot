@@ -118,7 +118,9 @@ def parse_csv(raw: bytes) -> dict:
             raise ValueError("Duplicate company code within one snapshot")
         code_seen.add(code)
         issuer = str(raw_row.get("營利事業統一編號", "") or "").strip()
-        if not re.fullmatch(r"\d{8}", issuer):
+        # 00000000 is a documented placeholder in official foreign/TDR rows,
+        # never an issuer identifier suitable for cross-market identity joins.
+        if not re.fullmatch(r"\d{8}", issuer) or issuer == "00000000":
             issuer = ""
             missing_issuer_id += 1
         try:

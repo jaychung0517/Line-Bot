@@ -56,3 +56,29 @@ with reproducible raw/checkpoint evidence. This workflow does **not**
 request market data or previously restricted TPEx website endpoints.
 Older artifacts expire at their original 14-day deadline; it must not
 replace a missing artifact with a silently fetched new data version.
+
+## Registration ID sentinel correction found by source replay
+
+Source replay of the actual 1,099-row TWSE [snapshot #43123111678](https://github.com/jaychung0517/Line-Bot/actions/runs/43123111678)
+and [dual-market comparison #43123782997](https://github.com/jaychung0517/Line-Bot/actions/runs/43123782997)
+found one **false within-market registration-ID collision**: **eight distinct
+listed securities carry `營利事業統一編號=00000000`**. The original schema
+accepted any eight decimal digits, incorrectly counting these zeros as
+valid IDs and reporting zero missing IDs. This is a placeholder,
+**not** a reusable company identity for issuer linkage.
+
+Research source normalization must convert exactly `00000000` to a
+missing registration ID (`""`) and increment the **missing-ID** counter
+for each affected row. This change is source-specific and audited in
+both licensed TWSE and TPEx snapshot parsers, with synthetic regression
+tests. The correct original TWSE observed data has **eight
+placeholder registration IDs**, not zero registration-ID problems;
+the prior one ambiguous-registry-ID group is an artifact of this
+placeholder, **not** evidence of the same issuer across codes.
+
+Any new comparison of two source artifacts must use **new normalized
+runs produced after this correction**, and pin those source Run IDs.
+Old runs remain valid evidence of what was received, but their
+normalized corporate-registration join is no longer approved.
+Do not silently substitute or rewrite old immutable GitHub Artifacts.
+Historical PIT membership and market transfers remain NOT_VERIFIED.
