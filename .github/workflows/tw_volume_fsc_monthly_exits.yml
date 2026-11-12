@@ -1,0 +1,50 @@
+name: TW Volume FSC Licensed OTC Monthly Exit Census (one CSV)
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths:
+      - '.github/workflows/tw_volume_fsc_monthly_exits.yml'
+      - 'research_backtest/fsc_ogd103536_monthly_exits.py'
+      - 'research_backtest/fsc_ogd103536_monthly_gate.py'
+      - 'tests/test_research_fsc_ogd103536_monthly.py'
+
+permissions:
+  contents: read
+
+concurrency:
+  group: tw-volume-fsc-monthly-exits-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  fsc-monthly-census:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+
+      - name: Install regression dependency
+        run: python -m pip install pytest
+
+      - name: Verify complete research suite before external source
+        run: python -m pytest -q tests/test_research_*.py
+
+      - name: Fetch exactly one government-licensed FSC historical monthly CSV
+        run: python -m research_backtest.fsc_ogd103536_monthly_exits --out fsc-103536-output
+
+      - name: Verify month coverage, original SHA256 and prevent unsupported PIT market claims
+        if: always()
+        run: python -m research_backtest.fsc_ogd103536_monthly_gate
+
+      - name: Keep raw FSC CSV, month-count normalization and fail-closed verdict
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: tw-volume-fsc-103536-monthly-${{ github.run_id }}-${{ github.run_attempt }}
+          path: fsc-103536-output/
+          retention-days: 14
+          if-no-files-found: warn
