@@ -1,0 +1,63 @@
+name: TW Volume 6149 Official TPEx 2008 Verified CHTM Status and Quote Replay
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths:
+      - '.github/workflows/tw_volume_historic_6149_tpex_chtm_status.yml'
+      - 'research_backtest/tpex_6149_verified_chtm_source.py'
+      - 'tests/test_research_tpex_6149_verified_chtm_source.py'
+      - 'research_backtest/HISTORIC_6149_TPEX_CHTM_FROZEN_STATUS_DATES.md'
+
+permissions:
+  contents: read
+  actions: read
+
+concurrency:
+  group: tw-volume-6149-tpex-verified-chtm-six-dates
+  cancel-in-progress: false
+
+jobs:
+  private-fixed-six-status-official-sources:
+    runs-on: ubuntu-latest
+    timeout-minutes: 14
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - name: Install offline research test runner
+        run: python -m pip install pytest
+      - name: Entire isolated research regression suite before any public HTTP
+        run: python -m pytest -q tests/test_research_*.py
+      - name: Restore EXACT previously archived original official HTML plus six stock/month quotes
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh api 'repos/jaychung0517/Line-Bot/actions/artifacts/13948225663/zip' > original-6149-seven-official-requests.zip
+          echo '5b54edfb728f4f8e8fa71e68d9519e64667848103e5e2aa3693b08afaee2d6cd  original-6149-seven-official-requests.zip' | sha256sum -c -
+      - name: Probe ONLY six public official historical TPEx dated status tables
+        run: |
+          python -m research_backtest.tpex_6149_verified_chtm_source \
+            --source-zip original-6149-seven-official-requests.zip \
+            --out private-tpex-6149-chtm-six-status-evidence
+      - name: Independently replay original official monthly/source bytes and six status responses
+        if: always()
+        run: |
+          if [ -f private-tpex-6149-chtm-six-status-evidence/manifest.json ]; then
+            python -m research_backtest.tpex_6149_verified_chtm_source \
+              --source-zip original-6149-seven-official-requests.zip \
+              --out private-tpex-6149-chtm-six-status-evidence --verify
+          else
+            echo "No bounded official status source manifest; STOP"
+            exit 2
+          fi
+      - name: Retain PRIVATE bounded original official TPEx status sources and QA only
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: tw-volume-6149-tpex-verified-chtm-status-${{ github.run_id }}
+          path: private-tpex-6149-chtm-six-status-evidence/
+          retention-days: 14
+          if-no-files-found: warn

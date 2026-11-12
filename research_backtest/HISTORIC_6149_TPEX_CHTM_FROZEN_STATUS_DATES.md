@@ -1,0 +1,18 @@
+# PREREG — official HTML proved TPEx historical status action (6149, 2008)
+
+**2026-11-12, after first official source run #43224742439, before its follow-up six-date status probe.** This is a research source provenance audit, NOT an executable backtest or prespecified trading strategy.
+
+Original private official [TPEx artifact #13948225663](https://github.com/jaychung0517/Line-Bot/actions/runs/43224742439/artifacts/13948225663), ZIP SHA256 **5b54edfb728f4f8e8fa71e68d9519e64667848103e5e2aa3693b08afaee2d6cd**, 12,255 bytes, was downloaded and CRC-verified. It contains the ACTUAL public official page response for https://www.tpex.org.tw/zh-tw/mainboard/trading/info/altered.html, original page SHA256 **24a65e07053399e41da44b2606652e36d97da6c6ef85a109d62f76703d595b9f**. Page source exactly contains the configured table action **afterTrading/chtm** and one FORM input called **date** with historical start **20080409**. Prior generic action heuristic incorrectly rejected that genuine source route because the action's name did not contain 'suspend'/'altered'.
+
+This new bounded audit reuses the original identical official historical page and six per-stock monthly replies from the prior private ZIP, so does **NOT** redownload those six months. Original per-code monthly JSON top level says code=6149, name=禾鴻, and original table is 個股日成交資訊 (date, transaction volume in thousands of shares, prices and trade count). The date of that raw original source is historical; a printed name does NOT prove legal registry identity.
+
+Previously verified monthly originals:
+- 2007-10 has 22 official day rows; 2007-11 has 9 official day rows (Nov 1–19 may have no rows, not automatically proof of halt or corporate action).
+- 2008-06 has 21 rows, 2008-07 has 22 rows, some with explicit volume=0 and price fields --. These are official zero-trade quote days, which the prior normalized valid-only FinMind source excluded; different from market closed or source missing.
+- 2008-08 has 21 rows; 2008-09 has **8 rows**, last dated **ROC 97/09/10 (2008-09-10)**, 1.84 close and 60 thousand shares traded. This proves only original official monthly table coverage, **NOT** an effective stopping date or market tradability after Sep10.
+
+## Exactly six new OFFICIAL status requests
+
+Original official HTML validates query action and form. Only GET https://www.tpex.org.tw/www/zh-tw/afterTrading/chtm with date=YYYY/MM/DD and response=json for these six fixed 2008 days: **09-08,09,10,11,12,15**. No other code/month/market/endpoint. 1.5MB per response, pause 1.5s, 20s timeout, terminate immediately on HTTP 403/429. Do not attempt alternate domains or authentication bypass. Archive original response bytes and hashes privately with an independent reparser and explicit source state. An HTML returned instead of JSON is unconfirmed.
+
+**Interpretation:** If 6149 is listed on a status daily table, report EXACT response title, row fields and query date. Such a row can confirm presence in a described category, but does not prove a first effective halt date without an original dated official notice. Absence from table on a date does NOT prove ordinary trading or absent corporate status, nor does zero quote after 9/10 prove suspension rather than missing source. Keep the original 16-code 2,232-source-event data and every T−1 pattern/match unchanged. No adjustments to 2007 +81% gap or 2008 price gaps are authorized. FinMind Free remains PRIVATE NONCOMMERCIAL. All market PIT issuer-day universe, actual trade fills, fees and OOS market efficacy are NOT verified; preserve normal production scanner, LINE, Kronos and automations.
