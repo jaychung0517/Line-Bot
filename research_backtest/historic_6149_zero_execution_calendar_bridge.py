@@ -42,8 +42,9 @@ def canon(x):
 
 def parse_roc(s):
     parts = s.split("/")
-    if len(parts) != 3 or not all(p.isdigit() for p in parts):
-        raise ValueError("Unexpected historical official ROC quote date")
+    if (len(parts) != 3 or not all(p.isdigit() for p in parts)
+        or parts[0] != "97" or len(parts[1]) != 2 or len(parts[2]) != 2):
+        raise ValueError("Unexpected historical official ROC quote date or wrong 2008 issuer-month")
     d = date(int(parts[0])+1911,int(parts[1]),int(parts[2]))
     return d.isoformat()
 
