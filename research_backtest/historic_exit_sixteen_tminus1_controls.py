@@ -17,6 +17,7 @@ import io
 import json
 import math
 import statistics
+import tempfile
 import zipfile
 from collections import Counter
 from pathlib import Path
@@ -478,10 +479,11 @@ def main():
     ap.add_argument("--out", type=Path, required=True)
     ap.add_argument("--verify", action="store_true")
     args = ap.parse_args()
-    output = expected_artifacts(
-        args.source_zip.read_bytes(), args.cohort_zip.read_bytes(),
-        args.out.parent / (args.out.name + "-temporary-independent-original-source")
-    )
+    with tempfile.TemporaryDirectory(prefix="tw-volume-offline-16-") as directory:
+        output = expected_artifacts(
+            args.source_zip.read_bytes(), args.cohort_zip.read_bytes(),
+            Path(directory) / "original-source"
+        )
     if args.verify:
         for name, content in output.items():
             f = args.out / name
