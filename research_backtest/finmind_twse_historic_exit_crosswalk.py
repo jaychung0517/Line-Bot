@@ -128,7 +128,7 @@ def cross_sources(finmind_rows,twse_rows):
         "source_date_matches_do_not_prove_historic_issuer_pit":True,
         "excluded_etf_dr_and_other_code_leads_are_not_denied_historical_exists":True,
     }
-    summary["twse_discarded_noncandidate_format_n"]=len(twse_filtered_universe(twse))-len(t)
+    summary["twse_discarded_noncandidate_format_n"]=len(twse)-len(t)
     if len(records)!=sum(counts.values()):
         raise ValueError("Union/differences not reconcilable")
     return records,summary
