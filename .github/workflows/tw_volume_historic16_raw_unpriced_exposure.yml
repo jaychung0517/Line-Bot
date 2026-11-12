@@ -1,0 +1,78 @@
+name: TW Volume All16 Historic Raw Unpriced-Source Future Exposure (private offline)
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths:
+      - '.github/workflows/tw_volume_historic16_raw_unpriced_exposure.yml'
+      - 'research_backtest/historic16_raw_unpriced_forward_exposure.py'
+      - 'research_backtest/HISTORIC_16_RAW_UNPRICED_EXPOSURE_SOURCE_METHOD.md'
+      - 'tests/test_research_historic16_raw_unpriced_forward_exposure.py'
+
+permissions:
+  contents: read
+  actions: read
+
+concurrency:
+  group: tw-volume-historic16-raw-unpriced-path-research-only
+  cancel-in-progress: false
+
+jobs:
+  classify-all-16-original-raw-and-2232-source-signals:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - name: Offline test runner only
+        run: python -m pip install pytest
+      - name: Complete isolated research-only regression suite
+        run: python -m pytest -q tests/test_research_*.py
+      - name: Restore ONE original immutable PRIVATE FinMind Free NONCOMMERCIAL GitHub source
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh api 'repos/jaychung0517/Line-Bot/actions/artifacts/13937221202/zip' > fixed-original-private-finmind-16-stock-prices.zip
+          echo '5878ae1cc2b312418fc3efa5742b3bbc4182bb64249e9086047f08df5e576952  fixed-original-private-finmind-16-stock-prices.zip' | sha256sum -c -
+      - name: Audit ALL original 16 raw/valid source and 2232 original frozen event exposure
+        run: |
+          python -m research_backtest.historic16_raw_unpriced_forward_exposure \
+            --original-16-price-zip fixed-original-private-finmind-16-stock-prices.zip \
+            --out private-source-16-code-unpriced-exposure
+      - name: Archive ONLY private derived summaries, no original provider raw quotes
+        uses: actions/upload-artifact@v4
+        with:
+          name: tw-volume-private-historic16-raw-unpriced-exposure-${{ github.run_id }}
+          path: private-source-16-code-unpriced-exposure/
+          retention-days: 14
+          if-no-files-found: error
+
+  automatically-followup-verify-in-distinct-job:
+    needs: classify-all-16-original-raw-and-2232-source-signals
+    if: success()
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - name: Restore source-only derived output from preceding job
+        uses: actions/download-artifact@v4
+        with:
+          name: tw-volume-private-historic16-raw-unpriced-exposure-${{ github.run_id }}
+          path: private-source-16-code-unpriced-exposure
+      - name: Independently re-download exactly one PINNED prior private source archive
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh api 'repos/jaychung0517/Line-Bot/actions/artifacts/13937221202/zip' > fixed-original-private-finmind-16-stock-prices.zip
+          echo '5878ae1cc2b312418fc3efa5742b3bbc4182bb64249e9086047f08df5e576952  fixed-original-private-finmind-16-stock-prices.zip' | sha256sum -c -
+      - name: Independently parse ALL original data again and verify derived CSV and JSON BYTES
+        run: |
+          python -m research_backtest.historic16_raw_unpriced_forward_exposure \
+            --original-16-price-zip fixed-original-private-finmind-16-stock-prices.zip \
+            --out private-source-16-code-unpriced-exposure --verify
