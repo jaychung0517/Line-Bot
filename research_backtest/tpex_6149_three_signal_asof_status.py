@@ -327,6 +327,29 @@ def verify(out):
                 elif (parse_status(b,row["request"]) if row["kind"]=="status"
                       else parse_quote(b,row["request"]))!=row["parsed"]:
                     errs.append("Original official source parse changed")
+    # Independently rebuild each six-row official status label from archived
+    # original response bytes; never trust a potentially modified manifest
+    # summary that may quietly relabel restricted T+1 as normal trade.
+    status_parsed={r["request"]:r["parsed"] for r in m["original_responses"]
+                   if r["kind"]=="status" and r["parsed"] is not None}
+    legs=m.get("six_original_legs_with_bitemporal_status",[])
+    if (len(legs)!=6 or
+        {(r.get("original_signal_T"),r.get("day"),r.get("leg")) for r in legs}
+        != {(t,t,"T") for t,_ in STOCK_DATES} |
+           {(t,nextday,"Tplus1") for t,nextday in STOCK_DATES}):
+        errs.append("Frozen six source T/T+1 legs changed")
+    for leg in legs:
+        d=leg.get("day","").replace("-","/")
+        fresh=status_parsed.get(d)
+        if fresh:
+            if (leg.get("official_status")!=fresh.get("state") or
+                leg.get("official_status_row")!=fresh.get("matched")):
+                errs.append("Official T/T+1 status row mismatches archived public source")
+        expected_tplus1=(leg.get("leg")=="Tplus1")
+        if leg.get("tplus1_status_NOT_known_at_T_close") is not expected_tplus1:
+            errs.append("Post-event T+1 status illegally labelled as known at T close")
+        if leg.get("can_ex_ante_assume_full_executable_buy_fill") is not False:
+            errs.append("Unproven full order fill claimed")
     if any(m.get(k) is not False for k in NO_PROOF):
         errs.append("Claimed unverified live fills or market universe")
     report={"status":"STOP_ERROR" if errs else
