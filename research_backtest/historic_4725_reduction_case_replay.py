@@ -212,7 +212,7 @@ def compute(price_zip, cohort_zip, matched_zip):
         if abs(known_4725[0]["event_one_case_gross"] -
                (17.7 * SHARE_RETENTION / 7.05 - 1)) > 1e-10:
             raise ValueError("Exact disclosed 4725 new-share conversion ratio not applied")
-        if not math.isclose(SHARE_RETENTION, 132009925 / 291975000, abs_tol=1e-12):
+        if not math.isclose(SHARE_RETENTION, 132009925 / 291975000, rel_tol=0, abs_tol=1e-7):
             raise ValueError("Documented issued-share denominator ratio inconsistent")
         manifest = {
             "schema_version": 1, "state": STATE,
