@@ -189,7 +189,7 @@ def test_invalid_market_session_source_or_naive_datetime_rejected():
         sess("2024-01-08",state="SUSPENDED")
     with pytest.raises(ValueError,match="market"):
         sess("2024-01-08",market="NASDAQ")
-    with pytest.raises(ValueError,match="timezone"):
+    with pytest.raises(ValueError,match="aware"):
         m.StockDay("X","TPEX",date(2024,1,8),NORMAL,PRICE,"X",
                    datetime(2024,1,8,9,0))
 
