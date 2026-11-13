@@ -160,10 +160,49 @@ def test_manifest_tamper_and_missing_normalized_member_fail_closed(tmp_path):
         m.run(root,verify=True)
 
 
-def test_missing_venue_date_disagreement_rejected_no_complete_market(tmp_path):
+def test_venues_publish_different_source_dates_but_both_valid_days_get_partitioned(tmp_path):
     root,_=frozen_source(tmp_path,tpex_date="1151111")
-    with pytest.raises(ValueError,match="Partial or inconsistent"):
-        m.make_outputs(root)
+    result=m.run(root,verify=False)
+    assert result["source_day"] is None
+    assert result["source_dates_by_market"]=={"TWSE":"2026-11-12","TPEX":"2026-11-11"}
+    assert result["both_markets_same_observed_source_day"] is False
+    assert result["valid_priced_rows"]==206
+    assert m.run(root,verify=True)["source_day"] is None
+    expected=[
+        "date=2026-11-12/market=TWSE",
+        "date=2026-11-11/market=TPEX",
+    ]
+    actual=[p.as_posix() for p in (root/"normalized").rglob("daily_bars_raw.csv")]
+    assert all(any(x in y for y in actual) for x in expected)
+    gate=json.loads((root/"normalized/quality_gate.json").read_bytes())
+    assert gate["both_markets_same_observed_source_day"] is False
+    assert gate["status"]=="STOP_REVIEW_REQUIRED"
+
+
+def test_single_venue_failure_preserves_only_verified_source_and_no_missing_fake_rows(tmp_path):
+    p=tmp_path/"partial"
+    def download(spec):
+        if spec["id"]=="TPEX":
+            raise original.SnapshotError("HTTP_403",1,403)
+        return source_payload(spec),1
+    original.collect(p,downloader=download,pause=lambda _:None)
+    assert original.verify(p)["venues_observed"]==1
+    r=m.run(p,verify=False)
+    assert r["source_dates_by_market"]=={"TWSE":"2026-11-12"}
+    assert r["source_day"] is None
+    assert r["total_original_rows"]==105
+    assert r["missing_or_failed_venue_sources"][0]["market"]=="TPEX"
+    assert m.run(p,verify=True)["valid_priced_rows"]==103
+    assert len(list((p/"normalized").rglob("daily_bars_raw.csv")))==1
+
+
+def test_zero_valid_venues_rejects_admission(tmp_path):
+    p=tmp_path/"none"
+    original.collect(p,downloader=lambda _spec: (_ for _ in ()).throw(
+        original.SnapshotError("HTTP_403",1,403)
+    ),pause=lambda _:None)
+    with pytest.raises(ValueError,match="No valid"):
+        m.make_outputs(p)
 
 
 def test_original_raw_sha_corruption_rejected_before_derivation(tmp_path):
