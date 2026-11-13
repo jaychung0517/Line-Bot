@@ -1,0 +1,67 @@
+name: TW Volume P0 TWSE Official Historical Delisted Securities OGD11543 (private)
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths:
+      - '.github/workflows/tw_volume_p0_twse_ogd11543_delisted.yml'
+      - 'research_backtest/p0_twse_ogd11543_full_delisting_events.py'
+      - 'tests/test_research_p0_twse_ogd11543_full_delisting_events.py'
+      - 'research_backtest/P0_TWSE_OGD11543_DELISTED_ISSUER_EVENTS.md'
+
+permissions:
+  contents: read
+
+concurrency:
+  group: tw-volume-p0-one-OGD11543-historical-delisting
+  cancel-in-progress: false
+
+jobs:
+  acquire-licensed-original-historical-delisting:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - name: Install offline research unit test runner
+        run: python -m pip install pytest
+      - name: Run complete isolated research regression suite
+        run: python -m pytest -q tests/test_research_*.py
+      - name: Fetch EXACT one government OGD licensed TWSE historical delisting source
+        run: |
+          python -m research_backtest.p0_twse_ogd11543_full_delisting_events \
+            --out private_p0_twse_ogd11543_delisting
+      - name: Independently SHA/CRC/normalized source truth replay without additional provider GET
+        run: |
+          python -m research_backtest.p0_twse_ogd11543_full_delisting_events \
+            --out private_p0_twse_ogd11543_delisting --verify
+      - name: Archive original OGD source+derived event observations+gate PRIVATE, even if no access
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: tw-volume-private-p0-TWSE-OGD11543-delisted-${{ github.run_id }}
+          path: private_p0_twse_ogd11543_delisting/
+          retention-days: 14
+          if-no-files-found: warn
+
+  independent-second-job-reparse-the-same-source:
+    needs: acquire-licensed-original-historical-delisting
+    if: success()
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - uses: actions/download-artifact@v4
+        with:
+          name: tw-volume-private-p0-TWSE-OGD11543-delisted-${{ github.run_id }}
+          path: private_p0_twse_ogd11543_delisting
+      - name: Reparse actual frozen original licensed government source, verify source/CSV/quality bytes
+        run: |
+          python -m research_backtest.p0_twse_ogd11543_full_delisting_events \
+            --out private_p0_twse_ogd11543_delisting --verify
