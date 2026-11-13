@@ -102,14 +102,22 @@ def inspect(plan_item, raw: bytes) -> dict:
         raise ValueError("Unbounded provider source record count")
     keys = REQUIRED[dataset]
     observed_days, observed_codes, categories, zero_prices = set(), set(), set(), 0
+    unknown_info_dates = 0
     duplicate_price_days = set()
     for row in rows:
         if not isinstance(row, dict) or not keys.issubset(row):
             raise ValueError("FinMind source schema drift")
-        day = dt.date.fromisoformat(str(row["date"])).isoformat()
-        if start is not None and day < start or end is not None and day > end:
-            raise ValueError("Source contains out-of-request date")
-        observed_days.add(day)
+        raw_day = row["date"]
+        if dataset == "TaiwanStockInfo" and raw_day in (None, "", "None"):
+            # Provider has real legacy issuer records with date=null. Never invent PIT dates.
+            day = None
+            unknown_info_dates += 1
+        else:
+            day = dt.date.fromisoformat(str(raw_day)).isoformat()
+        if day is not None:
+            if start is not None and day < start or end is not None and day > end:
+                raise ValueError("Source contains out-of-request date")
+            observed_days.add(day)
         if dataset != "TaiwanStockTradingDate":
             sid = str(row["stock_id"])
             if not sid:
@@ -139,8 +147,9 @@ def inspect(plan_item, raw: bytes) -> dict:
         "records": len(rows),
         "unique_codes": len(observed_codes) if dataset != "TaiwanStockTradingDate" else None,
         "unique_dates": len(observed_days),
-        "source_first_date": min(observed_days),
-        "source_last_date": max(observed_days),
+        "source_first_date": min(observed_days) if observed_days else None,
+        "source_last_date": max(observed_days) if observed_days else None,
+        "stock_info_undated_rows_unsafe_for_PIT": unknown_info_dates if dataset == "TaiwanStockInfo" else None,
         "dates_in_2023_2026_window": sample_period,
         "dates_in_year1_event_window": year_days,
         "observed_source_market_types": sorted(categories) if dataset == "TaiwanStockInfo" else None,
@@ -148,7 +157,7 @@ def inspect(plan_item, raw: bytes) -> dict:
         "historical_ordinary_share_PIT_completeness_verified": False,
     }
 
-def collect(out: Path, downloader=fetch, sleeper=time.sleep) -> dict:
+def collect(out: Path, downloader=fetch, sleeper=time.sleep, *, only_info=False) -> dict:
     out.mkdir(parents=True, exist_ok=False)
     records = []
     for index, spec in enumerate(PLAN):
@@ -158,6 +167,10 @@ def collect(out: Path, downloader=fetch, sleeper=time.sleep) -> dict:
             "url": query(spec), "collected_at_utc": dt.datetime.now(dt.timezone.utc).isoformat(),
             "state": "SOURCE_NOT_VERIFIED",
         }
+        if only_info and spec[0] != "stock_info":
+            entry["state"] = "SOURCE_NOT_REQUESTED_IN_THIS_SINGLE_SOURCE_REPAIR"
+            records.append(entry)
+            continue
         try:
             raw = downloader(spec)
             summary = inspect(spec, raw)
@@ -174,7 +187,8 @@ def collect(out: Path, downloader=fetch, sleeper=time.sleep) -> dict:
         if index < len(PLAN) - 1:
             sleeper(1.6)
     manifest = {
-        "schema": SCHEMA, "plan": "fixed six FREE requests, no token",
+        "schema": SCHEMA, "plan": "fixed six FREE requested sources, no token",
+        "targeted_info_repair_only": bool(only_info),
         "license": "FinMind Free noncommercial-private-only; verify indefinite-retention rights",
         "source_documentation": "https://finmind.github.io/tutor/TaiwanMarket/Technical/",
         "requested_year1_window": ["2025-11-13", END],
@@ -217,7 +231,8 @@ def verify(out: Path) -> dict:
             if inspect(spec, raw) != entry["observed"]:
                 raise ValueError("Source rows or summary changed")
             count += 1
-        elif entry["state"] != "SOURCE_FAILED_REVIEW_REQUIRED":
+        elif entry["state"] not in ("SOURCE_FAILED_REVIEW_REQUIRED",
+                                    "SOURCE_NOT_REQUESTED_IN_THIS_SINGLE_SOURCE_REPAIR"):
             raise ValueError("Unknown admission status")
     if count != m["valid_source_count"]:
         raise ValueError("Source count changed")
@@ -229,8 +244,10 @@ def main() -> None:
     parser = argparse.ArgumentParser()
     parser.add_argument("--out", type=Path, required=True)
     parser.add_argument("--verify", action="store_true")
+    parser.add_argument("--only-info", action="store_true",
+                        help="Exactly one Free stock-info request, no repeated price history GETs")
     args = parser.parse_args()
-    result = verify(args.out) if args.verify else collect(args.out)
+    result = verify(args.out) if args.verify else collect(args.out, only_info=args.only_info)
     if args.verify:
         print(json.dumps(result, sort_keys=True))
     else:
