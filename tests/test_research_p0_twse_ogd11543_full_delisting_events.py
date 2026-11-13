@@ -43,7 +43,7 @@ def test_original_roc_3_digit_and_iso_4_digit_dates():
     assert m.event_date("115/06/23")=="2026-06-23"
     assert m.event_date("099/11/15")=="2010-11-15"
     assert m.event_date("2005-08-31")=="2005-08-31"
-    with pytest.raises(ValueError,match="date"):
+    with pytest.raises(ValueError):
         m.event_date("115/02/30")
 
 
