@@ -14,6 +14,8 @@ on:
       - 'research_backtest/p0_ogd_licensed_daily_market_snapshot.py'
       - 'tests/test_research_p0_ogd_licensed_daily_market_snapshot.py'
       - 'research_backtest/P0_V12_OGD_DAILY_DATA_INGEST_AND_PIT_GAP.md'
+      - 'research_backtest/p0_ogd_daily_source_partitions.py'
+      - 'tests/test_research_p0_ogd_daily_source_partitions.py'
 
 permissions:
   contents: read
@@ -44,6 +46,14 @@ jobs:
         run: |
           python -m research_backtest.p0_ogd_licensed_daily_market_snapshot \
             --out private_p0_licensed_open_daily_market_snapshot --verify
+      - name: Derive immutable SOURCE-DATE MARKET original OHLCV partitions, retain ALL unpriced exceptions
+        run: |
+          python -m research_backtest.p0_ogd_daily_source_partitions \
+            --source-dir private_p0_licensed_open_daily_market_snapshot
+      - name: Independently reproduce normalized partitions from original OGD source bytes
+        run: |
+          python -m research_backtest.p0_ogd_daily_source_partitions \
+            --source-dir private_p0_licensed_open_daily_market_snapshot --verify
       - name: Archive original official OPEN DATA bytes in owner-private research artifact
         uses: actions/upload-artifact@v4
         with:
@@ -71,3 +81,7 @@ jobs:
         run: |
           python -m research_backtest.p0_ogd_licensed_daily_market_snapshot \
             --out private_p0_licensed_open_daily_market_snapshot --verify
+      - name: From restored original source bytes validate the complete normalized date partitions BYTE EXACT
+        run: |
+          python -m research_backtest.p0_ogd_daily_source_partitions \
+            --source-dir private_p0_licensed_open_daily_market_snapshot --verify
