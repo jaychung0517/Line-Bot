@@ -92,3 +92,26 @@ def test_one_provider_failure_is_explicit_not_zero_and_sha_tamper_rejected(tmp_p
     blob.write_bytes(blob.read_bytes()+b" ")
     with pytest.raises(ValueError,match="SHA"):
         m.verify(folder)
+
+def test_null_issuer_dates_are_kept_unknown_without_fake_listing_dates():
+    rows=[
+        {"date":None,"stock_id":"8069","stock_name":"TEST_OLD","type":"tpex"},
+        {"date":"2026-11-13","stock_id":"2330","stock_name":"TEST_LISTED","type":"twse"},
+    ]
+    r=m.inspect(m.PLAN[0],payload(m.PLAN[0],rows))
+    assert r["records"]==2
+    assert r["stock_info_undated_rows_unsafe_for_PIT"]==1
+    assert r["source_first_date"]=="2026-11-13"
+    assert r["historical_ordinary_share_PIT_completeness_verified"] is False
+
+def test_targeted_one_source_repair_never_downloads_other_five(tmp_path):
+    calls=[]
+    def source(spec):
+        calls.append(spec[0])
+        return payload(spec,[{"date":None,"stock_id":"8080","stock_name":"TEST","type":"tpex"}])
+    d=m.collect(tmp_path/"only",downloader=source,sleeper=lambda _:None,only_info=True)
+    assert calls==["stock_info"]
+    assert d["valid_source_count"]==1
+    assert all(x["state"]=="SOURCE_NOT_REQUESTED_IN_THIS_SINGLE_SOURCE_REPAIR"
+               for x in d["dataset_results"][1:])
+    assert m.verify(tmp_path/"only")["verified_source_count"]==1

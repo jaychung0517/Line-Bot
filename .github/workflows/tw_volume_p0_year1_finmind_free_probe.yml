@@ -1,4 +1,4 @@
-name: TW Volume P0 Year1 FinMind FREE Six-Request Source Readiness (private)
+name: TW Volume P0 Year1 FinMind FREE Issuer-Info Null-Date Repair (private)
 
 on:
   push:
@@ -31,10 +31,10 @@ jobs:
         run: python -m pip install pytest
       - name: Verify offline fixed-scope tests before any external request
         run: python -m pytest -q tests/test_research_p0_year1_finmind_free_source_probe.py
-      - name: One-time bounded provider requests (Free without token; no bulk; source-only)
+      - name: One more FREE request only for global issuer info; no repeat price-date calls
         run: |
           python -m research_backtest.p0_year1_finmind_free_source_probe \
-            --out private_p0_year1_finmind_free_readiness
+            --out private_p0_year1_finmind_free_readiness --only-info
       - name: SHA and all original source JSON replay (no HTTP)
         run: |
           python -m research_backtest.p0_year1_finmind_free_source_probe \
@@ -43,7 +43,7 @@ jobs:
         if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: tw-volume-private-P0-finmind-free-year1-source-probe-${{ github.run_id }}
+          name: tw-volume-private-P0-finmind-free-info-null-date-repair-${{ github.run_id }}
           path: private_p0_year1_finmind_free_readiness/
           if-no-files-found: warn
           retention-days: 14
@@ -60,7 +60,7 @@ jobs:
           python-version: '3.11'
       - uses: actions/download-artifact@v4
         with:
-          name: tw-volume-private-P0-finmind-free-year1-source-probe-${{ github.run_id }}
+          name: tw-volume-private-P0-finmind-free-info-null-date-repair-${{ github.run_id }}
           path: private_p0_year1_finmind_free_readiness
       - name: Independently verify provider raw source bytes, schema and SHA with no network
         run: |
