@@ -71,11 +71,20 @@ def get_single_original(opener=None) -> bytes:
         status = getattr(response, "status", 200)
         if status != 200:
             raise ValueError("Original FSC PDF HTTP status not 200")
+        response_type = str(response.headers.get("Content-Type", "")) if hasattr(response, "headers") else "UNKNOWN"
         blob = response.read(MAX_SOURCE_BYTES + 1)
+    # Diagnostics only: do not log body excerpts, cookies, headers, or source content.
     if len(blob) < MIN_SOURCE_BYTES or len(blob) > MAX_SOURCE_BYTES:
-        raise ValueError("Original FSC PDF abnormal byte count")
+        raise ValueError(
+            f"Original FSC PDF abnormal byte count: size={len(blob)} "
+            f"pdf_signature={blob.startswith(b'%PDF-')} "
+            f"content_type_is_pdf={'application/pdf' in response_type.lower()}"
+        )
     if not blob.startswith(b"%PDF-"):
-        raise ValueError("Official FSC source is not PDF")
+        raise ValueError(
+            f"Official FSC source is not PDF: size={len(blob)} "
+            f"content_type_is_pdf={'application/pdf' in response_type.lower()}"
+        )
     return blob
 
 
