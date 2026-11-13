@@ -203,6 +203,13 @@ def source_outputs(zipfile_bytes):
         "event_counts_by_month":dict(sorted(Counter(x["date"][:7] for x in y).items())),
         "distinct_trading_days_with_observed_signals":len(source_volume_dates),
         "max_different_stocks_signaling_same_day":max(source_volume_dates.values()),
+        "first_year_red2x_source_frequency_per_observed_stock_day":round(
+            len(rows)/sum(cov["valid_observed_OHLCV_days_in_requested_year"]
+                          for cov in coverage),6),
+        "T_minus1_pattern_nonexclusive_counts":{
+            kind:sum(bool(e[kind]) for e in y) for kind in PATTERNS
+        },
+        "T_minus1_patterns_are_not_ranked_by_future_profit":True,
         "events_with_less_than_10_observed_followup_sessions":right_censored,
         "events_with_complete_500_past_valid_source_bars":len(rows),
         "signaling_rules":"red T original close>open and volume(T)>=2x ANY prior T-1/5MA/60MA",
