@@ -23,6 +23,9 @@ from pathlib import Path
 from research_backtest.fugle_historical_source_admission_offline import (
     validate_synthetic_response, canonical, sha, plan_windows,
 )
+from research_backtest.fugle_one_stock_forward_response import (
+    source_row_forward_preview, verify_no_trade_promotion,
+)
 
 SYMBOL = "2330"
 START = "2024-01-02"
@@ -168,6 +171,12 @@ def report(payload: dict, *, source_kind: str, raw_sha: str | None = None,
         if "turnover" not in row or row["turnover"] is None:
             raise StopSource("Source turnover field absent")
     counts = count_frozen_spikes(payload)
+    forward = source_row_forward_preview(payload["data"])
+    verify_no_trade_promotion(
+        forward,
+        counted_signals=counts["confirmed_red_K_volume_2x_count"],
+        priced_rows=result["priced_rows"],
+    )
     return {
         "schema": SCHEMA,
         "source_kind": source_kind,
@@ -185,6 +194,7 @@ def report(payload: dict, *, source_kind: str, raw_sha: str | None = None,
         "original_raw_provider_json_uploaded_or_retained": False,
         "real_API_requests_in_this_execution": int(source_kind.startswith("LIVE")),
         "confirmed_red_K_volume_2x_quality_check": counts,
+        "gross_source_row_forward_Tplus1_3_5_descriptive_only": forward,
         "all_external_gates": {g: "NOT_VERIFIED" for g in UNVERIFIED},
         "licensing_for_bulk_market_10yr_download_not_inferred_from_free_account": True,
         "quality_status": "STOP_REVIEW_REQUIRED",
@@ -228,6 +238,14 @@ def verify_bytes(folder: Path) -> dict:
         gate.get("independent_provider_source_bytes_replay_proven") is not False or
         man.get("real_API_requests_in_this_execution") not in (0, 1)):
         raise StopSource("Historical external/PIT rights failed-closed guard breached")
+    try:
+        verify_no_trade_promotion(
+            man["gross_source_row_forward_Tplus1_3_5_descriptive_only"],
+            counted_signals=man["confirmed_red_K_volume_2x_quality_check"]["confirmed_red_K_volume_2x_count"],
+            priced_rows=man["priced_rows"],
+        )
+    except (ValueError, TypeError, KeyError) as exc:
+        raise StopSource("Gross outcome evidence must remain bounded and fail-closed") from exc
     if man["source_kind"] == "OFFLINE_SYNTHETIC" and man["real_API_requests_in_this_execution"] != 0:
         raise StopSource("Fake results misrepresented as live")
     if man["source_kind"].startswith("LIVE") and (
