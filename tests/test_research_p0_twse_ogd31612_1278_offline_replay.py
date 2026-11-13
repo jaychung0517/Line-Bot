@@ -9,7 +9,25 @@ import pytest
 
 from research_backtest import p0_twse_ogd31612_dividend_decisions as orig
 from research_backtest import p0_twse_ogd31612_1278_offline_replay as rec
-from tests.test_research_p0_twse_ogd31612_dividend_decisions import fake
+def fake():
+    rows=[]
+    for n in range(110):
+        row={key:"0.0" for key in orig.REQUIRED}
+        row.update({
+            "出表日期":"1151112",
+            "公司代號":f"{3000+n:04d}",
+            "公司名稱":f"OFFLINE_FIXTURE_{n}",
+            "決議（擬議）進度":"股東會確認",
+            "股利年度":"114",
+            "股利所屬年(季)度":"年度",
+            "股利所屬期間":"1140101~1141231",
+            "期別":"1",
+            "董事會（擬議）股利分派日":"1150311",
+            "股東會日期":"1150522",
+        })
+        rows.append(row)
+    return json.dumps(rows,ensure_ascii=False).encode()
+
 
 
 def test_official_real_api_board_zero_is_an_unknown_date_not_a_fake_1900_day():
