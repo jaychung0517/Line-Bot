@@ -117,6 +117,12 @@ jobs:
             --source-dir private_finmind_year1_hourly/state \
             --folder-id "$TW_VOLUME_GDRIVE_FOLDER_ID" \
             --filename "finmind-free-year1-state-$GITHUB_RUN_ID.zip" --run-id "$GITHUB_RUN_ID"
+          # Source-only QA/coverage is an independent provenance artifact.
+          # Preserve it with the same private OAuth scope and verified uploader.
+          python -m research_backtest.drive_backup \
+            --source-dir private_finmind_year1_hourly/qa \
+            --folder-id "$TW_VOLUME_GDRIVE_FOLDER_ID" \
+            --filename "finmind-free-year1-coverage-$GITHUB_RUN_ID.zip" --run-id "$GITHUB_RUN_ID"
 
   independent-raw-batch-replay:
     needs: bounded-download-and-local-hash-verification
