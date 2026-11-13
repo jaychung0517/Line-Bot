@@ -1,0 +1,67 @@
+name: TW Volume P0 TWSE TPEx Three Official OGD ExRights Source Snapshots (private)
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths:
+      - '.github/workflows/tw_volume_p0_ogd_exrights_three_source_snapshots.yml'
+      - 'research_backtest/p0_exrights_ogd_three_source_snapshots.py'
+      - 'tests/test_research_p0_exrights_ogd_three_source_snapshots.py'
+      - 'research_backtest/P0_OGD89748_11633_11634_EXRIGHTS_SOURCE_RIGHTS.md'
+
+permissions:
+  contents: read
+
+concurrency:
+  group: tw-volume-p0-three-official-OGD-exrights-source-snapshots
+  cancel-in-progress: false
+
+jobs:
+  single-bounded-official-request-each-of-three-separate-OGD-sources:
+    runs-on: ubuntu-latest
+    timeout-minutes: 18
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - name: Install offline regression runner
+        run: python -m pip install pytest
+      - name: Entire isolated research regression suite
+        run: python -m pytest -q tests/test_research_*.py
+      - name: Get exactly three specific official government OGD v1 public latest exrights sources at most once each
+        run: |
+          python -m research_backtest.p0_exrights_ogd_three_source_snapshots \
+            --out private_p0_ogd_exrights_three_source
+      - name: SHA verify original source bytes and no false PIT/cashflow admission
+        run: |
+          python -m research_backtest.p0_exrights_ogd_three_source_snapshots \
+            --out private_p0_ogd_exrights_three_source --verify
+      - name: Archive original source bytes, metadata and STOP_REVIEW_REQUIRED privately even on one-venue failure
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: tw-volume-private-P0-OGD89748-11633-11634-exrights-${{ github.run_id }}
+          path: private_p0_ogd_exrights_three_source/
+          retention-days: 14
+          if-no-files-found: warn
+
+  independent-second-job-original-exrights-sources-and-inventory-byte-replay:
+    needs: single-bounded-official-request-each-of-three-separate-OGD-sources
+    if: success()
+    runs-on: ubuntu-latest
+    timeout-minutes: 9
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - uses: actions/download-artifact@v4
+        with:
+          name: tw-volume-private-P0-OGD89748-11633-11634-exrights-${{ github.run_id }}
+          path: private_p0_ogd_exrights_three_source
+      - name: Independently verify 3 government OGD license+source SHA and exact inventory bytes without any new vendor GET
+        run: |
+          python -m research_backtest.p0_exrights_ogd_three_source_snapshots \
+            --out private_p0_ogd_exrights_three_source --verify
