@@ -1,0 +1,83 @@
+name: TW Volume Historical 1900 Strict Volume Events Absolute Gross and 2017 Coverage (PRIVATE offline)
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths:
+      - '.github/workflows/tw_volume_historic16_full1900_absolute_gross.yml'
+      - 'research_backtest/historic16_full1900_absolute_gross_population.py'
+      - 'tests/test_research_historic16_full1900_absolute_gross_population.py'
+      - 'research_backtest/HISTORIC16_ALL1900_ABSOLUTE_GROSS_VS_MATCHED_2017_COVERAGE_METHOD.md'
+
+permissions:
+  contents: read
+  actions: read
+
+concurrency:
+  group: tw-volume-historic16-full1900-original-events-gross-offline
+  cancel-in-progress: false
+
+jobs:
+  full-original-source-2232-to-1900-historic-absolute-price-outcome:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - name: Install no-network regression runner only
+        run: python -m pip install pytest
+      - name: Run all research regression tests without market HTTP
+        run: python -m pytest -q tests/test_research_*.py
+      - name: Retrieve only two owner-private prior DERIVED history archives and verify immutable SHA
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh api 'repos/jaychung0517/Line-Bot/actions/artifacts/13942492513/zip' > original-frozen-16-pattern-control-price-returns.zip
+          echo 'c47f792d3e7cb14be0296f9950eb32e3168304c0ccd6d8cc8d90294dd0290b24  original-frozen-16-pattern-control-price-returns.zip' | sha256sum -c -
+          gh api 'repos/jaychung0517/Line-Bot/actions/artifacts/13993494627/zip' > original-frozen-2232-source-saturday-risk.zip
+          echo 'c25e0ca77eff80103d0a41bb04eead10b7b73e38fbb7c1e52262ebac8cf0c1a7  original-frozen-2232-source-saturday-risk.zip' | sha256sum -c -
+      - name: Audit all strict 1900 real original-source volume signals not just matched 538
+        run: |
+          python -m research_backtest.historic16_full1900_absolute_gross_population \
+            --original-zip original-frozen-16-pattern-control-price-returns.zip \
+            --saturday-zip original-frozen-2232-source-saturday-risk.zip \
+            --out private-historic16-1900-absolute-price-gross
+      - name: Upload PRIVATE aggregate-only report and STOP_REVIEW_REQUIRED quality gate
+        uses: actions/upload-artifact@v4
+        with:
+          name: tw-volume-private-original-1900-gross-2017-${{ github.run_id }}
+          path: private-historic16-1900-absolute-price-gross/
+          retention-days: 14
+          if-no-files-found: error
+
+  independent-original-source-absolute-gross-report-byte-exact-replay:
+    needs: full-original-source-2232-to-1900-historic-absolute-price-outcome
+    if: success()
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - uses: actions/download-artifact@v4
+        with:
+          name: tw-volume-private-original-1900-gross-2017-${{ github.run_id }}
+          path: private-historic16-1900-absolute-price-gross
+      - name: Independently retrieve BOTH exact original frozen private derivative ledgers, again
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh api 'repos/jaychung0517/Line-Bot/actions/artifacts/13942492513/zip' > original-frozen-16-pattern-control-price-returns.zip
+          echo 'c47f792d3e7cb14be0296f9950eb32e3168304c0ccd6d8cc8d90294dd0290b24  original-frozen-16-pattern-control-price-returns.zip' | sha256sum -c -
+          gh api 'repos/jaychung0517/Line-Bot/actions/artifacts/13993494627/zip' > original-frozen-2232-source-saturday-risk.zip
+          echo 'c25e0ca77eff80103d0a41bb04eead10b7b73e38fbb7c1e52262ebac8cf0c1a7  original-frozen-2232-source-saturday-risk.zip' | sha256sum -c -
+      - name: Independently recreate source event QA and verify each aggregate output byte EXACT
+        run: |
+          python -m research_backtest.historic16_full1900_absolute_gross_population \
+            --original-zip original-frozen-16-pattern-control-price-returns.zip \
+            --saturday-zip original-frozen-2232-source-saturday-risk.zip \
+            --out private-historic16-1900-absolute-price-gross --verify
