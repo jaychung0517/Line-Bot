@@ -1,0 +1,82 @@
+name: TW Volume P0 First Year 2025-2026 Real Source Coverage and Red2x Cohort (offline)
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths:
+      - '.github/workflows/tw_volume_p0_one_year_real_source_readiness.yml'
+      - 'research_backtest/p0_one_year_frozen_three_stock_readiness.py'
+      - 'tests/test_research_p0_one_year_frozen_three_stock_readiness.py'
+      - 'research_backtest/P0_YEAR1_FIRST_MVP_SOURCE_AND_ANALYSIS_GATES.md'
+
+permissions:
+  contents: read
+  actions: read
+
+concurrency:
+  group: tw-volume-p0-year1-first-3source-2025nov2026nov
+  cancel-in-progress: false
+
+jobs:
+  verify-and-slice-original-real-2020-2026-source:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - name: Install offline research test runner
+        run: python -m pip install pytest
+      - name: Run entire isolated research offline regression suite
+        run: python -m pytest -q tests/test_research_*.py
+      - name: Recover exact archived OWNER PRIVATE FinMind Free noncommercial source (no market API calls)
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh api 'repos/jaychung0517/Line-Bot/actions/artifacts/13917481699/zip' > original_finmind_three_2020_2026.zip
+          echo '4366ec009942d4636a19ee8223c3102983f4773372e4332ec4309bd990ea57cd  original_finmind_three_2020_2026.zip' | sha256sum -c -
+      - name: Recompute source-day/year-1 cohort from original 3-stock full source and 500 valid preceding bars
+        run: |
+          python -m research_backtest.p0_one_year_frozen_three_stock_readiness \
+            --original-zip original_finmind_three_2020_2026.zip \
+            --out private_p0_2025_2026_one_year_3_stock_readiness
+      - name: Independently byte-replay original source and derived 1y CSV & STOP gate in same job
+        run: |
+          python -m research_backtest.p0_one_year_frozen_three_stock_readiness \
+            --original-zip original_finmind_three_2020_2026.zip \
+            --out private_p0_2025_2026_one_year_3_stock_readiness --verify
+      - name: Privately archive only real source-derived event inventory and readiness QA, not price rows
+        uses: actions/upload-artifact@v4
+        with:
+          name: tw-volume-private-P0-Year1-3issuer-38all-event-source-${{ github.run_id }}
+          path: private_p0_2025_2026_one_year_3_stock_readiness/
+          retention-days: 14
+          if-no-files-found: error
+
+  independently-restore-source-and-verify-full-year1-replay-with-no-provider-HTTP:
+    needs: verify-and-slice-original-real-2020-2026-source
+    if: success()
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - uses: actions/download-artifact@v4
+        with:
+          name: tw-volume-private-P0-Year1-3issuer-38all-event-source-${{ github.run_id }}
+          path: private_p0_2025_2026_one_year_3_stock_readiness
+      - name: Independently restore original owner-private source artifact and verify SHA, no FinMind calls
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh api 'repos/jaychung0517/Line-Bot/actions/artifacts/13917481699/zip' > original_finmind_three_2020_2026.zip
+          echo '4366ec009942d4636a19ee8223c3102983f4773372e4332ec4309bd990ea57cd  original_finmind_three_2020_2026.zip' | sha256sum -c -
+      - name: Byte-for-byte verify original event census, 1y source-day QA and first-stage no-PnL gate
+        run: |
+          python -m research_backtest.p0_one_year_frozen_three_stock_readiness \
+            --original-zip original_finmind_three_2020_2026.zip \
+            --out private_p0_2025_2026_one_year_3_stock_readiness --verify
