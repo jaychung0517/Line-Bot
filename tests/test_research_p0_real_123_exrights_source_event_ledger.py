@@ -140,3 +140,33 @@ def test_corrupt_added_derived_event_column_is_rejected():
     row["unverified_v1_2_trade_net_R"]=12
     with pytest.raises(ValueError,match="Undocumented"):
         m.csv_bytes([row])
+
+
+def test_real_tpex_pending_cash_source_value_is_unknown_not_numeric_zero():
+    s=original.SOURCES[2]
+    item=sample(s)
+    item["CashDividend"]="尚未公告"
+    got=m.normalized_record(item,s,15,"a"*64,"2026-11-13T10:17:00+00:00")
+    assert got["source_cash_dividend_raw"]==""
+    assert got["source_cash_dividend_source_state"]=="PENDING_SOURCE_ANNOUNCEMENT"
+    assert json.loads(got["source_original_row_json"])["CashDividend"]=="尚未公告"
+    assert got["original_entitlement_record_and_payment_verified"] is False
+
+
+def test_cash_dividend_zero_and_missing_are_three_distinct_source_states():
+    assert m.cash_source_state("0.00000000")=="SOURCE_NUMERIC_REPORTED"
+    assert m.cash_source_state("")=="SOURCE_MISSING_NOT_ZERO"
+    assert m.cash_source_state("-")=="SOURCE_MISSING_NOT_ZERO"
+    assert m.cash_source_state("尚未公告")=="PENDING_SOURCE_ANNOUNCEMENT"
+    assert m.decimal_source_string("尚未公告")==""
+    assert m.decimal_source_string("0.00000000")=="0.00000000"
+
+
+def test_frozen_real_tpex_preview_has_41_unannounced_cash_values():
+    assert m.EXPECTED_PENDING_CASH=={"89748":0,"11633":0,"11634":41}
+    assert m.PENDING_CASH_SENTINELS==frozenset(("尚未公告",))
+
+
+def test_unknown_unpublished_cash_source_word_still_fails_closed():
+    with pytest.raises(ValueError):
+        m.cash_source_state("預計下季再公告")

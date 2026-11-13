@@ -60,11 +60,14 @@ SOURCE_REFERENCE_FIELD={
     "11634":None,
 }
 FILENAME="twse_tpex_exrights_123_original_source_dated_events.csv"
+EXPECTED_PENDING_CASH={"89748":0,"11633":0,"11634":41}
+PENDING_CASH_SENTINELS=frozenset(("尚未公告",))
 COLUMNS=(
     "original_ogd_dataset_id","market","source_event_kind",
     "source_original_row_number","source_event_date","source_security_code",
     "source_security_name","source_ex_right_or_dividend_category",
-    "source_cash_dividend_raw","source_stock_distribution_ratio_raw",
+    "source_cash_dividend_raw","source_cash_dividend_source_state",
+    "source_stock_distribution_ratio_raw",
     "source_stock_dividend_per_thousand_raw",
     "source_subscription_quantity_or_ratio_raw",
     "source_ex_rights_reference_price_raw",
@@ -84,7 +87,9 @@ EXPECTED_MIN_MAX={
 
 def decimal_source_string(val):
     s=str(val if val is not None else "").strip().replace(",","")
-    if s in ("","-","--"):
+    if s in ("","-","--") or s in PENDING_CASH_SENTINELS:
+        # Never turn '尚未公告' into 0. Retain an explicit state and the exact
+        # source original JSON per row; numeric cell stays NULL/blank.
         return ""
     try:
         d=Decimal(s)
@@ -93,6 +98,16 @@ def decimal_source_string(val):
     if not d.is_finite():
         raise ValueError("Original ex-rights numeric infinity/NaN invalid")
     return format(d,"f")
+
+
+def cash_source_state(value):
+    s=str(value if value is not None else "").strip()
+    if s in PENDING_CASH_SENTINELS:
+        return "PENDING_SOURCE_ANNOUNCEMENT"
+    if s in ("","-","--"):
+        return "SOURCE_MISSING_NOT_ZERO"
+    decimal_source_string(s)
+    return "SOURCE_NUMERIC_REPORTED"
 
 
 def pin_original_archive(b):
@@ -165,6 +180,7 @@ def normalized_record(record,spec,row_idx,source_sha,collected_at):
         "source_security_name":name,
         "source_ex_right_or_dividend_category":event_kind,
         "source_cash_dividend_raw":decimal_source_string(get("CashDividend")),
+        "source_cash_dividend_source_state":cash_source_state(get("CashDividend")),
         "source_stock_distribution_ratio_raw":decimal_source_string(
             get(SOURCE_RATIO_FIELD[did])),
         "source_stock_dividend_per_thousand_raw":decimal_source_string(
@@ -200,6 +216,7 @@ def derived_outputs(archive_bytes):
     rows=[]
     counts={}
     date_ranges={}
+    pending_counts={}
     for spec,item in zip(original.SOURCES,manifest["sources"]):
         did=spec["dataset_id"]
         arr=json.loads(source_raw[did].decode("utf-8-sig"))
@@ -208,8 +225,15 @@ def derived_outputs(archive_bytes):
                 for i,row in enumerate(arr)]
         event_dates=sorted({e["source_event_date"] for e in events})
         dates=(min(event_dates),max(event_dates))
-        if (len(events)!=SOURCE_COUNT[did] or dates!=EXPECTED_MIN_MAX[did]):
-            raise ValueError("Expected live 2026 original source counts or exdate range mismatch")
+        pending_count=sum(
+            ev["source_cash_dividend_source_state"]=="PENDING_SOURCE_ANNOUNCEMENT"
+            for ev in events
+        )
+        if (len(events)!=SOURCE_COUNT[did] or
+            dates!=EXPECTED_MIN_MAX[did] or
+            pending_count!=EXPECTED_PENDING_CASH[did]):
+            raise ValueError("Original source event dates/counts or cash pending states differ")
+        pending_counts[did]=pending_count
         counts[did]=len(events)
         date_ranges[did]={"min":dates[0],"max":dates[1]}
         rows+=events
@@ -227,6 +251,8 @@ def derived_outputs(archive_bytes):
         "source_OGD_license_url":original.LICENSE_URL,
         "source_UTC_collected_at":manifest["retrieved_at_utc"],
         "source_three_venue_tables":counts,
+        "source_cash_pending_announcement_rows_by_source":pending_counts,
+        "source_cash_zero_not_equivalent_missing_or_pending":True,
         "original_source_event_date_ranges":date_ranges,
         "derived_csv_sha256":original.sha(data),
         "derived_csv_bytes":len(data),
@@ -238,6 +264,8 @@ def derived_outputs(archive_bytes):
     quality={
         "status":"STOP_REVIEW_REQUIRED",
         "exact_original_frozen_event_and_lifecycle_source_rows":123,
+        "original_TPEX_preview_cash_dividend_not_yet_announced_rows":41,
+        "unannounced_cash_not_zero_or_actual_entitlement":True,
         "all_source_dates_preserved_without_2026_11_13_TPEX_guessing":True,
         "no_historic_available_at_T_known_at":True,
         "ordinary_stock_and_historic_issuer_PIT":"NOT_VERIFIED",
@@ -269,6 +297,7 @@ def run(zip_path:Path,out:Path,verify=False):
     return {
         "actual_source_event_rows":m["derived_event_rows"],
         "source_dataset_counts":m["source_three_venue_tables"],
+        "source_pending_cash_announcements":m["source_cash_pending_announcement_rows_by_source"],
         "actual_event_date_ranges":m["original_source_event_date_ranges"],
         "realized_R_entitlement_verified":False,
         "P0_status":"STOP_REVIEW_REQUIRED",
