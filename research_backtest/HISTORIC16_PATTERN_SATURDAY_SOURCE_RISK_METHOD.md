@@ -1,0 +1,22 @@
+# Frozen seven T−1 patterns × 23 unverified Saturday source-date uncertainty (research-only)
+
+2026-11-13. **Independent quality coverage cross-audit**, not backtested returns or stock selection. This is the next distinct stage after #93/#94; it does NOT rerequest market data, scrape restricted exchange websites, change any originally observed event or tune historical outcomes.
+
+## Pre-existing immutable evidence (only two owner-private derived archives)
+1. Original 16-code seven-pattern matched NON-volume red-K retrospective descriptive pair outputs from artifact **#13942492513**, SHA256 `c47f792d3e7cb14be0296f9950eb32e3168304c0ccd6d8cc8d90294dd0290b24`. Original **2,232** unchanged red-K+2x volume signals, **3,371** group/event pair rows (groups overlap); each frozen T−1 feature originates from earlier historical price-only data. This archive is private FinMind Free NONCOMMERCIAL derivative research.
+2. Original 2,232 event date sensitivity from #93 artifact **#13993494627**, SHA256 `c25e0ca77eff80103d0a41bb04eead10b7b73e38fbb7c1e52262ebac8cf0c1a7`. Exactly **12** original signal T events on disputed community-XTAI-missing Saturdays, and **60** other original events with one or more hypothetical T+1/3/5 *DATE* shifts; **72** distinct events potentially affected among 2,232. Neither the community XTAI calendar nor the 23 source-observed Saturdays is independently authenticated TWSE/TPEx venue OPEN/CLOSED.
+
+Both exact outer ZIP SHA256s and original inner derived CSV hashes are checked before any join. Matching by exact frozen (`stock_id`, `event_day`) must be one-to-one, with no re-selection, silent deletions, outcome-based filtering or guessed dates. The original seven programmatic group names and T−1 values are read from the pre-existing original analysis. Exactly one original group/event matched-control status is permitted; no newly chosen controls.
+
+## Output
+Only a private **aggregate seven-pattern plus ALL_EVENTS** risk CSV, manifest and STOP_REVIEW_REQUIRED gate are emitted:
+- Original event denominator in each **overlapping** T−1 cohort, sensitivity count/percentage, missing-weekend-T anchor count vs changed candidate future date count.
+- Existing pre-matched control coverage, source-QA-excluded/censored/unmatched denominators, and matched-control cases affected by unresolved calendar dates.
+- 72/2,232 overall calendar-date risk denominator remains unchanged. Overlapping pattern cohorts cannot have their counts added as if independent. This reveals which historical pattern descriptive cohorts are relatively more exposed to SOURCE uncertainty, NOT which predictive pattern is better.
+
+**No original stock code/date ledger, licensed raw OHLCV, private prices or individual gross returns are re-emitted. No outcome recomputation, causal uplift estimates, strategy recommendations, simulated fills or profit ranking are made.** ALL 23 Saturday days are NOT_VERIFIED as signed venue sessions until independent primary origin/rights/bytes/market-specific dated confirmation; 2012-02-04 FSC workday and real-trading press evidence is still NOT complete original TWSE+TPEx market-data authorization. Missing market days are never treated as CLOSED, and missing individual stock bars are never treated as actual OPEN-session gaps.
+
+## Automatic source-only execution
+New separate workflow `.github/workflows/tw_volume_historic16_pattern_saturday_risk.yml` runs all existing research offline regressions, restores only two exact prior private GitHub Artifacts, generates three small derived files, then starts its own independent second job via `needs`, reacquires both originals and replays every output byte exactly. Fail closed on archive tampering, mismatched 2,232 identity, malformed flags, group mismatch, new unlicensed source status or missing files. Keep artifacts owner-private with 14-day GitHub retention; NO claim of durable backup without separate restored Google Drive proof.
+
+Formal scanner `pattern_scanner_stage1_integrated.py`, production workflow `stock_scanner_integrated.yml`, LINE, Kronos, existing scheduled monitor, Secrets and brokerage untouched. All six independent historic full-market quality/rights/PIT/retention/real-execution gates remain NOT_VERIFIED. Next genuinely investable result still requires licensed historical ordinary-share universe, official TWSE/TPEx dated venues, PIT corporate actions, actual order eligibility, transaction costs, and untouched out-of-sample 2006–2025 backtest.
