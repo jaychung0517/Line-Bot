@@ -122,4 +122,4 @@ def test_source_original_is_noncommercial_and_no_code_backtest():
     p=m.__doc__
     assert "NONCOMMERCIAL" in p
     assert "not PnL" in p
-    assert "trading" in p.lower() or "after-cost" in p.lower()
+    assert "provider HTTP" in p
