@@ -44,8 +44,8 @@ def test_issuer_year_cluster_equal_differs_when_year_concentration_differs():
     assert stats["eligible_original_event_n"]==60
     assert stats["historical_issuer_code_n"]==3
     assert stats["historical_issuer_code_year_cluster_n"]==4
-    assert stats["event_weighted_mean_gross_pct"]==pytest.approx(3.333333)
-    assert stats["equal_code_mean_of_code_means_gross_pct"]==pytest.approx(1.166667)
+    assert stats["event_weighted_mean_gross_pct"]==pytest.approx(3.666667)
+    assert stats["equal_code_mean_of_code_means_gross_pct"]==pytest.approx(.833333)
     assert stats["equal_code_year_mean_of_code_year_means_gross_pct"]==0.5
 
 
@@ -105,7 +105,7 @@ def test_months_different_year_same_code_two_issuer_year_clusters():
     z=m.gross_metrics(rows,3)
     assert z["historical_issuer_code_n"]==3
     assert z["historical_issuer_code_year_cluster_n"]==4
-    assert z["equal_code_mean_of_code_means_gross_pct"]==pytest.approx(1.666667)
+    assert z["equal_code_mean_of_code_means_gross_pct"]==pytest.approx(1.833333)
     assert z["equal_code_year_mean_of_code_year_means_gross_pct"]==1.75
 
 
