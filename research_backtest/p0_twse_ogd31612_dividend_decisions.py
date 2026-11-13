@@ -78,7 +78,7 @@ def sha(data:bytes)->str:
 
 def roc_day(text):
     s=str(text or "").strip()
-    if s in ("","-","--","待定","未定","尚未確定"):
+    if s in ("","0","-","--","待定","未定","尚未確定"):
         return None
     m=re.fullmatch(r"(\d{3,4})[/.-]?(\d{2})[/.-]?(\d{2})",s)
     if m is None:
