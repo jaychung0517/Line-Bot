@@ -1,0 +1,68 @@
+name: TW Volume P0 Licensed OGD TWSE TPEx Full-Market Latest-Day Snapshot (private)
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths:
+      - '.github/workflows/tw_volume_p0_licensed_ogd_daily_snapshot.yml'
+      - 'research_backtest/p0_ogd_licensed_daily_market_snapshot.py'
+      - 'tests/test_research_p0_ogd_licensed_daily_market_snapshot.py'
+      - 'research_backtest/P0_V12_OGD_DAILY_DATA_INGEST_AND_PIT_GAP.md'
+
+permissions:
+  contents: read
+  actions: read
+
+concurrency:
+  group: tw-volume-p0-OGD-licensed-two-venue-one-day
+  cancel-in-progress: false
+
+jobs:
+  collect-one-authorized-latest-day-snapshot-per-venue:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - name: Install offline research test runner
+        run: python -m pip install pytest
+      - name: Offline independent research regressions
+        run: python -m pytest -q tests/test_research_*.py
+      - name: Acquire only the TWO documented publicly OGD licensed official day snapshots
+        run: |
+          python -m research_backtest.p0_ogd_licensed_daily_market_snapshot \
+            --out private_p0_licensed_open_daily_market_snapshot
+      - name: Verify source byte SHA, date, volume and private derived quality gate without new HTTP
+        run: |
+          python -m research_backtest.p0_ogd_licensed_daily_market_snapshot \
+            --out private_p0_licensed_open_daily_market_snapshot --verify
+      - name: Archive original official OPEN DATA bytes in owner-private research artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: tw-volume-private-p0-OGD-two-venue-snapshot-${{ github.run_id }}
+          path: private_p0_licensed_open_daily_market_snapshot/
+          retention-days: 14
+          if-no-files-found: error
+
+  independent-second-job-checkpoint-byte-and-licensed-source-verification:
+    needs: collect-one-authorized-latest-day-snapshot-per-venue
+    if: success()
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - name: Restore first job exact private LICENSED original source-day artifact
+        uses: actions/download-artifact@v4
+        with:
+          name: tw-volume-private-p0-OGD-two-venue-snapshot-${{ github.run_id }}
+          path: private_p0_licensed_open_daily_market_snapshot
+      - name: Reparse and SHA verify original TWSE and TPEx raw bytes independently with zero provider HTTP
+        run: |
+          python -m research_backtest.p0_ogd_licensed_daily_market_snapshot \
+            --out private_p0_licensed_open_daily_market_snapshot --verify
