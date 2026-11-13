@@ -50,3 +50,19 @@ The resulting private artifact MUST be copied to owner-private Google Drive rese
 Next follow-up: list precise official historically archived data products/backfill licenses and retention prices, and find an independently documented PIT issuer/delist/corporate-action source with effective and publication dates. Only then automate approved historical backfill in bounded, resumable, SHA-versioned date or issuer batches, with private Drive persistent checkpoint before rerunning; no more tuning prior 16-stock research cohort during P0.
 
 **Protected:** production scanner `pattern_scanner_stage1_integrated.py`, `.github/workflows/stock_scanner_integrated.yml`, LINE, Kronos, user's free Fugle key, monitoring schedule and trading credentials untouched.
+
+## Continuity note after owner-authorized P0 run #43388057296
+
+The first actual bounded two-venue original-data collector delivered a **SOURCE DATE 2026-11-12** latest trading day (not 2026-11-13) despite collection UTC 2026-11-13 around 07:45Z:
+- TWSE 1,389 full snapshot all-security rows, 1,378 original OHLCV/share/value positive rows; 11 nonpriced.
+- TPEx 1,020 full snapshot all-security rows, 992 original OHLCV/share/value positive rows; 28 nonpriced.
+- Both source original bytes independently verified in two separate GitHub jobs. Four-file ZIP 119,787 bytes SHA256 `8fda969640a181d02895e2274c15bc2a7747a60d53bac1be638a290c740b24bc` (source raw JSON x2, manifest and gate). Uploaded to owner-private [Drive backup](https://drive.google.com/file/d/1tLJuRg37spDsSBV3SNi4Xfk-039QvIy-/view) and independently re-downloaded exact bytes. This is ONE LEGAL SNAPSHOT, not valid 2006–2026 historical PIT coverage.
+
+**New continuity decision:** schedule one restricted official open-data latest source snapshot at 03:30 UTC each Tuesday–Saturday (11:30 Taiwan), one GET per market and up to one transient retry, no all-history loop. GitHub native schedule may drift. A resulting source date can be stale or duplicate; don't treat it as an additional trading day, and preserve a unique source-day SHA/version if it changes after publication. GitHub artifacts expire at 14 days; separately controlled owner-private Drive archive and independent restore must happen for each verified NEW source-day. This scheduling alone does NOT make the time series durable; the separate archive check must report failures and not delete prior versions.
+
+**Vendor historical product paths verified as leads ONLY (never buy without user permission):**
+- Official TWSE [Data E-Shop 每日收盤行情](https://eshop.twse.com.tw/zh/product/detail/cfec9a1470e448ec91bfde006db361e8) lists from 2003-12-01, A05 daily original all-security price/share/transaction/turnover + status data, **internal-use NT$1,000/month and external NT$1,500/month advertised**, historical single order up to 5 years. The actual total historic multi-year archive quote, custom PIT identity/action coverage, use/long-term private Drive backup rights must be checked before ordering.
+- Official TPEx [Data E-Shop 上櫃股票基本資料](https://eshop.tpex.org.tw/zh/product/detail/BCDDCDFD315841EC011ED99B91DD528E) lists STKT1QUOTESN/STKT2QUOTESN daily original OTC security quote files **from 2015-11-16**, plus T48 original ex/rights/list/delist file from 2011-11-30, internal-use price NT$1,000/month advertised and *historical month* ordering. Does not establish 2006–2015 full OTC historic OHLCV or delisted PIT issuer IDs; require precise licensing and total cost quote.
+- The two current latest government OGD v1 datasets do not license the Data E-Shop proprietary 20-year backfill; keep source-specific legal admission flags separate.
+
+Both datasets are all-security current snapshots; none classifies all 2,409 observed rows as ordinary common shares, and none restores 500 historical bars or delisted survival denominator. `STOP_REVIEW_REQUIRED` remains mandatory.
