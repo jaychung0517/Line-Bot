@@ -56,7 +56,7 @@ def build(info, info_sha, delisted, delisted_sha):
         industry = str(item.get("industry_category") or "")
         date = item.get("date")
         date_raw = "" if date is None else str(date)
-        dated = bool(re.fullmatch(r"\\d{4}-\\d{2}-\\d{2}", date_raw))
+        dated = bool(re.fullmatch(r"\d{4}-\d{2}-\d{2}", date_raw))
         possible = market in ("twse", "tpex") and bool(FOUR_DIGIT.fullmatch(code))
         excluded = any(term.casefold() in (name + " " + industry).casefold()
                        for term in NON_ORDINARY)
@@ -85,7 +85,7 @@ def run(info_zip, other_zip, outdir):
     out = Path(outdir)
     out.mkdir(parents=True, exist_ok=True)
     table = io.StringIO(newline="")
-    writer = csv.writer(table, lineterminator="\\n")
+    writer = csv.writer(table, lineterminator="\n")
     writer.writerow(COLUMNS)
     writer.writerows(rows)
     csv_bytes = table.getvalue().encode("utf-8")
@@ -108,7 +108,7 @@ def run(info_zip, other_zip, outdir):
         "long_term_private_backup_of_new_output_verified": False,
     }
     (out / "manifest.json").write_text(json.dumps(manifest, ensure_ascii=False,
-                                                  sort_keys=True, indent=2) + "\\n", encoding="utf-8")
+                                                  sort_keys=True, indent=2) + "\n", encoding="utf-8")
     return manifest
 
 
