@@ -125,17 +125,26 @@ def make_outputs(source_dir:Path)->dict[str,bytes]:
     source.verify(source_dir)
     owner=json.loads((source_dir/"manifest.json").read_bytes())
     gate=json.loads((source_dir/"quality_gate.json").read_bytes())
-    if (len(owner.get("sources",[]))!=2
-        or not gate.get("two_venue_source_snapshots_observed")
-        or not gate.get("two_venue_same_source_date")
-        or gate.get("status")!="STOP_REVIEW_REQUIRED"):
-        raise ValueError("Partial or inconsistent source-day admission: fail closed")
+    # TWSE and TPEx may publish NEXT trade-day snapshots at different UTC
+    # instants. A market's own original SHA/date can still be archived while
+    # the other market is lagged/unavailable. Do not synthesize a joint day.
+    if (len(owner.get("sources",[]))!=len(source.SOURCES)
+        or gate.get("status")!="STOP_REVIEW_REQUIRED"
+        or not any(e.get("state")=="OBSERVED_VALID_SOURCE_SNAPSHOT"
+                   for e in owner["sources"])):
+        raise ValueError("No valid licensed original source-day record to partition")
     results={}
     manifests=[]
+    unavailable_venues=[]
     unique_days=set()
     for spec, entry in zip(source.SOURCES,owner["sources"]):
         if entry.get("state")!="OBSERVED_VALID_SOURCE_SNAPSHOT":
-            raise ValueError("Unobserved venue is NOT a historical zero-trading session")
+            unavailable_venues.append({
+                "market":spec["id"],
+                "source_state":entry.get("state","UNKNOWN"),
+                "no_inferred_zero_bar_or_exchange_holiday":True,
+            })
+            continue
         raw=(source_dir/spec["file"]).read_bytes()
         if sha256(raw)!=entry["sha256"] or len(raw)!=entry["bytes"]:
             raise ValueError("Official source originals mismatch SHA")
@@ -194,12 +203,17 @@ def make_outputs(source_dir:Path)->dict[str,bytes]:
             "derived_csv_bytes":len(csv_blob),
             "derived_csv_sha256":sha256(csv_blob),
         })
-    if len(unique_days)!=1:
-        raise ValueError("Venue source trading dates disagree: no combined day")
-    day=next(iter(unique_days))
+    if not unique_days:
+        raise ValueError("No usable original market-date source partition")
+    dates_by_market={x["market"]:x["source_trade_date"] for x in manifests}
+    aligned=(len(manifests)==len(source.SOURCES) and len(unique_days)==1)
+    day=next(iter(unique_days)) if aligned else None
     manifest={
         "schema":SCHEMA,
         "source_day":day,
+        "source_dates_by_market":dates_by_market,
+        "both_markets_same_observed_source_day":aligned,
+        "missing_or_failed_venue_sources":unavailable_venues,
         "source_parent_schema":source.SCHEMA,
         "source_original_manifest_sha256":sha256((source_dir/"manifest.json").read_bytes()),
         "source_original_quality_gate_sha256":sha256((source_dir/"quality_gate.json").read_bytes()),
@@ -227,7 +241,10 @@ def make_outputs(source_dir:Path)->dict[str,bytes]:
         "status":"STOP_REVIEW_REQUIRED",
         "source_origins_and_derived_rows_SHA_verified":True,
         "source_day":day,
-        "twse_and_tpex_both_present":True,
+        "source_dates_by_market":dates_by_market,
+        "twse_and_tpex_both_present":len(manifests)==len(source.SOURCES),
+        "both_markets_same_observed_source_day":aligned,
+        "missing_or_failed_venue_sources":unavailable_venues,
         "original_price_and_source_volume_units_preserved":True,
         "source_day_unpriced_rows_not_discarded":True,
         "PIT_ordinary_share_historic_issuer_master":"NOT_VERIFIED",
@@ -263,6 +280,9 @@ def run(source_dir:Path, *, verify:bool):
     manifest=json.loads(blobs["manifest.json"])
     return {
         "source_day":manifest["source_day"],
+        "source_dates_by_market":manifest["source_dates_by_market"],
+        "both_markets_same_observed_source_day":manifest["both_markets_same_observed_source_day"],
+        "missing_or_failed_venue_sources":manifest["missing_or_failed_venue_sources"],
         "total_original_rows":manifest["total_records"],
         "valid_priced_rows":manifest["total_usable_priced_rows"],
         "unpriced_and_quality_exceptions":manifest["total_unpriced_or_data_exception_rows"],
