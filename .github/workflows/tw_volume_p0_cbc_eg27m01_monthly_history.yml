@@ -1,0 +1,67 @@
+name: TW Volume P0 CBC Official Historical Monthly Market Aggregate (owner-private)
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths:
+      - '.github/workflows/tw_volume_p0_cbc_eg27m01_monthly_history.yml'
+      - 'research_backtest/p0_cbc_official_monthly_historic_source.py'
+      - 'tests/test_research_p0_cbc_official_monthly_historic_source.py'
+      - 'research_backtest/P0_CBC_EG27M01_HISTORICAL_MONTHLY_SOURCE.md'
+
+permissions:
+  contents: read
+
+concurrency:
+  group: tw-volume-p0-cbc-eg27m01-one-licensed-full-dataset
+  cancel-in-progress: false
+
+jobs:
+  one-bounded-official-cbc-historic-monthly-source:
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - name: Install offline test runner
+        run: python -m pip install pytest
+      - name: Offline research regressions before public OGD source request
+        run: python -m pytest -q tests/test_research_*.py
+      - name: Fetch CBC ONE directly documented official monthly market-index full-history JSON
+        run: |
+          python -m research_backtest.p0_cbc_official_monthly_historic_source \
+            --out private_cbc_eg27m01_monthly_official
+      - name: Verify exact original CBC source SHA and original documented OGDL metadata, no more HTTP
+        run: |
+          python -m research_backtest.p0_cbc_official_monthly_historic_source \
+            --out private_cbc_eg27m01_monthly_official --verify
+      - name: Archive owner-private CBC original source plus evidence, even if source endpoint is unavailable
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: tw-volume-private-P0-CBC-monthly-EG27M01-${{ github.run_id }}
+          path: private_cbc_eg27m01_monthly_official/
+          retention-days: 14
+          if-no-files-found: warn
+
+  independent-private-original-cbc-source-restore:
+    needs: one-bounded-official-cbc-historic-monthly-source
+    if: success()
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - uses: actions/download-artifact@v4
+        with:
+          name: tw-volume-private-P0-CBC-monthly-EG27M01-${{ github.run_id }}
+          path: private_cbc_eg27m01_monthly_official
+      - name: Independently reparse restored CBC source JSON and compare raw bytes/sha without network
+        run: |
+          python -m research_backtest.p0_cbc_official_monthly_historic_source \
+            --out private_cbc_eg27m01_monthly_official --verify
