@@ -1,0 +1,62 @@
+name: TW Volume Fugle Free Historical Source Rights and OHLCV Admission (offline)
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths:
+      - 'research_backtest/fugle_historical_source_admission_offline.py'
+      - 'tests/test_research_fugle_historical_source_admission_offline.py'
+      - 'research_backtest/FUGLE_2010_FREE_HISTORICAL_SOURCE_RIGHTS_AND_QA.md'
+      - '.github/workflows/tw_volume_fugle_historical_source_admission.yml'
+
+permissions:
+  contents: read
+
+concurrency:
+  group: tw-volume-fugle-source-rights-no-provider-api-requests
+  cancel-in-progress: false
+
+jobs:
+  full-offline-regressions-and-source-plan:
+    runs-on: ubuntu-latest
+    timeout-minutes: 16
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - name: Install offline test runner only, no Fugle SDK or credentials
+        run: python -m pip install pytest
+      - name: Run all historic research synthetic and archived-source regression tests
+        run: python -m pytest -q tests/test_research_*.py
+      - name: Offline free history query plan and STOP_REVIEW_REQUIRED record
+        run: |
+          python -m research_backtest.fugle_historical_source_admission_offline \
+            --out private-fugle-historical-source-candidate-preflight
+      - name: Archive private derived source-rights feasibility only, no raw quotes
+        uses: actions/upload-artifact@v4
+        with:
+          name: tw-volume-private-fugle-free-source-preflight-${{ github.run_id }}
+          path: private-fugle-historical-source-candidate-preflight/
+          retention-days: 14
+          if-no-files-found: error
+
+  automatically-independent-identical-byte-review:
+    needs: full-offline-regressions-and-source-plan
+    if: success()
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - uses: actions/download-artifact@v4
+        with:
+          name: tw-volume-private-fugle-free-source-preflight-${{ github.run_id }}
+          path: private-fugle-historical-source-candidate-preflight
+      - name: Replay independent frozen source-plan bytes EXACT
+        run: |
+          python -m research_backtest.fugle_historical_source_admission_offline \
+            --out private-fugle-historical-source-candidate-preflight --verify
