@@ -109,7 +109,7 @@ def test_no_private_issuer_or_individual_k_enter_csv():
 def test_original_record_width_drift_stops():
     o=json.loads(example())
     o["data"]["dataSets"][0]=o["data"]["dataSets"][0][:-1]
-    with pytest.raises(ValueError,match="13 raw"):
+    with pytest.raises(ValueError,match="six raw/yoy pairs"):
         m.decode_unpinned_fixture(json.dumps(o,ensure_ascii=False).encode())
 
 
