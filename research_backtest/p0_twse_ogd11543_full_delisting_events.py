@@ -27,6 +27,7 @@ ORIGINAL = "original_OGD11543_twse_delisted.json"
 DERIVED = "twse_expost_delisting_events.csv"
 MAX_BYTES = 4 * 1024 * 1024
 MAX_ROWS = 12000
+MIN_HISTORICAL_ROWS = 100
 FIELDS = (
     "venue", "source_code", "source_company_name",
     "reported_termination_date", "original_source_sha256",
@@ -63,7 +64,7 @@ def parse(original:bytes):
         original.lstrip()[:1] != b"["):
         raise ValueError("Government OGD11543 source empty/HTML/not exact array")
     rows=json.loads(original.decode("utf-8-sig"))
-    if not isinstance(rows,list) or not 1<=len(rows)<=MAX_ROWS:
+    if not isinstance(rows,list) or not MIN_HISTORICAL_ROWS<=len(rows)<=MAX_ROWS:
         raise ValueError("Historical delisting list empty or above authorized size")
     out=[]
     identity=set()
@@ -95,6 +96,9 @@ def parse(original:bytes):
         })
     out.sort(key=lambda r:(r["reported_termination_date"],r["source_code"],
                            r["source_company_name"]))
+    if (out[0]["reported_termination_date"]>"2008-12-31" or
+        out[-1]["reported_termination_date"]<"2024-01-01"):
+        raise ValueError("OGD11543 latest source does not span required historical eras")
     summary={
         "raw_source_record_count":len(rows),
         "normalized_source_event_count":len(out),
