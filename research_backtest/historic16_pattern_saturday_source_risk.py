@@ -28,19 +28,6 @@ SCHEMA = "FROZEN_16_TMINUS1_SEVEN_PATTERNS_SOURCE_SATURDAY_RISK_V1"
 SATURDAY_EVENTS = "original_2232_event_Tplus1_3_5_candidate_date_impact_PRIVATE.csv"
 PATTERN_EVENTS = "event_tminus1_patterns.csv"
 MATCHED_PAIRS = "matched_nonspike_control_pairs.csv"
-GROUPS = (
-    "ALL_EVENTS",
-    "LOW_POSITION",
-    "BOTTOM_REVERSAL",
-    "FVG",
-    "NEW_20D_HIGH",
-    "NEW_52W_HIGH",
-    "BREAKOUT_MOMENTUM",
-    "SUPPORT_RESISTANCE_FLIP",
-)
-# Actual seven pattern names are verified from the already-frozen original ledger
-# at read time (below), not inferred from labels in this display list.
-
 def sha(blob: bytes) -> str:
     return hashlib.sha256(blob).hexdigest()
 
