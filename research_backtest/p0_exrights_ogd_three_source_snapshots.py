@@ -70,11 +70,17 @@ def sha(blob):
 
 def parse_source_day(value):
     s=str(value or "").strip()
-    # Only verified month/day formats. Do not infer an original announcement time.
-    mat=re.fullmatch(r"(\d{3,4})(?:[/.-]?)(\d{1,2})(?:[/.-]?)(\d{1,2})",s)
-    if not mat:
-        return None
-    yy,mm,dd=(int(x) for x in mat.groups())
+    # Compact ROC YYYYMMM and Gregorian YYYYMMDD need UNAMBIGUOUS
+    # fixed digit splits; greedy \d{3,4} would misparse 1151116.
+    if re.fullmatch(r"\d{7}",s):
+        yy,mm,dd=int(s[:3]),int(s[3:5]),int(s[5:7])
+    elif re.fullmatch(r"\d{8}",s):
+        yy,mm,dd=int(s[:4]),int(s[4:6]),int(s[6:8])
+    else:
+        match=re.fullmatch(r"(\d{3,4})[/.-](\d{1,2})[/.-](\d{1,2})",s)
+        if not match:
+            return None
+        yy,mm,dd=(int(x) for x in match.groups())
     if yy<1911: yy+=1911
     try:
         out=date(yy,mm,dd)
