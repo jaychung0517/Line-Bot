@@ -1,0 +1,82 @@
+name: TW Volume P0 Normalize CBC 473 Actual Months from SHA-Pinned Private Source (offline)
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths:
+      - '.github/workflows/tw_volume_p0_cbc_473_monthly_normalized.yml'
+      - 'research_backtest/p0_cbc_real_monthly_473_normalize.py'
+      - 'tests/test_research_p0_cbc_real_monthly_473_normalize.py'
+      - 'research_backtest/P0_CBC_473_REAL_MONTHLY_NORMALIZATION.md'
+
+permissions:
+  contents: read
+  actions: read
+
+concurrency:
+  group: tw-volume-p0-cbc-473-frozen-official-month-normalize
+  cancel-in-progress: false
+
+jobs:
+  decode-original-473-month-source-SHA-exact:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - name: Install no-network unit test runner
+        run: python -m pip install pytest
+      - name: Run all offline research regressions
+        run: python -m pytest -q tests/test_research_*.py
+      - name: Recover original owner-private CBC source only from prior frozen GitHub artifact
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh api 'repos/jaychung0517/Line-Bot/actions/artifacts/14021239742/zip' > original_cbc_eg27m01_run43394475232.zip
+          echo 'b28b823807eabacfa5658ad8999676e49cdbb3ac3162c9465415c345086eed0f  original_cbc_eg27m01_run43394475232.zip' | sha256sum -c -
+      - name: Parse actual observed CBC meta/data structure and normalize 1987-05 to 2026-09 actual 473 periods
+        run: |
+          python -m research_backtest.p0_cbc_real_monthly_473_normalize \
+            --original-zip original_cbc_eg27m01_run43394475232.zip \
+            --out private_cbc_real_473_monthly_derived
+      - name: Verify immutable source → normalized CSV, manifest and STOP_REVIEW_REQUIRED bytes
+        run: |
+          python -m research_backtest.p0_cbc_real_monthly_473_normalize \
+            --original-zip original_cbc_eg27m01_run43394475232.zip \
+            --out private_cbc_real_473_monthly_derived --verify
+      - name: Upload owner-private aggregate-only CBC historical monthly normalized output
+        uses: actions/upload-artifact@v4
+        with:
+          name: tw-volume-private-P0-CBC-473-month-1987-2026-${{ github.run_id }}
+          path: private_cbc_real_473_monthly_derived/
+          retention-days: 14
+          if-no-files-found: error
+
+  independently-restore-real-CBC-original-and-reproduce-all-derived-bytes:
+    needs: decode-original-473-month-source-SHA-exact
+    if: success()
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - uses: actions/download-artifact@v4
+        with:
+          name: tw-volume-private-P0-CBC-473-month-1987-2026-${{ github.run_id }}
+          path: private_cbc_real_473_monthly_derived
+      - name: Independently download original source archive with exact earlier SHA, no market provider GET
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh api 'repos/jaychung0517/Line-Bot/actions/artifacts/14021239742/zip' > original_cbc_eg27m01_run43394475232.zip
+          echo 'b28b823807eabacfa5658ad8999676e49cdbb3ac3162c9465415c345086eed0f  original_cbc_eg27m01_run43394475232.zip' | sha256sum -c -
+      - name: Independently verify each derived CSV and quality gate byte from original 473-month source
+        run: |
+          python -m research_backtest.p0_cbc_real_monthly_473_normalize \
+            --original-zip original_cbc_eg27m01_run43394475232.zip \
+            --out private_cbc_real_473_monthly_derived --verify
