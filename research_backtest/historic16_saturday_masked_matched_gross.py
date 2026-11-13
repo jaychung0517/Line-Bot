@@ -55,7 +55,7 @@ def collect_risk(sat_zip: bytes, pattern_zip: bytes) -> tuple[dict, set, set]:
     (impact, priority), s_manifest = open_pinned(
         sat_zip, SATURDAY_ZIP_SHA,
         (SATURDAY_EVENTS, SATURDAY_PRIORITY),
-        ("event_csv_sha256", "priority_csv_sha256"),
+        ("event_csv_sha256", "ranked_date_csv_sha256"),
     )
     impacts, priority_rows = decode_csv(impact), decode_csv(priority)
     event_keys = {(e["stock_id"], e["event_day"]) for e in events}
