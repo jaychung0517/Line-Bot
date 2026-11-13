@@ -1,0 +1,83 @@
+name: TW Volume P0 Offline Replay Actual 1278 TWSE Dividend Decisions (no provider HTTP)
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths:
+      - '.github/workflows/tw_volume_p0_ogd31612_1278_offline_replay.yml'
+      - 'research_backtest/p0_twse_ogd31612_1278_offline_replay.py'
+      - 'research_backtest/p0_twse_ogd31612_dividend_decisions.py'
+      - 'tests/test_research_p0_twse_ogd31612_1278_offline_replay.py'
+      - 'research_backtest/P0_OGD31612_REAL_1278_SOURCE_REPLAY.md'
+
+permissions:
+  contents: read
+  actions: read
+
+concurrency:
+  group: tw-volume-p0-original-1278-ogd31612-offline
+  cancel-in-progress: false
+
+jobs:
+  recover-and-normalize-actual-source-with-SHA-frozen-original:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - name: Install offline research test runner only
+        run: python -m pip install pytest
+      - name: Run complete isolated research regression suite, NO market provider HTTP
+        run: python -m pytest -q tests/test_research_*.py
+      - name: Restore ONLY original owner-private source from prior licensed one-GET artifact
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh api 'repos/jaychung0517/Line-Bot/actions/artifacts/14027021319/zip' > original_twse_ogd31612_dividend_2026_source.zip
+          echo '460407f9bfebdc3cb9c82819c58320a1d0d4dca5dbc18e67b00b2d96fec66ffd  original_twse_ogd31612_dividend_2026_source.zip' | sha256sum -c -
+      - name: Normalize exactly 1278 original cash/stock DIVIDEND DECISIONS from full official original bytes
+        run: |
+          python -m research_backtest.p0_twse_ogd31612_1278_offline_replay \
+            --original-zip original_twse_ogd31612_dividend_2026_source.zip \
+            --out private_p0_ogd31612_actual_1278_source
+      - name: Verify all derived CSV/manifest/gate bytes without further provider HTTP
+        run: |
+          python -m research_backtest.p0_twse_ogd31612_1278_offline_replay \
+            --original-zip original_twse_ogd31612_dividend_2026_source.zip \
+            --out private_p0_ogd31612_actual_1278_source --verify
+      - name: Archive private source-derived decisions, manifest and STOP_REVIEW_REQUIRED
+        uses: actions/upload-artifact@v4
+        with:
+          name: tw-volume-private-p0-TWSE-OGD31612-1278-replayed-${{ github.run_id }}
+          path: private_p0_ogd31612_actual_1278_source/
+          retention-days: 14
+          if-no-files-found: error
+
+  independent-second-checkout-exact-1278-decision-original-replay:
+    needs: recover-and-normalize-actual-source-with-SHA-frozen-original
+    if: success()
+    runs-on: ubuntu-latest
+    timeout-minutes: 9
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - uses: actions/download-artifact@v4
+        with:
+          name: tw-volume-private-p0-TWSE-OGD31612-1278-replayed-${{ github.run_id }}
+          path: private_p0_ogd31612_actual_1278_source
+      - name: Independently fetch the same source ZIP from owner PRIVATE GitHub previous artifact only
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh api 'repos/jaychung0517/Line-Bot/actions/artifacts/14027021319/zip' > original_twse_ogd31612_dividend_2026_source.zip
+          echo '460407f9bfebdc3cb9c82819c58320a1d0d4dca5dbc18e67b00b2d96fec66ffd  original_twse_ogd31612_dividend_2026_source.zip' | sha256sum -c -
+      - name: Independently verify all real cash/stock source decision original SHA derived files byte-exact
+        run: |
+          python -m research_backtest.p0_twse_ogd31612_1278_offline_replay \
+            --original-zip original_twse_ogd31612_dividend_2026_source.zip \
+            --out private_p0_ogd31612_actual_1278_source --verify
