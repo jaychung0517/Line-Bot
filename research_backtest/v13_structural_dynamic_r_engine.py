@@ -158,15 +158,17 @@ def simulate(spec:Entry,bars:list[Bar],policy:Policy=Policy())->Result:
                           day.open,"GAP_THROUGH_EFFECTIVE_STOP",
                           net_r(entry,day.open,risk,policy.round_trip_cost_fraction),
                           held,stop_history)
+        if pending_time_exit:
+            # Day-3 close time-exit executes next day at the OPEN; day-4
+            # intraday low cannot precede this exit.
+            return Result("SIMULATED_EXIT",entry,initial_stop,anchor,risk,day.date,
+                          day.open,"CONDITIONAL_TIME_EXIT_NEXT_OPEN",
+                          net_r(entry,day.open,risk,policy.round_trip_cost_fraction),
+                          held,stop_history)
         if day.low<=effective_stop:
             return Result("SIMULATED_EXIT",entry,initial_stop,anchor,risk,day.date,
                           effective_stop,"INTRADAY_EFFECTIVE_STOP",
                           net_r(entry,effective_stop,risk,policy.round_trip_cost_fraction),
-                          held,stop_history)
-        if pending_time_exit:
-            return Result("SIMULATED_EXIT",entry,initial_stop,anchor,risk,day.date,
-                          day.open,"CONDITIONAL_TIME_EXIT_NEXT_OPEN",
-                          net_r(entry,day.open,risk,policy.round_trip_cost_fraction),
                           held,stop_history)
         # EOD-only confirmation; new candidate is effective NEXT session only.
         stop_for_next=effective_stop
