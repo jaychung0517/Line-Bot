@@ -2,9 +2,13 @@ name: TW Volume P0 FinMind Free Year1 Full-Market Hourly Source Collection (priv
 
 on:
   workflow_dispatch:
+  # Backup trigger from owner-authored Issue #9 command if GitHub cron is dropped.
+  # The job guard below requires exact comment, issue number and owner login.
+  issue_comment:
+    types: [created]
   # Best-effort GitHub hourly schedule; source script enforces rolling 3600s cap.
   schedule:
-    - cron: '22 * * * *'
+    - cron: '17 * * * *'
   push:
     branches: [main]
     paths:
@@ -23,6 +27,12 @@ concurrency:
 
 jobs:
   bounded-download-and-local-hash-verification:
+    # No issue/PR author except owner may cause market API traffic. No loose contains().
+    if: >-
+      github.event_name != 'issue_comment' ||
+      (github.event.issue.number == 9 &&
+       github.event.comment.user.login == 'jaychung0517' &&
+       github.event.comment.body == '/finmind-year1-next')
     runs-on: ubuntu-latest
     timeout-minutes: 46
     env:
