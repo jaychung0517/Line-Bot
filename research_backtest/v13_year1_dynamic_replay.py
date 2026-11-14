@@ -257,7 +257,7 @@ def write_csv(out,rows):
   w=csv.DictWriter(f,fieldnames=OUT_FIELDS,extrasaction='ignore');w.writeheader();w.writerows(rows)
 
 
-def run(root,out):
+def run(root,out,with_ema5=False):
  import numpy as np  # large private-source analysis only; isolated synthetic tests need no NumPy
  out.mkdir(exist_ok=False,parents=True)
  z=zsource(root/'TW_Year1_V13_First_Exploration_20261114_PRIVATE.zip')
@@ -271,6 +271,13 @@ def run(root,out):
            {'name':'STRUCT_R0_DAY3_1R_PREVK_EMA10','far_atr':2.5,'max_atr':4.0,'breakeven_R':1.0,'ema_trail':10,'minimum_progress_R':1.0,'observe_max':30},
            {'name':'STRUCT_R0_DAY3_0R_PREVK_EMA20','far_atr':2.5,'max_atr':4.0,'breakeven_R':1.0,'ema_trail':20,'minimum_progress_R':0,'observe_max':30},
            {'name':'STRUCT_R0_DAY3_0R_PREVK_NO_EMA','far_atr':2.5,'max_atr':4.0,'breakeven_R':1.0,'ema_trail':0,'minimum_progress_R':0,'observe_max':30}]
+ # Historical 5-policy output remains unchanged unless explicit --with-ema5.
+ # The extra version keeps exactly the same entry price, initial structure,
+ # day-3 <=0R time-exit test, EOD/next-session activation and trading costs.
+ if with_ema5:
+  policies.append({'name':'STRUCT_R0_DAY3_0R_PREVK_EMA5','far_atr':2.5,
+                   'max_atr':4.0,'breakeven_R':1.0,'ema_trail':5,
+                   'minimum_progress_R':0,'observe_max':30})
  results=[];found=set();allraw={};seen=set()
  for f,h in list(PROVENANCE.items())[:5]:
   zipf=zsource(root/f)
@@ -337,4 +344,5 @@ def run(root,out):
 
 if __name__=='__main__':
  p=argparse.ArgumentParser();p.add_argument('--root',type=Path,default=Path('.'));p.add_argument('--out',type=Path,required=True)
- a=p.parse_args();run(a.root,a.out)
+ p.add_argument('--with-ema5',action='store_true',help='Add a separately identified EMA5 T+1 defense, preserving the old 5-policy default')
+ a=p.parse_args();run(a.root,a.out,with_ema5=a.with_ema5)
