@@ -197,7 +197,7 @@ def simulate(spec:Entry,bars:list[Bar],policy:Policy=Policy())->Result:
                              "EOD_progress_net_R":round(progress,6)})
         effective_stop=stop_for_next
         if (held==policy.progress_check_holding_day and
-            progress<policy.minimum_progress_R):
+            progress<=policy.minimum_progress_R):
             pending_time_exit=True
     return Result("RIGHT_CENSORED_MORE_SOURCE_REQUIRED",entry,initial_stop,
                   anchor,risk,None,None,"NEEDS_NEXT_AVAILABLE_TRADING_DAY",None,
