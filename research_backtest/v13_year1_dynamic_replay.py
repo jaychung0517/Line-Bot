@@ -10,7 +10,6 @@ import argparse,collections,csv,hashlib,io,json,math,statistics,zipfile,sys
 from pathlib import Path
 from collections import defaultdict
 from dataclasses import dataclass
-import numpy as np
 
 PROVENANCE={
  'finmind-free-year1-raw-43440452615.zip':'c051c9e47db2141777ff0dc5ad23dd9d88c93df3ecf511ddb6718be925c6534b',
@@ -259,6 +258,7 @@ def write_csv(out,rows):
 
 
 def run(root,out):
+ import numpy as np  # large private-source analysis only; isolated synthetic tests need no NumPy
  out.mkdir(exist_ok=False,parents=True)
  z=zsource(root/'TW_Year1_V13_First_Exploration_20261114_PRIVATE.zip')
  evs=list(csv.DictReader(io.StringIO(z.read('all_exploratory_signal_events_PRIVATE.csv').decode('utf-8'))))
