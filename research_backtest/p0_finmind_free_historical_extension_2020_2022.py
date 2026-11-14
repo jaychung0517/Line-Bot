@@ -8,6 +8,7 @@ import argparse
 import json
 import os
 from pathlib import Path
+from contextlib import contextmanager
 
 from research_backtest import p0_finmind_free_year1_hourly_collector as base
 
@@ -22,6 +23,16 @@ def configure():
     base.START=WINDOW_START
     base.YEAR1_START=WINDOW_START  # Existing 'year1_valid' is full extension-year window.
     base.END=WINDOW_END
+
+
+@contextmanager
+def historical_window():
+    old={key:getattr(base,key) for key in ("SCHEMA","START","YEAR1_START","END")}
+    try:
+        configure()
+        yield
+    finally:
+        for key,value in old.items():setattr(base,key,value)
 
 
 def proof_state(path:Path):
@@ -51,16 +62,16 @@ def collect(info_zip:Path,other_zip:Path,output:Path,run_id:str,
             previous_state_zip:Path|None=None, token:str|None=None,
             max_calls:int|None=None, downloader=None,
             sleeper=None,clock=None)->dict:
-    configure()
     check_download_inputs(previous_state_zip)
     kwargs={}
     if downloader is not None:kwargs["downloader"]=downloader
     if sleeper is not None:kwargs["sleeper"]=sleeper
     if clock is not None:kwargs["clock"]=clock
-    result=base.collect(info_zip,other_zip,previous_state_zip,output,run_id,
-                        os.getenv("FINMIND_API_TOKEN","") if token is None else token,
-                        max_calls=max_calls,**kwargs)
-    proof_state(output/"state")
+    with historical_window():
+        result=base.collect(info_zip,other_zip,previous_state_zip,output,run_id,
+                            os.getenv("FINMIND_API_TOKEN","") if token is None else token,
+                            max_calls=max_calls,**kwargs)
+        proof_state(output/"state")
     result.update({
        "window_start":WINDOW_START,
        "window_end":WINDOW_END,
@@ -76,10 +87,10 @@ def collect(info_zip:Path,other_zip:Path,output:Path,run_id:str,
 
 
 def verify(output:Path):
-    configure()
-    s=proof_state(output/"state")
-    b=base.verify_batch(output/"batch")
-    q=base.verify_checkpoint(output/"state")
+    with historical_window():
+        s=proof_state(output/"state")
+        b=base.verify_batch(output/"batch")
+        q=base.verify_checkpoint(output/"state")
     if any(x.get("archive_run_id") is None for x in s["completed"].values()):
         raise ValueError("Original historical archive pointers absent")
     if q["completed_source_responses"]!=len(s["completed"]):
