@@ -1,6 +1,6 @@
 """Synthetic no-network capital ledger tests; no actual portfolio performance."""
 import pytest
-from research_backtest.v13_portfolio_capacity_v2 import run_ledger,CAPS,price_mark,valid_candidate
+from research_backtest.v13_portfolio_capacity_cash_MTM_diagnostics import run_ledger,CAPS,price_mark,valid_candidate
 
 CAL=['2026-09-01','2026-09-02','2026-09-03','2026-09-04']
 
