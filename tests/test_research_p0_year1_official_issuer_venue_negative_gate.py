@@ -40,6 +40,6 @@ def test_roc_dates_with_2000s_and_volume_contract_no_hindsight_scaling():
     with pytest.raises(ValueError):
         p.official_roc_to_iso("115/13/01")
     assert p.volume_scope_gate(8497000,8514832,8514832).startswith("ONE_DAY_")
-    assert p.volume_scope_gate(6695000,6767005,6767005).startswith("ONE_DAY_")
+    assert p.volume_scope_gate(6695000,6768000,6767005).startswith("SOURCE_SCOPE")
     assert p.volume_scope_gate(6695000,6695000,6767005).startswith("SOURCE_SCOPE")
     assert p.P0_FORMAL_BACKTEST_GATE=="STOP_REVIEW_REQUIRED"
