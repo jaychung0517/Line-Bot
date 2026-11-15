@@ -40,6 +40,10 @@ class ExitHypothesis:
     buy_fee: float = 0.000399      # illustrative 2.8-discount commission
     sell_fee: float = 0.000399
     sell_tax: float = 0.003        # standard Taiwan stock sale tax, not day trade
+    # E3 opt-in only: after FIRST actual 25% target sale, protect each
+    # remaining share at fee-and-tax-inclusive break-even, not entry alone.
+    breakeven_after_first_partial: bool = False
+    tick_size: Optional[float] = None  # Explicit historical market/price tier tick.
 
 
 def validate_policy(p: ExitHypothesis) -> None:
@@ -58,6 +62,30 @@ def validate_policy(p: ExitHypothesis) -> None:
         raise ValueError("Must retain a position after target 2 for EMA exit")
     if any(x >= .1 for x in (p.buy_fee, p.sell_fee, p.sell_tax)):
         raise ValueError("Out-of-range costs")
+    if type(p.breakeven_after_first_partial) is not bool:
+        raise ValueError("Break-even flag must be boolean")
+    if p.tick_size is not None and (not math.isfinite(p.tick_size) or p.tick_size <= 0):
+        raise ValueError("Invalid historical tick size")
+    if p.breakeven_after_first_partial and not (
+        p.trail_after == "second" and p.sell_first > 0 and p.sell_second > 0
+        and p.tick_size is not None
+    ):
+        raise ValueError("Cost break-even requires E3, both partial sells and an explicit tick")
+
+
+def cost_inclusive_breakeven_price(entry: float, p: ExitHypothesis) -> float:
+    """Remaining tranche net sale proceeds cover its allocated buy/sell fees/tax.
+
+    First target profits are NOT used to subsidize remaining shares. Round UP
+    to a valid tick for a theoretical <=0 net loss per remaining share, if
+    an orderly fill at the protective price actually occurs.
+    """
+    validate_policy(p)
+    if not math.isfinite(entry) or entry <= 0 or p.tick_size is None:
+        raise ValueError("Valid entry and historical tick required")
+    raw = entry * (1 + p.buy_fee) / (1 - p.sell_fee - p.sell_tax)
+    ticks = math.ceil(raw / p.tick_size - 1e-10)
+    return round(ticks * p.tick_size, 10)
 
 
 def validate_bar(b: Bar) -> None:
@@ -159,25 +187,34 @@ def simulate(spec: Entry, asof_bars: list[Bar],
                        entry=entry, initial_stop=initial_stop,
                        target1=target1, target2=target2, provenance=provenance)
 
+    breakeven = (cost_inclusive_breakeven_price(entry, p)
+                 if p.breakeven_after_first_partial else None)
+    if breakeven is not None:
+        provenance = {**provenance, "E3_cost_breakeven_price": breakeven,
+                      "E3_breakeven_active_only_after_first_sale": True}
     rem, cash, stop, touched1, touched2 = 1.0, 0.0, initial_stop, False, False
+    first_partial_sold = False
     due_time, trades, stop_log = False, [], []
     def sell(day, price, fraction, why):
         nonlocal rem, cash
         f = min(rem, fraction)
         if f <= 1e-12:
-            return
+            return 0.0
         # Each tranche bears its own proportional entry fee, exit fee and tax.
         net = f*((price-entry) - p.buy_fee*entry - (p.sell_fee+p.sell_tax)*price)
         cash += net
         rem = max(0.0, rem-f)
         trades.append({"date": day, "reason": why, "price": price,
                        "fraction_of_initial": round(f, 10), "net_cash": net})
+        return f
 
     def touch_targets(day, observed):
-        nonlocal touched1, touched2
+        nonlocal touched1, touched2, first_partial_sold
         if target1 is not None and not touched1 and observed >= target1:
             touched1 = True
-            sell(day, target1, p.sell_first, "TARGET1_LIMIT_ASSUMED")
+            sold = sell(day, target1, p.sell_first, "TARGET1_LIMIT_ASSUMED")
+            if sold > 0:
+                first_partial_sold = True
         if target2 is not None and touched1 and not touched2 and observed >= target2:
             touched2 = True
             sell(day, target2, p.sell_second, "TARGET2_LIMIT_ASSUMED")
@@ -200,12 +237,23 @@ def simulate(spec: Entry, asof_bars: list[Bar],
                 net_R=cash/risk, held=held, remaining=rem, realized_cash=cash,
                 exit_date=b.date, exit_price=b.open,
                 trades=trades, stop_log=stop_log, provenance=provenance)
-        # Already marketable at OPEN always precedes any intraday low.
+        # OPEN target sale is chronologically before the later daily high/low;
+        # a contingent protective stop can be modeled at OPEN only in this case.
+        # Intraday target fills remain OHLC-order ambiguous, so their new
+        # break-even protection is applied only NEXT session after EOD.
+        had_first_sale_at_open = first_partial_sold
         touch_targets(b.date, b.open)
+        if (breakeven is not None and first_partial_sold
+                and not had_first_sale_at_open):
+            stop = max(stop, breakeven)
         if b.low <= stop:
             # Low/high order unknown. Conservative stop-before-intraday-target.
-            sell(b.date, stop, rem, "STOP_FIRST_IF_INTRADAY_AMBIGUOUS")
-            return _result("SIMULATED_EXIT", "STOP_FIRST_IF_INTRADAY_AMBIGUOUS",
+            stop_reason = ("E3_COST_BREAKEVEN_STOP"
+                           if breakeven is not None and first_partial_sold
+                           and math.isclose(stop, breakeven, abs_tol=1e-9)
+                           else "STOP_FIRST_IF_INTRADAY_AMBIGUOUS")
+            sell(b.date, stop, rem, stop_reason)
+            return _result("SIMULATED_EXIT", stop_reason,
                 entry=entry, initial_stop=initial_stop, target1=target1,
                 target2=target2, net_R=cash/risk, held=held, remaining=rem,
                 realized_cash=cash, exit_date=b.date, exit_price=stop,
@@ -216,6 +264,10 @@ def simulate(spec: Entry, asof_bars: list[Bar],
                   p.trail_after == "first" and touched1 or
                   p.trail_after == "second" and touched2)
         next_stop = stop
+        if breakeven is not None and first_partial_sold:
+            # Target1 must be ASSUMED FILLED; merely crossing a high is not
+            # a verified real-world execution. EOD change takes effect T+1.
+            next_stop = max(next_stop, breakeven)
         value = b.ema5 if p.trail_ema == 5 else b.ema10
         if active and value is not None:
             if not math.isfinite(value) or value <= 0:
@@ -225,7 +277,11 @@ def simulate(spec: Entry, asof_bars: list[Bar],
         # The newly confirmed defense is effective only NEXT session.
         stop_log.append({"date": b.date, "held": held, "stop_today": stop,
                          "stop_next": next_stop, "first_hit": touched1,
-                         "second_hit": touched2})
+                         "second_hit": touched2,
+                         "first_partial_assumed_sold": first_partial_sold,
+                         "cost_breakeven_price": breakeven,
+                         "E3_protection_effective_next_session":
+                             breakeven is not None and first_partial_sold})
         stop = next_stop
         if held == p.progress_day:
             estimated_net = cash + rem*((b.close-entry) -
