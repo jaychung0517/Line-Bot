@@ -1,0 +1,86 @@
+name: TW V1.3 P0 FinMind Free TAIEX Spot 5s One-Day Source Proof
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths:
+      - ".github/workflows/tw_volume_v13_finmind_free_taiex_spot_one_day_probe.yml"
+      - "research_backtest/v13_finmind_free_taiex_5s_one_day_spot_probe.py"
+      - "tests/test_research_v13_finmind_free_taiex_5s_one_day_spot_probe.py"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: tw-v13-taiex-price-2026nov13-one-day-original-probe
+  cancel-in-progress: false
+
+jobs:
+  single-day-finmind-free-source-and-private-archive:
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    env:
+      FINMIND_API_TOKEN: ${{ secrets.FINMIND_API_TOKEN }}
+      TW_VOLUME_GDRIVE_CLIENT_ID: ${{ secrets.TW_VOLUME_GDRIVE_CLIENT_ID }}
+      TW_VOLUME_GDRIVE_CLIENT_SECRET: ${{ secrets.TW_VOLUME_GDRIVE_CLIENT_SECRET }}
+      TW_VOLUME_GDRIVE_REFRESH_TOKEN: ${{ secrets.TW_VOLUME_GDRIVE_REFRESH_TOKEN }}
+      TW_VOLUME_GDRIVE_FOLDER_ID: ${{ vars.TW_VOLUME_GDRIVE_FOLDER_ID }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - name: Offline test one-day source schema, close and original evidence gates
+        run: |
+          python -m pip install --quiet pytest
+          python -m pytest -q tests/test_research_v13_finmind_free_taiex_5s_one_day_spot_probe.py
+      - name: Exactly ONE bounded FinMind Free spot index source GET for 2026-11-13
+        run: |
+          python -m research_backtest.v13_finmind_free_taiex_5s_one_day_spot_probe \
+            --out private_one_day_taiex_spot_5s
+      - name: Verify byte-SHA and official-price comparison without another GET
+        run: |
+          python -m research_backtest.v13_finmind_free_taiex_5s_one_day_spot_probe \
+            --out private_one_day_taiex_spot_5s --verify
+      - name: Preserve owner-private original 5s rows and SHA even on source failure
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: tw-v13-taiex-spot-5s-one-day-original-${{ github.run_id }}
+          path: private_one_day_taiex_spot_5s/
+          retention-days: 14
+          if-no-files-found: warn
+      - name: Archive validated source privately to existing owner's Google Drive
+        if: success()
+        run: |
+          set -euo pipefail
+          if [[ -z "$TW_VOLUME_GDRIVE_CLIENT_ID" || -z "$TW_VOLUME_GDRIVE_CLIENT_SECRET" || -z "$TW_VOLUME_GDRIVE_REFRESH_TOKEN" || -z "$TW_VOLUME_GDRIVE_FOLDER_ID" ]]; then
+            echo "DRIVE_BACKUP_PENDING: repo private artifact expires after 14 days"
+            exit 0
+          fi
+          python -m pip install --quiet google-api-python-client google-auth-httplib2 google-auth-oauthlib
+          python -m research_backtest.drive_backup \
+            --source-dir private_one_day_taiex_spot_5s \
+            --folder-id "$TW_VOLUME_GDRIVE_FOLDER_ID" \
+            --filename "TW-V13-FinMindFree-TAIEX-SPOT-5s-OneDay-20261113-$GITHUB_RUN_ID.zip" \
+            --run-id "$GITHUB_RUN_ID"
+
+  independent-one-day-original-replay:
+    needs: single-day-finmind-free-source-and-private-archive
+    if: success()
+    runs-on: ubuntu-latest
+    timeout-minutes: 7
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - uses: actions/download-artifact@v4
+        with:
+          name: tw-v13-taiex-spot-5s-one-day-original-${{ github.run_id }}
+          path: independently_replayed_original
+      - name: Independently read original 5s JSON and compare exact SHA and official spot close with no HTTP
+        run: |
+          python -m research_backtest.v13_finmind_free_taiex_5s_one_day_spot_probe \
+            --out independently_replayed_original --verify
