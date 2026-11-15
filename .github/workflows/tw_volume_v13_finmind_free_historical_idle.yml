@@ -1,15 +1,15 @@
 name: TW Volume V1.3 FinMind Free Historic Extension (2020-2022 Idle Only)
 
+# TEMPORARY SOURCE QUOTA PRIORITY (2026-11-15):
+# 2020-2022 stock source candidate requests finished 2176/2176; older batch
+# artifacts / cumulative state preserved. Pause only THIS historical STOCK
+# collector's automatic schedule and push-to-main triggers while the shared
+# FinMind Free registered-token hourly 600-request allowance prioritizes
+# 2021-2026 TAIEX SPOT historical daily index sources.
+# Keep manual dispatch as an emergency recoverability path. Restore normal
+# synchronization only AFTER index 1262-day source QA and official checks.
 on:
   workflow_dispatch:
-  schedule:
-    - cron: '43 * * * *'
-  push:
-    branches: [main]
-    paths:
-      - '.github/workflows/tw_volume_v13_finmind_free_historical_idle.yml'
-      - 'research_backtest/p0_finmind_free_historical_extension_2020_2022.py'
-      - 'tests/test_research_p0_finmind_free_historical_extension_2020_2022.py'
 
 permissions:
   contents: read
