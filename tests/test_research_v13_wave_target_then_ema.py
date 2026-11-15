@@ -144,3 +144,126 @@ def test_entry_limits_and_negative_or_overallocated_partials_fail_closed():
     with pytest.raises(ValueError):
         m.confirmed_wave_targets(list(reversed(history())), 99)
     assert m.EXPLORATORY_ONLY.startswith("NO_PIT")
+
+
+
+def e3_be(ema=5, tick=.1):
+    """E3 25/25/50 candidate with opt-in per-remaining-share cost break-even."""
+    return m.ExitHypothesis(trail_after="second", trail_ema=ema,
+                            sell_first=.25, sell_second=.25,
+                            minimum_progress_R=-100,
+                            breakeven_after_first_partial=True, tick_size=tick)
+
+
+def test_e3_breakeven_includes_buy_fee_sell_fee_and_standard_sale_tax_tick_up():
+    p = e3_be()
+    raw = 99 * (1 + p.buy_fee) / (1 - p.sell_fee - p.sell_tax)
+    assert raw == pytest.approx(99.3772843896404)
+    stop = m.cost_inclusive_breakeven_price(99, p)
+    assert stop == 99.4
+    assert stop*(1-p.sell_fee-p.sell_tax)-99*(1+p.buy_fee) >= 0
+    assert (stop-p.tick_size)*(1-p.sell_fee-p.sell_tax)-99*(1+p.buy_fee) < 0
+
+
+def test_e3_target1_sells_25pct_then_next_session_remaining_75pct_breakeven():
+    bars = [future(11, hi=111, lo=95, cl=108, e5=106),
+            future(12, op=105, hi=108, lo=99, cl=104, e5=104)]
+    r = m.simulate(spec(), history(), bars, e3_be())
+    assert r["status"] == "SIMULATED_EXIT"
+    assert r["stop_log"][0]["stop_today"] == 90
+    assert r["stop_log"][0]["stop_next"] == 99.4
+    assert r["target_provenance"]["E3_cost_breakeven_price"] == 99.4
+    assert r["reason"] == "E3_COST_BREAKEVEN_STOP"
+    assert [v["fraction_of_initial"] for v in r["trades"]] == [.25,.75]
+    assert [v["price"] for v in r["trades"]] == [110, 99.4]
+    last = r["trades"][-1]
+    assert last["net_cash"] >= 0  # Remainder, not total account cash break-even.
+    assert r["net_R"] > 0  # Realized target1 gains coexist with protected remainder.
+
+
+def test_e3_before_any_first_target_fill_never_raises_stop_to_entry():
+    bars = [future(11, hi=108, lo=95, cl=106, e5=105),
+            future(12, op=103, hi=108, lo=97, cl=101, e5=102)]
+    r = m.simulate(spec(), history(), bars, e3_be())
+    assert r["status"] == "RIGHT_CENSORED"
+    assert not r["trades"]
+    assert all(v["stop_next"] == 90 for v in r["stop_log"])
+    assert all(not v["first_partial_assumed_sold"] for v in r["stop_log"])
+
+
+def test_e3_after_second_target_ema_never_lowers_cost_breakeven():
+    bars = [future(11, hi=111, lo=95, cl=108, e5=99),
+            future(12, op=108, hi=121, lo=103, cl=111, e5=95),
+            future(13, op=108, hi=109, lo=99, cl=104, e5=95)]
+    r = m.simulate(spec(), history(), bars, e3_be())
+    assert r["status"] == "SIMULATED_EXIT"
+    assert [v["fraction_of_initial"] for v in r["trades"]] == [.25,.25,.5]
+    assert r["stop_log"][1]["second_hit"]
+    assert r["stop_log"][1]["stop_next"] == 99.4
+    assert r["exit_price"] == 99.4
+
+
+def test_e3_after_second_target_higher_ema_moves_stop_further_up():
+    bars = [future(11, hi=111, lo=95, cl=108, e5=99),
+            future(12, op=108, hi=121, lo=105, cl=115, e5=109),
+            future(13, op=113, hi=114, lo=108, cl=110, e5=108)]
+    r = m.simulate(spec(), history(), bars, e3_be())
+    assert r["stop_log"][0]["stop_next"] == 99.4
+    assert r["stop_log"][1]["stop_next"] == 109
+    assert r["exit_price"] == 109
+    assert r["trades"][-1]["fraction_of_initial"] == .5
+
+
+def test_e3_gap_below_breakeven_exits_at_real_open_not_at_protected_price():
+    bars = [future(11, hi=111, lo=95, cl=108, e5=100),
+            future(12, op=98, hi=101, lo=96, cl=98, e5=99)]
+    r = m.simulate(spec(), history(), bars, e3_be())
+    assert r["status"] == "SIMULATED_EXIT"
+    assert r["reason"] == "GAP_THROUGH_STOP_AT_OPEN"
+    assert r["exit_price"] == 98
+    assert r["trades"][-1]["net_cash"] < 0
+    assert r["trades"][-1]["fraction_of_initial"] == .75
+
+
+def test_e3_first_target_sold_at_open_can_arm_protection_before_intraday_low():
+    bars = [future(11, hi=108, lo=95, cl=106, e5=102),
+            future(12, op=111, hi=113, lo=99, cl=107, e5=103)]
+    r = m.simulate(spec(), history(), bars, e3_be())
+    assert r["status"] == "SIMULATED_EXIT"
+    assert r["exit_date"] == "2026-10-12"
+    assert r["trades"][0]["reason"] == "TARGET1_LIMIT_ASSUMED"
+    assert r["trades"][-1]["reason"] == "E3_COST_BREAKEVEN_STOP"
+    assert r["exit_price"] == 99.4
+
+
+def test_e3_intraday_target_and_breakeven_cross_same_bar_does_not_claim_guarantee():
+    # High 111 and low 98 can occur in either order; no invented intraday
+    # move to breakeven after seeing both, new EOD protection starts NEXT day.
+    r = m.simulate(spec(), history(),
+                   [future(11, hi=111, lo=98, cl=100, e5=100)], e3_be())
+    assert r["status"] == "RIGHT_CENSORED"
+    assert r["stop_log"][0]["stop_today"] == 90
+    assert r["stop_log"][0]["stop_next"] == 99.4
+    assert r["net_R"] is None
+
+
+def test_e3_with_unverified_rights_censors_75pct_without_fake_breakeven_fill():
+    bars = [future(11, hi=111, lo=95, cl=108),
+            future(12, hi=121, lo=90, cl=110,
+                   unverified_corporate_action=True)]
+    r = m.simulate(spec(), history(), bars, e3_be())
+    assert r["status"] == "RIGHT_CENSORED"
+    assert r["net_R"] is None
+    assert r["remaining_fraction"] == .75
+    assert r["stop_log"][0]["stop_next"] == 99.4
+
+
+def test_e3_break_even_requires_two_partial_targets_second_activation_and_tick():
+    with pytest.raises(ValueError):
+        m.validate_policy(replace(e3_be(), tick_size=None))
+    with pytest.raises(ValueError):
+        m.validate_policy(replace(e3_be(), sell_first=0))
+    with pytest.raises(ValueError):
+        m.validate_policy(replace(e3_be(), trail_after="first"))
+    with pytest.raises(ValueError):
+        m.validate_policy(replace(e3_be(), tick_size=-.1))
