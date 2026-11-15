@@ -71,9 +71,22 @@ jobs:
               echo "eligible=false" >> "$GITHUB_OUTPUT"
               exit 0
             fi
-            pilot="$(unzip -p previous_spot_checkpoint.zip state.json | jq -r '.pilot_verified // false')"
-            if [[ "$pilot" != "true" ]]; then
+            state_json="$(unzip -p previous_spot_checkpoint.zip state.json)"
+            pilot="$(jq -r '.pilot_verified // false' <<< "$state_json")"
+            schema="$(jq -r '.schema // ""' <<< "$state_json")"
+            review_count="$(jq -r '.review_required | length' <<< "$state_json")"
+            completed_count="$(jq -r '.completed | length' <<< "$state_json")"
+            expected_count="$(jq -r '.calendar_date_count // 0' <<< "$state_json")"
+            if [[ "$schema" != "TAIEX_SPOT_FINMIND_FREE_5S_202109_202611_PRIVATE_SOURCE_V1" ]] ||
+               [[ "$pilot" != "true" ]] ||
+               [[ ! "$review_count" =~ ^[0-9]+$ ]] ||
+               [[ ! "$completed_count" =~ ^[0-9]+$ ]] ||
+               [[ ! "$expected_count" =~ ^[0-9]+$ ]] ||
+               (( expected_count < 1200 )) ||
+               (( review_count > 0 )) ||
+               (( completed_count >= expected_count )); then
               echo "eligible=false" >> "$GITHUB_OUTPUT"
+              echo "Historical TAIEX source collection paused: invalid/unverified pilot, source review, or all days collected"
               exit 0
             fi
           fi
