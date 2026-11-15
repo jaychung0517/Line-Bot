@@ -16,7 +16,7 @@ def signals(*args):
 def test_caps_exactly_3_5_8_10_and_per_slot():
     assert CAPS==(3,5,8,10)
     p={'2330':{'2026-09-02':100,'2026-09-03':101,'2026-09-04':103}}
-    for cap,budget in [(3,80000),(5,48000),(8,30000),(10,24000)]:
+    for cap,budget in [(3,100000),(5,60000),(8,37500),(10,30000)]:
         x=run_ledger([row()],signals('2330'),CAL,p,cap,'tclose_volume_ratio')
         assert x['capital_per_slot']==budget
         assert x['closed_simulated_positions']==1
@@ -71,3 +71,49 @@ def test_no_lookahead_entry_and_unverified_intraday_fill_separate():
 def test_negative_cash_or_capacity_never_passes():
     with pytest.raises(ValueError,match='Unsupported'):
         run_ledger([],{},CAL,{},12,'tclose_volume_ratio')
+
+
+def test_100_percent_exposure_and_odd_lot_size_are_allowed():
+    p={'2330':{'2026-09-02':100,'2026-09-03':100,'2026-09-04':100}}
+    for cap in CAPS:
+        x=run_ledger([row(entry=100,exday=None,expx=None,state='RIGHT_CENSORED')],
+                     signals('2330'),CAL,p,cap,'tclose_volume_ratio')
+        assert x['max_exposure_fraction']==1.0
+        assert x['simulated_odd_lots_allowed'] is True
+        assert x['capital_per_slot']==300000 / cap
+        assert x['orders_selected_hypothetical']==1
+        assert x['accounting_principal_excess_investment'] is False
+        assert x['last_day_cash']>=0
+        assert x['open_positions_tracking'][0]['simulated_shares']>=1
+
+
+def test_open_position_tracker_keeps_asof_quote_and_structure():
+    r=row(state='RIGHT_CENSORED',exday=None,expx=None,entry=60)
+    r.update(initial_stop='55',structure_anchor='CONFIRMED_SWING_LOW',
+             stop_to_tomorrow='57',reason='OBSERVATION_WINDOW_RIGHT_CENSORED',
+             signal_close='61')
+    p={'2330':{'2026-09-02':60,'2026-09-03':62}}
+    x=run_ledger([r],signals('2330'),CAL,p,5,'tclose_volume_ratio')
+    tr=x['open_positions_tracking'][0]
+    assert tr['signal_date']=='2026-09-01'
+    assert tr['simulated_entry_date']=='2026-09-02'
+    assert tr['simulated_entry_price']==60
+    assert tr['initial_structure_stop']==55
+    assert tr['initial_risk_R0_per_share']==5
+    assert tr['last_source_simulator_stop_at_censor']=='57'
+    assert tr['last_available_quote_date']=='2026-09-03'
+    assert tr['report_source_asof_date']=='2026-09-04'
+    assert tr['quote_stale_at_report_asof'] is True
+    assert tr['trade_exit_executed'] is False
+    assert tr['exact_clock_time_known'] is False
+    assert tr['unrealized_net_pnl_if_hypothetically_liquidated'] is not None
+
+
+def test_unverified_intraday_clock_is_not_fabricated_in_tracker():
+    r=row(state='RIGHT_CENSORED',exday=None,expx=None,
+          cert='DAILY_LOW_TOUCH_ONLY_NOT_CONFIRMED_FILL')
+    p={'2330':{'2026-09-02':101,'2026-09-03':100,'2026-09-04':100}}
+    x=run_ledger([r],signals('2330'),CAL,p,3,'tclose_volume_ratio')
+    rec=x['open_positions_tracking'][0]
+    assert rec['simulated_entry_time_type']=='T_PLUS_1_UNTIMED_INTRADAY_LIMIT_TOUCH_UNCONFIRMED'
+    assert rec['live_market_price_unverified'] is True
