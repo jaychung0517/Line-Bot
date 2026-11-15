@@ -17,7 +17,7 @@ RANKS=('tclose_volume_ratio','prior20_liquidity')
 ENTRY_POLICIES=source.ENTRY_POLICIES
 EMAS=source.EMAS
 STARTING_CASH=300000.0
-MAX_EXPOSURE=0.80
+MAX_EXPOSURE=1.00
 BUY_FEE=0.0004
 SELL_FEE=0.0034
 STUDY_GATE='PORTFOLIO_SOURCE_ACCOUNTING_DIAGNOSTIC_NO_RELATIVE_CAP_RETURN_RANKING'
@@ -109,7 +109,7 @@ def run_ledger(variant:list[dict], signals:dict, cal:list[str], hist:dict,
         active={x['code'] for x in positions}
         # Available asset value is prior day close; today close is not known
         # when choosing the new entrants. This version keeps a fixed maximum
-        # principal commitment 80% of initial capital and adds a cash floor.
+        # principal commitment 100% of initial capital and adds a cash floor (buy fees must also be covered).
         invested=sum(x['buy_notional'] for x in positions)
         daily=sorted(groups[day],key=lambda pair:(-float(pair[1]['mult_any_max']) if rank=='tclose_volume_ratio' else -float(pair[1]['prior20_avg_money']),str(pair[0]['code'])))
         # Total risk-budget per chosen position, with real INTEGER shares.
@@ -133,7 +133,16 @@ def run_ledger(variant:list[dict], signals:dict, cal:list[str], hist:dict,
             if buy_cost>cash+1e-7:
                 skipped_cash+=1;continue
             cash-=buy_cost;invested+=shares*entry
-            rec={'code':code,'entry_date':day,'entry_price':entry,
+            rec={'code':code,'signal_date':str(r['date']),
+                 'entry_date':day,'entry_price':entry,
+                 'entry_time_type':('T_PLUS_1_UNTIMED_INTRADAY_LIMIT_TOUCH_UNCONFIRMED'
+                     if 'DAILY_LOW_TOUCH' in str(r.get('entry_certainty',''))
+                     else 'T_PLUS_1_OPEN_AUCTION_SIMULATED'),
+                 'initial_structure_stop':r.get('initial_stop'),
+                 'structure_anchor':r.get('structure_anchor'),
+                 'last_simulation_stop_asof_censor':r.get('stop_to_tomorrow'),
+                 'source_censor_reason':r.get('reason'),
+                 'original_signal_close':r.get('signal_close'),
                  'shares':shares,'buy_cost':buy_cost,'buy_notional':shares*entry,
                  'exit_date':str(r['exit_date']) if r.get('exit_date') not in ('',None) and str(r.get('exit_date'))!='nan' else None,
                  'exit_price':float(r['exit_price']) if r.get('exit_price') not in ('',None) and str(r.get('exit_price'))!='nan' else None,
@@ -185,8 +194,61 @@ def run_ledger(variant:list[dict], signals:dict, cal:list[str], hist:dict,
     pending=ledger[-1]['open_mark_liquidation'] if ledger else 0.0
     open_cost=sum(p['buy_cost'] for p in positions)
     status=STUDY_GATE
+    # Separate owner-private open-position file. Never call a stale quote live,
+    # never fabricate clock time from daily OHLCV and never auto-liquidate a
+    # right-censored position. Exact as-of quote and its date are both kept.
+    report_asof=ledger[-1]['date'] if ledger else None
+    open_tracker=[]
+    for pos in positions:
+        px_hist=hist.get(pos['code'],{})
+        eligible_dates=[d for d in px_hist if pos['entry_date']<=d<=report_asof]
+        quote_date=max(eligible_dates) if eligible_dates else None
+        quote_price=px_hist[quote_date] if quote_date else pos['entry_price']
+        initial_stop=pos.get('initial_structure_stop')
+        try:
+            initial_stop=float(initial_stop)
+            risk_per_share=pos['entry_price']-initial_stop
+            if not math.isfinite(risk_per_share) or risk_per_share<=0:
+                initial_stop=None;risk_per_share=None
+        except (ValueError,TypeError):
+            initial_stop=None;risk_per_share=None
+        marked_after_exit_cost=quote_price*pos['shares']*(1-SELL_FEE)
+        net_unrealized=marked_after_exit_cost-pos['buy_cost']
+        open_tracker.append({
+           'portfolio_capacity':cap,'ranking':rank,
+           'signal_date':pos['signal_date'],'code':pos['code'],
+           'simulated_entry_date':pos['entry_date'],
+           'simulated_entry_time_type':pos['entry_time_type'],
+           'exact_clock_time_known':False,
+           'simulated_entry_price':pos['entry_price'],
+           'initial_structure_stop':initial_stop,
+           'structure_anchor':pos.get('structure_anchor'),
+           'initial_risk_R0_per_share':risk_per_share,
+           'last_source_simulator_stop_at_censor':pos.get('last_simulation_stop_asof_censor'),
+           'simulated_shares':pos['shares'],
+           'odd_lot_or_partial_board_lot':pos['shares']%1000!=0,
+           'shares_below_one_board_lot':pos['shares']<1000,
+           'simulated_buy_total_incl_fee':round(pos['buy_cost'],3),
+           'source_status_at_last_simulation':pos['source_status'],
+           'source_censor_reason':pos.get('source_censor_reason'),
+           'entry_certainty':pos['entry_certainty'],
+           'report_source_asof_date':report_asof,
+           'last_available_quote_date':quote_date,
+           'last_available_source_close':quote_price if quote_date else None,
+           'quote_stale_at_report_asof':quote_date!=report_asof,
+           'hypothetical_liquidation_value_after_sell_fee':round(marked_after_exit_cost,3),
+           'unrealized_net_pnl_if_hypothetically_liquidated':round(net_unrealized,3),
+           'unrealized_net_R_if_hypothetically_liquidated':
+                round(net_unrealized/(pos['shares']*risk_per_share),5)
+                if risk_per_share else None,
+           'trade_exit_executed':False,
+           'live_market_price_unverified':True,
+           'issuer_pit_corporate_rights_unverified':True,
+           'status':'OPEN_UNRESOLVED_HISTORICAL_SOURCE_TRACKER',
+         })
     return {'cap':cap,'ranking':rank,'cash_initial':capital,
             'max_exposure_fraction':MAX_EXPOSURE,
+            'simulated_odd_lots_allowed':True,
             'capital_per_slot':round(per_slot,2),
             'eligible_source_offers':eligible_offers,'orders_selected_hypothetical':selected,
             'closed_simulated_positions':len(completed),
@@ -215,7 +277,7 @@ def run_ledger(variant:list[dict], signals:dict, cal:list[str], hist:dict,
             'stale_marks_prevent_portfolio_return_ranking':bool(cumulative_stale_marks),
             'unbounded_signal_by_signal_research_preserved':True,
             'status':status,
-            'equity_curve':ledger}
+            'equity_curve':ledger,'open_positions_tracking':open_tracker}
 
 
 def run(source_zip:Path,event_csv:Path,root:Path,out:Path)->dict:
@@ -233,7 +295,7 @@ def run(source_zip:Path,event_csv:Path,root:Path,out:Path)->dict:
     print('VERIFYING_PRIVATE_SOURCE_QUOTES',len(codes),flush=True)
     hist=source_prices(root,codes)
     cal=sorted([d for d in source.old.source_calendar(root) if d>='2025-11-13' and d<='2026-11-13'])
-    results=[];diagnostics=[]
+    results=[];diagnostics=[];open_position_rows=[]
     for entry in ENTRY_POLICIES:
         for ema in EMAS:
             selected=df[(df['entry_policy']==entry)&(df['ema_period']==ema)]
@@ -242,13 +304,26 @@ def run(source_zip:Path,event_csv:Path,root:Path,out:Path)->dict:
                 for cap in CAPS:
                     r=run_ledger(rows,signal_lookup,cal,hist,cap,rank)
                     details=r.pop('equity_curve')
+                    open_positions=r.pop('open_positions_tracking')
                     r['entry_policy']=entry;r['ema_period']=ema
                     results.append(r)
+                    open_position_rows.extend([{'portfolio_variant':f'{entry}|EMA{ema}|{rank}|cap{cap}',
+                            'entry_policy':entry,'ema_period':ema,**pos} for pos in open_positions])
                     diagnostics.append({'id':f'{entry}|EMA{ema}|{rank}|cap{cap}','curve':details})
             print('DONE_ENTRY_EMA',entry,ema,len(results),flush=True)
     out.mkdir(parents=True,exist_ok=True)
+    tracker_path=out/'open_positions_tracking_PRIVATE.csv'
+    if not open_position_rows:
+        raise ValueError('No unresolved positions: report state separately rather than fabricate')
+    tracker_fields=list(open_position_rows[0])
+    with tracker_path.open('w',encoding='utf-8-sig',newline='') as f:
+        writer=csv.DictWriter(f,fieldnames=tracker_fields,extrasaction='raise')
+        writer.writeheader();writer.writerows(open_position_rows)
     meta={'status':STUDY_GATE,'source_signals':len(signals),
           'portfolio_variants':len(results),'cap_tested':[3,5,8,10],
+          'max_investable_exposure':1.0,'odd_lots_supported_simulated':True,
+          'open_positions_tracking_file':tracker_path.name,
+          'open_positions_tracking_rows':len(open_position_rows),
           'no_cap_supersedes_independent_signal_R_study':True,
           'no_comparable_profit_ranking':True,
           'same_signal_A_B_C_and_EMA5_10_preserved':True,
