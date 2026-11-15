@@ -1,0 +1,243 @@
+"""V1.3 isolated, OFFLINE wave-target -> EMA exit hypothesis engine.
+
+No broker/API or provider access. No lookahead: pivots must be confirmed by T;
+T+1 entry and every EOD trailing change is usable only on the NEXT bar.
+Daily OHLC cannot prove intraday order of stop and target: use stop-first
+whenever both are touched intraday (unless target was already marketable at OPEN).
+Partial limit-at-target fills are exploratory, never verified actual fills.
+"""
+from __future__ import annotations
+
+from dataclasses import dataclass
+from typing import Optional
+import math
+
+from research_backtest.v13_structural_dynamic_r_engine import Entry, choose_anchor
+
+
+@dataclass(frozen=True)
+class Bar:
+    date: str
+    open: float
+    high: float
+    low: float
+    close: float
+    ema5: Optional[float] = None
+    ema10: Optional[float] = None
+    unverified_corporate_action: bool = False
+    halted_or_untradable: bool = False
+
+
+@dataclass(frozen=True)
+class ExitHypothesis:
+    # Compare same entry/R0, only the trailing activation and profit taking.
+    trail_after: str = "immediate"  # immediate / first / second / never
+    trail_ema: int = 10            # 5 or 10; no post-entry parameter fitting
+    sell_first: float = 0.0        # share of ORIGINAL position
+    sell_second: float = 0.0
+    progress_day: int = 3
+    minimum_progress_R: float = 0.0
+    buy_fee: float = 0.000399      # illustrative 2.8-discount commission
+    sell_fee: float = 0.000399
+    sell_tax: float = 0.003        # standard Taiwan stock sale tax, not day trade
+
+
+def validate_policy(p: ExitHypothesis) -> None:
+    if p.trail_after not in {"immediate", "first", "second", "never"}:
+        raise ValueError("Invalid trail activation")
+    if p.trail_ema not in {5, 10} or p.progress_day < 2:
+        raise ValueError("Invalid EMA or progress day")
+    if not all(math.isfinite(x) for x in (
+        p.sell_first, p.sell_second, p.minimum_progress_R,
+        p.buy_fee, p.sell_fee, p.sell_tax
+    )):
+        raise ValueError("Nonfinite policy")
+    if min(p.sell_first, p.sell_second, p.buy_fee, p.sell_fee, p.sell_tax) < 0:
+        raise ValueError("Negative fraction/cost")
+    if p.sell_first + p.sell_second >= 1:
+        raise ValueError("Must retain a position after target 2 for EMA exit")
+    if any(x >= .1 for x in (p.buy_fee, p.sell_fee, p.sell_tax)):
+        raise ValueError("Out-of-range costs")
+
+
+def validate_bar(b: Bar) -> None:
+    v = (b.open, b.high, b.low, b.close)
+    if not all(math.isfinite(x) and x > 0 for x in v):
+        raise ValueError("Nonpositive/nonfinite OHLC")
+    if b.high < max(b.open, b.close) or b.low > min(b.open, b.close):
+        raise ValueError("Inconsistent original OHLC")
+
+
+def confirmed_wave_targets(asof_bars: list[Bar], entry: float, flank: int = 2):
+    """Return (latest confirmed overhead swing high, second-previous if higher).
+
+    Two RIGHT-hand bars must have already closed by T; no future pivots.
+    Preserve chronological order: never sort peaks to invent an attractive
+    target sequence. Missing/non-ascending target 2 remains None.
+    """
+    if flank < 1 or not math.isfinite(entry) or entry <= 0:
+        raise ValueError("Invalid pivot settings")
+    for b in asof_bars:
+        validate_bar(b)
+    if any(a.date >= b.date for a, b in zip(asof_bars, asof_bars[1:])):
+        raise ValueError("T history out of order")
+    pivots = []
+    for i in range(flank, len(asof_bars) - flank):
+        h = asof_bars[i].high
+        if all(h > asof_bars[j].high for j in range(i-flank, i+flank+1) if j != i):
+            pivots.append((asof_bars[i].date, h))
+    if not pivots:
+        return None, None, {"reason": "NO_CONFIRMED_PIVOT", "pivots": 0}
+    previous = pivots[-1][1]
+    if previous <= entry:
+        return None, None, {"reason": "PREVIOUS_HIGH_NOT_OVERHEAD", "pivots": len(pivots)}
+    older = pivots[-2][1] if len(pivots) > 1 else None
+    second = older if older is not None and older > previous else None
+    return previous, second, {
+        "reason": "TWO_ASCENDING_TARGETS" if second else "ONLY_FIRST_USABLE",
+        "pivots": len(pivots), "first_pivot_date": pivots[-1][0],
+        "second_pivot_date": pivots[-2][0] if second else None,
+    }
+
+
+def _result(status, reason, *, entry=None, initial_stop=None,
+            target1=None, target2=None, net_R=None, held=0, remaining=1.0,
+            realized_cash=0.0, exit_date=None, exit_price=None, trades=None,
+            stop_log=None, provenance=None):
+    return dict(status=status, reason=reason, entry=entry, initial_stop=initial_stop,
+                target1=target1, target2=target2, net_R=net_R, held_days=held,
+                remaining_fraction=round(remaining, 10),
+                realized_cash_per_initial_share=realized_cash,
+                exit_date=exit_date, exit_price=exit_price,
+                trades=trades or [], stop_log=stop_log or [],
+                target_provenance=provenance or {},
+                investable=False, warning="EXPLORATORY_OHLC_UNVERIFIED_LIMIT_FILLS_AND_CORPORATE_LEDGER")
+
+
+def simulate(spec: Entry, asof_bars: list[Bar],
+             next_bars: list[Bar], p: ExitHypothesis = ExitHypothesis()):
+    """Paired experimental exit variants, same T+1 entry and structural R0.
+
+    End of observation with shares still held is RIGHT_CENSORED: never
+    convert mark-to-market or partial cash into a completed-trade net R.
+    """
+    validate_policy(p)
+    if not asof_bars:
+        raise ValueError("T completed history required")
+    if any(a.date >= b.date for a, b in zip(next_bars, next_bars[1:])):
+        raise ValueError("Future source dates out of order")
+    if next_bars and next_bars[0].date <= asof_bars[-1].date:
+        raise ValueError("Entry must be after completed T")
+    if not next_bars:
+        return _result("RIGHT_CENSORED", "NO_TPLUS1")
+    first = next_bars[0]
+    if first.halted_or_untradable or first.unverified_corporate_action:
+        return _result("UNCERTAIN_NO_ENTRY", "ENTRY_UNTRADEABLE_OR_ACTION")
+    validate_bar(first)
+    if first.open > spec.signal_close*(1 + spec.breakaway_gap_skip):
+        return _result("NO_ENTRY", "OPEN_GAP_GT_SKIP")
+    if first.open > spec.signal_close*(1 + spec.limit_premium):
+        return _result("NO_ENTRY", "OPEN_ABOVE_LIMIT_NOT_GUARANTEED")
+    entry = first.open
+    try:
+        initial_stop, anchor_type = choose_anchor(entry, spec)
+    except ValueError:
+        return _result("INVALID_STRUCTURE", "NO_VALID_PREENTRY_R0")
+    risk = entry - initial_stop
+    if risk <= 0:
+        return _result("INVALID_STRUCTURE", "NONPOSITIVE_R0")
+    target1, target2, provenance = confirmed_wave_targets(asof_bars, entry)
+    if p.trail_after in {"first", "second"} and target1 is None:
+        return _result("INELIGIBLE_TARGET", "FIRST_PRIOR_WAVE_NOT_OVERHEAD",
+                       entry=entry, initial_stop=initial_stop, provenance=provenance)
+    if p.trail_after == "second" and target2 is None:
+        return _result("INELIGIBLE_TARGET", "SECOND_PRIOR_WAVE_NOT_ASCENDING",
+                       entry=entry, initial_stop=initial_stop,
+                       target1=target1, provenance=provenance)
+    if p.sell_first and target1 is None or p.sell_second and target2 is None:
+        return _result("INELIGIBLE_TARGET", "PARTIAL_TARGET_NOT_AVAILABLE",
+                       entry=entry, initial_stop=initial_stop,
+                       target1=target1, target2=target2, provenance=provenance)
+
+    rem, cash, stop, touched1, touched2 = 1.0, 0.0, initial_stop, False, False
+    due_time, trades, stop_log = False, [], []
+    def sell(day, price, fraction, why):
+        nonlocal rem, cash
+        f = min(rem, fraction)
+        if f <= 1e-12:
+            return
+        # Each tranche bears its own proportional entry fee, exit fee and tax.
+        net = f*((price-entry) - p.buy_fee*entry - (p.sell_fee+p.sell_tax)*price)
+        cash += net
+        rem = max(0.0, rem-f)
+        trades.append({"date": day, "reason": why, "price": price,
+                       "fraction_of_initial": round(f, 10), "net_cash": net})
+
+    def touch_targets(day, observed):
+        nonlocal touched1, touched2
+        if target1 is not None and not touched1 and observed >= target1:
+            touched1 = True
+            sell(day, target1, p.sell_first, "TARGET1_LIMIT_ASSUMED")
+        if target2 is not None and touched1 and not touched2 and observed >= target2:
+            touched2 = True
+            sell(day, target2, p.sell_second, "TARGET2_LIMIT_ASSUMED")
+
+    for held, b in enumerate(next_bars, 1):
+        if b.halted_or_untradable or b.unverified_corporate_action:
+            return _result("RIGHT_CENSORED", "UNVERIFIED_ACTION_OR_HALT",
+                entry=entry, initial_stop=initial_stop, target1=target1,
+                target2=target2, held=held-1, remaining=rem,
+                realized_cash=cash, trades=trades, stop_log=stop_log,
+                provenance=provenance)
+        validate_bar(b)
+        if due_time or b.open <= stop:
+            why = "DAY3_CONDITIONAL_NEXT_OPEN" if due_time else "GAP_THROUGH_STOP"
+            if b.open <= stop:
+                why = "GAP_THROUGH_STOP_AT_OPEN"
+            sell(b.date, b.open, rem, why)
+            return _result("SIMULATED_EXIT", why, entry=entry,
+                initial_stop=initial_stop, target1=target1, target2=target2,
+                net_R=cash/risk, held=held, remaining=rem, realized_cash=cash,
+                exit_date=b.date, exit_price=b.open,
+                trades=trades, stop_log=stop_log, provenance=provenance)
+        # Already marketable at OPEN always precedes any intraday low.
+        touch_targets(b.date, b.open)
+        if b.low <= stop:
+            # Low/high order unknown. Conservative stop-before-intraday-target.
+            sell(b.date, stop, rem, "STOP_FIRST_IF_INTRADAY_AMBIGUOUS")
+            return _result("SIMULATED_EXIT", "STOP_FIRST_IF_INTRADAY_AMBIGUOUS",
+                entry=entry, initial_stop=initial_stop, target1=target1,
+                target2=target2, net_R=cash/risk, held=held, remaining=rem,
+                realized_cash=cash, exit_date=b.date, exit_price=stop,
+                trades=trades, stop_log=stop_log, provenance=provenance)
+        # Only now can high be credited as target reach, not necessarily filled.
+        touch_targets(b.date, b.high)
+        active = (p.trail_after == "immediate" or
+                  p.trail_after == "first" and touched1 or
+                  p.trail_after == "second" and touched2)
+        next_stop = stop
+        value = b.ema5 if p.trail_ema == 5 else b.ema10
+        if active and value is not None:
+            if not math.isfinite(value) or value <= 0:
+                raise ValueError("Invalid EOD EMA input")
+            if stop < value < b.close:
+                next_stop = value
+        # The newly confirmed defense is effective only NEXT session.
+        stop_log.append({"date": b.date, "held": held, "stop_today": stop,
+                         "stop_next": next_stop, "first_hit": touched1,
+                         "second_hit": touched2})
+        stop = next_stop
+        if held == p.progress_day:
+            estimated_net = cash + rem*((b.close-entry) -
+                p.buy_fee*entry - (p.sell_fee+p.sell_tax)*b.close)
+            if estimated_net/risk <= p.minimum_progress_R:
+                due_time = True
+
+    return _result("RIGHT_CENSORED", "NEXT_SESSION_REQUIRED",
+        entry=entry, initial_stop=initial_stop, target1=target1,
+        target2=target2, held=len(next_bars), remaining=rem,
+        realized_cash=cash, trades=trades, stop_log=stop_log,
+        provenance=provenance)
+
+
+EXPLORATORY_ONLY = "NO_PIT_RIGHTS_TRUE_LIMIT_FILLS_OR_FORWARD_OOS_VALIDATION"
