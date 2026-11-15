@@ -36,7 +36,7 @@ def test_swing_resistance_flip_is_Tminus2_breakout_then_Tminus1_retest():
 
 def test_prior_fvg_clock_separate_from_T_candle_and_no_ath_inference():
     bars,cal=fixture()
-    bars[497]["max"]=100.
+    bars[496]["max"]=100.
     bars[498]["min"]=101.
     bars[498]["open"]=102.
     bars[498]["close"]=102.
