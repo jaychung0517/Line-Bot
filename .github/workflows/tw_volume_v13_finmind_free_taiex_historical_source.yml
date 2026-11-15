@@ -8,8 +8,11 @@ on:
       - ".github/workflows/tw_volume_v13_finmind_free_taiex_historical_source.yml"
       - "research_backtest/v13_finmind_free_taiex_2021_2026_resumable_collector.py"
       - "tests/test_research_v13_finmind_free_taiex_2021_2026_resumable_collector.py"
+      - "research_backtest/v13_taiex_spot_source_yearly_coverage.py"
+      - "tests/test_research_v13_taiex_spot_source_yearly_coverage.py"
   schedule:
-    - cron: '17 * * * *'
+    # Change cron to refresh scheduled workflow actor where possible; not guaranteed delivery.
+    - cron: '23 * * * *'
 
 permissions:
   contents: read
@@ -59,7 +62,7 @@ jobs:
       - name: No-network SHA/pilot/quota checkpoint tests
         run: |
           python -m pip install -q pytest
-          python -m pytest -q tests/test_research_v13_finmind_free_taiex_2021_2026_resumable_collector.py
+          python -m pytest -q tests/test_research_v13_finmind_free_taiex_2021_2026_resumable_collector.py tests/test_research_v13_taiex_spot_source_yearly_coverage.py
       - name: Restore prior original TradingDate and latest own-namespace checkpoint
         id: checkpoint
         run: |
@@ -94,7 +97,7 @@ jobs:
             fi
           fi
           echo "eligible=true" >> "$GITHUB_OUTPUT"
-      - name: Five dated years pilot on merge, then at most 175 verified 5s originals per hourly slot
+      - name: Source pilot and up to 540 FinMind Free 5s day GETs gated by actual shared token balance
         if: steps.checkpoint.outputs.eligible == 'true'
         run: |
           set -euo pipefail
