@@ -80,9 +80,11 @@ def asof_tminus1_sector_heat(shares: Sequence, t_index: int,
         return base
     median = statistics.median(float(v) for v in window)
     ratio = float(prior)/median
-    state = ("HOT_1P5" if ratio >= 1.5 else
-             "WARM_1P2" if ratio >= 1.2 else
-             "COLD_LT0P8" if ratio < 0.8 else "NORMAL")
+    # Stable decimal-like threshold behavior against floating division noise.
+    eps = 1e-12
+    state = ("HOT_1P5" if ratio + eps >= 1.5 else
+             "WARM_1P2" if ratio + eps >= 1.2 else
+             "COLD_LT0P8" if ratio < 0.8 - eps else "NORMAL")
     return {**base, "state": state, "prior_share": float(prior),
             "baseline_median": median, "heat_ratio": ratio}
 
