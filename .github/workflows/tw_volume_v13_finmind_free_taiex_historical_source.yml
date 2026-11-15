@@ -53,6 +53,9 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: '3.11'
+      # Shared-token usage is read live by source collector before first GET
+      # and every 20 requests. 540 is a ceiling, not guaranteed availability;
+      # 60 requests of 600/h remain as safety margin for other activity.
       - name: No-network SHA/pilot/quota checkpoint tests
         run: |
           python -m pip install -q pytest
@@ -96,8 +99,17 @@ jobs:
         run: |
           set -euo pipefail
           mode=""
-          calls=175
-          if [[ "$GITHUB_EVENT_NAME" != "schedule" ]]; then mode="--pilot"; calls=5; fi
+          calls=540
+          # Initial on-merge run was the 5-day pilot. Once a SHA-verified
+          # successful pilot checkpoint exists, push/dispatch/schedule can
+          # continue genuine date sources without repeating pilot requests.
+          if [[ ! -s previous_spot_checkpoint.zip ]]; then
+            mode="--pilot"
+            calls=5
+          elif [[ "$(unzip -p previous_spot_checkpoint.zip state.json | jq -r '.pilot_verified // false')" != "true" ]]; then
+            mode="--pilot"
+            calls=5
+          fi
           prev=""
           if [[ -s previous_spot_checkpoint.zip ]]; then prev="--previous-state-zip previous_spot_checkpoint.zip"; fi
           python -m research_backtest.v13_finmind_free_taiex_2021_2026_resumable_collector \
