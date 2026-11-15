@@ -31,8 +31,7 @@ def test_swing_resistance_flip_is_Tminus2_breakout_then_Tminus1_retest():
     a=m.asof_prevolume_patterns(bars,500,cal)
     assert a["labels"]["pre_support_resistance_flip"] is True
     # Breakout failed to hold resistance on retest; not SR flip.
-    bars[499]["close"]=100.
-    bars[499]["open"]=100.
+    bars[499].update({"open":100.,"close":100.,"min":98.})
     assert m.asof_prevolume_patterns(bars,500,cal)["labels"]["pre_support_resistance_flip"] is False
 
 def test_prior_fvg_clock_separate_from_T_candle_and_no_ath_inference():
