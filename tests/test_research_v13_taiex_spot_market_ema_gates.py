@@ -38,12 +38,12 @@ def test_four_independent_filters_and_future_tplus1_no_leakage():
 
 def test_individual_filters_not_interpreted_as_all_EMAs_simultaneously():
     # Sharp down move: close may be below EMA5, but remain above EMA20.
-    values = [100. + i for i in range(105)] + [191., 190., 190., 190., 190.]
+    values = [100. + i for i in range(105)] + [200.] * 5
     result = build(values)
     x = result[days()[-1]]
     assert x["M0_UNRESTRICTED"] is True
     assert x["M1_TAIEX_GT_EMA5"] is False
-    assert x["M3_TAIEX_GT_EMA20"] is False or x["M3_TAIEX_GT_EMA20"] is True
+    assert x["M3_TAIEX_GT_EMA20"] is True
     # Crucially each verdict is computed from its own EMA, not from all-three.
     for n, k in ((5, "M1_TAIEX_GT_EMA5"), (10, "M2_TAIEX_GT_EMA10"),
                  (20, "M3_TAIEX_GT_EMA20")):
