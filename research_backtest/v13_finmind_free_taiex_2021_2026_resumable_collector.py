@@ -194,9 +194,12 @@ def collect(calendar_zip:Path,prior_zip:Path|None,out:Path,run_id:str,
                 latest_usage=read_quota(effective_token)
                 usage_checks+=1
                 used,limit=(latest_usage["user_count"],latest_usage["api_request_limit"])
+                # Reserve headroom for ALL requests until the next poll,
+                # including any other source sharing the registered token.
+                next_block=min(QUOTA_RECHECK_EVERY, max_calls-done)
                 if (type(used) is not int or type(limit) is not int or
                         used<0 or limit<300 or
-                        used>=limit-QUOTA_SAFETY_BUFFER):
+                        used+next_block>limit-QUOTA_SAFETY_BUFFER):
                     stopped="SHARED_FINMIND_TOKEN_QUOTA_BUFFER_STOP"
                     break
             except (RuntimeError,ValueError,KeyError,TypeError,urllib.error.URLError):
