@@ -61,7 +61,7 @@ def asof_stock_ema20(
         raise ValueError("Need enough completed bars and positive slope lookback")
     if t_index<0 or t_index>=len(bars):
         raise IndexError("As-of T index must exist")
-    if t_index<20+slope_sessions-1:
+    if t_index<max(64,20+slope_sessions-1):
         return {"state":"EMA20_UNKNOWN_WARMUP","ema20":None,
                 "pct":None,"slope5":None,"slope_state":"UNKNOWN"}
     recent=bars[max(0,t_index-lookback+1):t_index+1]
