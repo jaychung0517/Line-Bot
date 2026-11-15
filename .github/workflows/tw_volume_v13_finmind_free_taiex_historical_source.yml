@@ -39,6 +39,8 @@ jobs:
     if: needs.source-idle.outputs.idle == 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 50
+    outputs:
+      eligible: ${{ steps.checkpoint.outputs.eligible }}
     env:
       GH_TOKEN: ${{ github.token }}
       FINMIND_API_TOKEN: ${{ secrets.FINMIND_API_TOKEN }}
@@ -137,7 +139,7 @@ jobs:
 
   independent-offline-original-replay:
     needs: bounded-original-5s-sources
-    if: success()
+    if: success() && needs.bounded-original-5s-sources.outputs.eligible == 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
