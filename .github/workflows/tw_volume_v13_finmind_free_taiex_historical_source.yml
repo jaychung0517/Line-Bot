@@ -1,0 +1,163 @@
+name: TW V1.3 P0 FinMind Free TAIEX Spot 2021-2026 Source Archive (private)
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths:
+      - ".github/workflows/tw_volume_v13_finmind_free_taiex_historical_source.yml"
+      - "research_backtest/v13_finmind_free_taiex_2021_2026_resumable_collector.py"
+      - "tests/test_research_v13_finmind_free_taiex_2021_2026_resumable_collector.py"
+  schedule:
+    - cron: '17 * * * *'
+
+permissions:
+  contents: read
+  actions: read
+
+concurrency:
+  group: tw-v13-finmind-free-taiex-spot-5s-one-checkpoint-writer
+  cancel-in-progress: false
+
+jobs:
+  source-idle:
+    runs-on: ubuntu-latest
+    outputs:
+      idle: ${{ steps.check.outputs.idle }}
+    env:
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - name: Yield if other repository Actions are still running
+        id: check
+        run: |
+          gh api "repos/$GITHUB_REPOSITORY/actions/runs?per_page=100" > active.json
+          n="$(jq --argjson self "$GITHUB_RUN_ID" '[.workflow_runs[] | select(.id != $self) | select(.status == "queued" or .status == "in_progress" or .status == "pending" or .status == "waiting")] | length' active.json)"
+          if [[ "$n" == "0" ]]; then echo "idle=true" >> "$GITHUB_OUTPUT"; else echo "idle=false" >> "$GITHUB_OUTPUT"; fi
+
+  bounded-original-5s-sources:
+    needs: source-idle
+    if: needs.source-idle.outputs.idle == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 50
+    env:
+      GH_TOKEN: ${{ github.token }}
+      FINMIND_API_TOKEN: ${{ secrets.FINMIND_API_TOKEN }}
+      TW_VOLUME_GDRIVE_CLIENT_ID: ${{ secrets.TW_VOLUME_GDRIVE_CLIENT_ID }}
+      TW_VOLUME_GDRIVE_CLIENT_SECRET: ${{ secrets.TW_VOLUME_GDRIVE_CLIENT_SECRET }}
+      TW_VOLUME_GDRIVE_REFRESH_TOKEN: ${{ secrets.TW_VOLUME_GDRIVE_REFRESH_TOKEN }}
+      TW_VOLUME_GDRIVE_FOLDER_ID: ${{ vars.TW_VOLUME_GDRIVE_FOLDER_ID }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - name: No-network SHA/pilot/quota checkpoint tests
+        run: |
+          python -m pip install -q pytest
+          python -m pytest -q tests/test_research_v13_finmind_free_taiex_2021_2026_resumable_collector.py
+      - name: Restore prior original TradingDate and latest own-namespace checkpoint
+        id: checkpoint
+        run: |
+          set -euo pipefail
+          gh api "repos/$GITHUB_REPOSITORY/actions/artifacts/14038697023/zip" > verified_TradingDate_original_source.zip
+          id="$(gh api "repos/$GITHUB_REPOSITORY/actions/artifacts?name=tw-v13-taiex-spot-private-cumulative-state&per_page=100" --jq '[.artifacts[] | select(.expired == false)] | sort_by(.created_at) | last | .id // empty')"
+          if [[ -n "$id" ]]; then
+            gh api "repos/$GITHUB_REPOSITORY/actions/artifacts/$id/zip" > previous_spot_checkpoint.zip
+          fi
+          if [[ "$GITHUB_EVENT_NAME" == "schedule" ]]; then
+            if [[ ! -s previous_spot_checkpoint.zip ]]; then
+              echo "eligible=false" >> "$GITHUB_OUTPUT"
+              exit 0
+            fi
+            pilot="$(unzip -p previous_spot_checkpoint.zip state.json | jq -r '.pilot_verified // false')"
+            if [[ "$pilot" != "true" ]]; then
+              echo "eligible=false" >> "$GITHUB_OUTPUT"
+              exit 0
+            fi
+          fi
+          echo "eligible=true" >> "$GITHUB_OUTPUT"
+      - name: Five dated years pilot on merge, then at most 175 verified 5s originals per hourly slot
+        if: steps.checkpoint.outputs.eligible == 'true'
+        run: |
+          set -euo pipefail
+          mode=""
+          calls=175
+          if [[ "$GITHUB_EVENT_NAME" != "schedule" ]]; then mode="--pilot"; calls=5; fi
+          prev=""
+          if [[ -s previous_spot_checkpoint.zip ]]; then prev="--previous-state-zip previous_spot_checkpoint.zip"; fi
+          python -m research_backtest.v13_finmind_free_taiex_2021_2026_resumable_collector \
+            --calendar-zip verified_TradingDate_original_source.zip \
+            $prev $mode --max-calls "$calls" \
+            --out private_taiex_5s_sources --run-id "$GITHUB_RUN_ID"
+      - name: Original raw SHA, exact calendar, state QA
+        if: steps.checkpoint.outputs.eligible == 'true'
+        run: |
+          python -m research_backtest.v13_finmind_free_taiex_2021_2026_resumable_collector \
+            --out private_taiex_5s_sources --verify
+      - name: Archive private day-source originals, even if any request failed
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: tw-v13-taiex-spot-private-raw-${{ github.run_id }}
+          path: private_taiex_5s_sources/batch/
+          retention-days: 14
+          if-no-files-found: ignore
+      - name: Archive independent cumulative original-source checkpoint
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: tw-v13-taiex-spot-private-cumulative-state
+          path: private_taiex_5s_sources/state/
+          retention-days: 14
+          if-no-files-found: ignore
+      - name: Archive source progress/unknown dates QA
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: tw-v13-taiex-spot-private-qa-${{ github.run_id }}
+          path: private_taiex_5s_sources/qa/
+          retention-days: 14
+          if-no-files-found: ignore
+      - name: Permanently back up private source originals/checkpoint/QA to existing owner's Drive
+        if: success() && steps.checkpoint.outputs.eligible == 'true'
+        run: |
+          set -euo pipefail
+          if [[ -z "$TW_VOLUME_GDRIVE_CLIENT_ID" || -z "$TW_VOLUME_GDRIVE_CLIENT_SECRET" || -z "$TW_VOLUME_GDRIVE_REFRESH_TOKEN" || -z "$TW_VOLUME_GDRIVE_FOLDER_ID" ]]; then
+            echo "NO_DRIVE_AUTH: private artifact expires after 14 days"
+            exit 0
+          fi
+          python -m pip install -q google-api-python-client google-auth-httplib2 google-auth-oauthlib
+          for name in batch state qa; do
+            python -m research_backtest.drive_backup \
+              --source-dir "private_taiex_5s_sources/$name" \
+              --folder-id "$TW_VOLUME_GDRIVE_FOLDER_ID" \
+              --filename "TW-V13-FinMindFree-TAIEX-SPOT-5s-$name-$GITHUB_RUN_ID.zip" \
+              --run-id "$GITHUB_RUN_ID"
+          done
+
+  independent-offline-original-replay:
+    needs: bounded-original-5s-sources
+    if: success()
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - uses: actions/download-artifact@v4
+        with:
+          name: tw-v13-taiex-spot-private-raw-${{ github.run_id }}
+          path: replay_private/batch
+      - uses: actions/download-artifact@v4
+        with:
+          name: tw-v13-taiex-spot-private-cumulative-state
+          path: replay_private/state
+      - uses: actions/download-artifact@v4
+        with:
+          name: tw-v13-taiex-spot-private-qa-${{ github.run_id }}
+          path: replay_private/qa
+      - name: Independently replay each original source SHA and daily 13:30 candidate
+        run: |
+          python -m research_backtest.v13_finmind_free_taiex_2021_2026_resumable_collector \
+            --out replay_private --verify
