@@ -23,7 +23,7 @@ def test_price_index_source_uses_shared_quota_budget_below_registered_600():
     assert "calls=540" in workflow
     assert "calls=175" not in workflow
     assert "schedule:" in workflow
-    assert "cron: '17 * * * *'" in workflow
+    assert "cron: '23 * * * *'" in workflow
     assert "v13_taiex_spot_market_ema_gates" not in workflow
 
 def test_source_only_modes_preserve_current_stock_and_market_replay_rules():
