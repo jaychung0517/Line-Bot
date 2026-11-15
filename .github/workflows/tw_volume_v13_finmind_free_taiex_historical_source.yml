@@ -124,6 +124,13 @@ jobs:
         run: |
           python -m research_backtest.v13_finmind_free_taiex_2021_2026_resumable_collector \
             --out private_taiex_5s_sources --verify
+      - name: Emit year-by-year source candidate daily close and coverage (NOT TWSE certified)
+        if: steps.checkpoint.outputs.eligible == 'true'
+        run: |
+          python -m research_backtest.v13_taiex_spot_source_yearly_coverage \
+            --calendar-zip verified_TradingDate_original_source.zip \
+            --state private_taiex_5s_sources/state/state.json \
+            --out private_taiex_5s_sources/qa/
       - name: Archive private day-source originals, even if any request failed
         if: always()
         uses: actions/upload-artifact@v4
@@ -191,3 +198,21 @@ jobs:
         run: |
           python -m research_backtest.v13_finmind_free_taiex_2021_2026_resumable_collector \
             --out replay_private --verify
+      - name: Verify year-by-year source CSV and state evidence consistency
+        run: |
+          python - <<'PY'
+          import csv, hashlib, json
+          from pathlib import Path
+          p=Path("replay_private/qa")
+          report=json.loads((p/"taiex_spot_source_yearly_coverage_QA.json").read_bytes())
+          file=p/"taiex_spot_1330_daily_CANDIDATES_NOT_OFFICIAL.csv"
+          raw=file.read_bytes()
+          assert hashlib.sha256(raw).hexdigest()==report["derived_candidate_csv_sha256"]
+          with file.open(encoding="utf-8",newline="") as f:
+              rows=list(csv.DictReader(f))
+          state=json.loads(Path("replay_private/state/state.json").read_bytes())
+          assert len(rows)==len(state["completed"])==report["candidate_days"]
+          assert report["ready_to_run_M0_M3_market_filter_performance"] is False
+          assert report["full_TWSE_official_spot_close_crosschecked"] is False
+          print("CANDIDATE_ONLY_SHA_AND_COUNT_OK",len(rows))
+          PY
