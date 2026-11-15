@@ -26,7 +26,10 @@ DATASET="TaiwanVariousIndicators5Seconds"
 ENDPOINT="https://api.finmindtrade.com/api/v4/data"
 CALENDAR_RAW_SHA="80002d306cba5b7d75c2a5c292a0906b5505e461e81480c1452e44d4ea8b9c8e"
 PILOT_DATES=("2022-01-03","2023-01-03","2024-01-02","2025-01-02","2026-11-13")
-MAX_CALLS=175
+MAX_CALLS=540
+QUOTA_SAFETY_BUFFER=60
+QUOTA_RECHECK_EVERY=20
+USAGE_API="https://api.web.finmindtrade.com/v2/user_info"
 MAX_SINGLE_RESPONSE=3_000_000
 PACE_SECONDS=1.5
 
@@ -130,9 +133,44 @@ def get_single_day(day,token):
         raise ValueError("Original index source single-day exceeds byte cap")
     return raw
 
+def get_quota_usage(token:str)->dict:
+    """FinMind's documented live token-wide usage, including other jobs.
+
+    Fail closed if provider usage is unavailable. Never print the token or
+    any authentication response, and never infer 600 remaining from Free tier.
+    """
+    if not token:
+        raise RuntimeError("Verified FinMind token absent; no source requests")
+    req=urllib.request.Request(
+        USAGE_API,
+        headers={"Authorization":"Bearer "+token,
+                 "Accept":"application/json",
+                 "User-Agent":"OwnerPrivate-V13-SharedTokenQuota/1.0"})
+    try:
+        with urllib.request.urlopen(req,timeout=20) as rsp:
+            if rsp.status!=200:
+                raise RuntimeError("FinMind quota endpoint not available")
+            raw=rsp.read(32769)
+    except (urllib.error.URLError,OSError,TimeoutError) as e:
+        raise RuntimeError("FinMind shared token quota lookup failed") from e
+    if not raw or len(raw)>32768:
+        raise RuntimeError("FinMind shared quota response unavailable")
+    try:
+        j=json.loads(raw)
+        count=j["user_count"]
+        limit=j["api_request_limit"]
+    except (ValueError,KeyError,TypeError) as e:
+        raise RuntimeError("FinMind shared token quota schema invalid") from e
+    if (type(count) is not int or type(limit) is not int or
+            count<0 or not 300<=limit<=20000):
+        raise RuntimeError("FinMind account request usage/limit invalid")
+    return {"user_count":count,"api_request_limit":limit}
+
+
 def collect(calendar_zip:Path,prior_zip:Path|None,out:Path,run_id:str,
             *,pilot:bool=False,max_calls:int=MAX_CALLS,
-            getter=get_single_day,sleeper=time.sleep,token=None):
+            getter=get_single_day,sleeper=time.sleep,token=None,
+            quota_reader=None):
     if not run_id or max_calls<0 or max_calls>MAX_CALLS or out.exists():
         raise ValueError("Invalid run, bounded call cap, or would overwrite source")
     days=calendar_from_verified_zip(calendar_zip)
@@ -146,12 +184,29 @@ def collect(calendar_zip:Path,prior_zip:Path|None,out:Path,run_id:str,
         (out/sub).mkdir(parents=True,exist_ok=True)
     done=0;stopped="MAX_BOUNDED_CALLS_REACHED" if selected else "SOURCE_ALREADY_COMPLETE"
     entries=[]
+    effective_token=(token if token is not None else os.getenv("FINMIND_API_TOKEN","")).strip()
+    read_quota=quota_reader if quota_reader is not None else get_quota_usage
+    latest_usage=None
+    usage_checks=0
     for day in selected[:max_calls]:
+        if done%QUOTA_RECHECK_EVERY==0:
+            try:
+                latest_usage=read_quota(effective_token)
+                usage_checks+=1
+                used,limit=(latest_usage["user_count"],latest_usage["api_request_limit"])
+                if (type(used) is not int or type(limit) is not int or
+                        used<0 or limit<300 or
+                        used>=limit-QUOTA_SAFETY_BUFFER):
+                    stopped="SHARED_FINMIND_TOKEN_QUOTA_BUFFER_STOP"
+                    break
+            except (RuntimeError,ValueError,KeyError,TypeError,urllib.error.URLError):
+                stopped="SHARED_FINMIND_TOKEN_QUOTA_CHECK_FAILED_STOP"
+                break
         if done:
             sleeper(PACE_SECONDS)
         done+=1
         try:
-            raw=getter(day,token if token is not None else os.getenv("FINMIND_API_TOKEN",""))
+            raw=getter(day,effective_token)
         except (RuntimeError,urllib.error.URLError,TimeoutError,OSError):
             stopped="PROVIDER_UNAVAILABLE_OR_QUOTA_STOP_NO_RETRY"
             break
@@ -183,6 +238,9 @@ def collect(calendar_zip:Path,prior_zip:Path|None,out:Path,run_id:str,
     (out/"state/state.json").write_bytes(canon(state))
     qa={"schema":SCHEMA,"run_id":run_id,"pilot":pilot,"pilot_verified":state["pilot_verified"],
         "new_api_calls":done,"stop_reason":stopped,
+        "quota_safety_buffer":QUOTA_SAFETY_BUFFER,
+        "quota_checks":usage_checks,
+        "last_known_shared_finmind_usage":latest_usage,
         "completed_candidate_days":len(state["completed"]),
         "review_required_days":len(state["review_required"]),
         "candidate_calendar_days":len(days),
