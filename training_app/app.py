@@ -1,147 +1,263 @@
-"""Private offline Streamlit UI: blind decision first, reveal only after recording."""
+"""Compact, private K-line chart practice and separate blind validation."""
 import os
-from pathlib import Path
 import sqlite3
 from datetime import datetime, timezone
+from pathlib import Path
 
 import streamlit as st
+from logic import case_financials, is_success, load_gallery, pools, stable_order
 
-from logic import is_success, load_gallery, pools, stable_order
+st.set_page_config(page_title="K 線決策訓練", page_icon="📈", layout="wide",
+                   initial_sidebar_state="collapsed")
 
-st.set_page_config(page_title="台股 K 線決策訓練", page_icon="📈", layout="wide")
-st.title("台股 K 線決策訓練｜副線 V1.1")
-st.caption("研究用；T 收盤訊號、T+1 假設進場。不是即時選股或投資建議。")
+BASE = Path(__file__).resolve().parent
+STORE = Path(os.environ.get("TRAINER_DB_PATH", str(BASE / "data" / "training.sqlite3")))
+STORE.parent.mkdir(parents=True, exist_ok=True)
 
-base = Path(__file__).resolve().parent
-store = Path(os.environ.get("TRAINER_DB_PATH", str(base / "data" / "training.sqlite3")))
-store.parent.mkdir(parents=True, exist_ok=True)
+MODES = ["第一階段｜成功組", "第二階段｜失敗組", "第三階段｜進階組",
+         "實戰驗收｜匿名混合"]
 
 
 def db():
-    conn = sqlite3.connect(store)
+    conn = sqlite3.connect(STORE)
+    # Old pilot decisions remain valid; no changes to the stored column order.
     conn.execute("""CREATE TABLE IF NOT EXISTS decisions (
         reviewer TEXT NOT NULL, dataset_sha TEXT NOT NULL, mode TEXT NOT NULL,
         chart_id TEXT NOT NULL, choice TEXT NOT NULL, success INTEGER NOT NULL,
         median_r REAL NOT NULL, answered_utc TEXT NOT NULL,
         PRIMARY KEY(reviewer, dataset_sha, mode, chart_id)
     )""")
+    conn.execute("""CREATE TABLE IF NOT EXISTS practice_views (
+        reviewer TEXT NOT NULL, dataset_sha TEXT NOT NULL, mode TEXT NOT NULL,
+        chart_id TEXT NOT NULL, viewed_utc TEXT NOT NULL,
+        PRIMARY KEY(reviewer, dataset_sha, mode, chart_id)
+    )""")
     return conn
 
 
 @st.cache_data(show_spinner=False)
-def parse_gallery(uploaded_bytes):
-    return load_gallery(uploaded_bytes)
+def parse_gallery(blob):
+    return load_gallery(blob)
 
 
-with st.sidebar:
-    st.header("訓練設定")
-    reviewer = st.text_input("學員代號（本機保存）", value="local", max_chars=48).strip()
-    mode = st.radio("選擇模式", [
-        "第一階段｜成功組", "第二階段｜成功組", "第二階段｜失敗組",
-        "第三階段｜進階組（待擴充）", "實戰驗收｜匿名混合",
-    ])
-    st.caption("分類訓練不混組；驗收題完全不進入訓練題庫。")
+@st.cache_data(show_spinner=False, ttl=3600)
+def load_drive_cases(folder_id, service_account):
+    from drive_source import fetch_pilot_zip
+    return fetch_pilot_zip(folder_id, service_account)
+
+
+def secret(name, default=""):
+    try:
+        return st.secrets.get(name, os.environ.get(name, default))
+    except (FileNotFoundError, KeyError):
+        return os.environ.get(name, default)
+
+
+st.markdown("""
+<style>
+/* Leave more of the viewport to the 16:9 picture, with responsive controls. */
+.block-container {max-width: 1440px; padding: .65rem 1.3rem .7rem !important;}
+[data-testid="stVerticalBlock"] {gap: .38rem !important;}
+[data-testid="stHeader"] {height: 2rem; background: transparent;}
+[data-testid="stAppViewContainer"] {background: var(--background-color);}
+h1,h2,h3 {margin: 0 !important; padding: .1rem 0 !important;}
+.compact-heading {font-size: clamp(1.35rem,2.3vw,1.9rem);font-weight:700;line-height:1.3;margin-bottom:.25rem;}
+.subline {color: #7b8493;font-size:.82rem;}
+.case-head {display:flex;justify-content:space-between;align-items:center;
+            font-size:.96rem;font-weight:650; padding:.2rem 0;}
+div[data-testid="stImage"] {margin:0 auto; padding:0 !important;}
+div[data-testid="stImage"] img {width:auto !important;max-width:100% !important;
+       height:auto !important;max-height:min(59dvh,680px) !important;object-fit:contain;
+       display:block;margin:0 auto;}
+div[data-testid="stImage"] > div {display:flex;justify-content:center;}
+div[data-testid="stButton"] button {min-height:2.6rem; font-weight:650;}
+[data-testid="stProgress"] {margin-top:0 !important;}
+.result-bar {padding:.45rem .7rem; border:1px solid #8b8b8b50;border-radius:.5rem;
+            font-size:.88rem;line-height:1.45;}
+.metric-grid {display:grid;grid-template-columns:repeat(auto-fit,minmax(132px,1fr));
+              gap:.45rem;margin:.4rem 0;}
+.metric-cell {background:rgba(128,128,128,.08);border-radius:.5rem;padding:.55rem .65rem;}
+.metric-cell .key {color:#8a919d;font-size:.78rem;}
+.metric-cell .val {font-size:1.13rem;font-weight:700;line-height:1.6;}
+@media(max-width:750px){
+ .block-container {padding:.4rem .6rem .6rem !important;}
+ .compact-heading {font-size:1.3rem;}
+ div[data-testid="stImage"] img {max-height:min(53dvh,520px) !important;}
+ [data-testid="stVerticalBlock"] {gap:.26rem !important;}
+ .metric-grid {grid-template-columns:repeat(2,minmax(0,1fr));}
+ .metric-cell .val {font-size:1rem;}
+}
+</style>""", unsafe_allow_html=True)
+
+st.markdown('<div class="compact-heading">台股 K 線決策訓練 <span style="color:#87909b">｜副線 V1.2</span></div>', unsafe_allow_html=True)
+bar1, bar2, bar3 = st.columns([2.5, 1.2, 1.1], gap="small")
+with bar1:
+    mode = st.selectbox("訓練模式", MODES, label_visibility="collapsed")
+with bar2:
+    reviewer = st.text_input("學員代號", value="local", placeholder="學員代號",
+                             max_chars=48, label_visibility="collapsed").strip()
+with bar3:
+    zoom = st.toggle("放大圖片", value=False)
+
+if zoom:
+    st.markdown("""<style>div[data-testid="stImage"] img {
+                 max-height:none !important;}</style>""", unsafe_allow_html=True)
 
 if not reviewer:
-    st.warning("請先輸入學員代號。")
+    st.warning("請輸入學員代號。")
     st.stop()
 
-zip_path = os.environ.get("TRAINER_CASE_ZIP", str(base / "data" / "cases16.zip"))
+folder_id = secret("TRAINER_DRIVE_FOLDER_ID")
+service_account = secret("TRAINER_DRIVE_SERVICE_ACCOUNT_JSON")
 zip_bytes = None
-if Path(zip_path).is_file():
-    zip_bytes = Path(zip_path).read_bytes()
-else:
-    upload = st.file_uploader("匯入既有 16 案例 ZIP（只在本次執行環境處理）", type=["zip"])
-    if upload is not None:
-        zip_bytes = upload.getvalue()
+source_name = ""
+if folder_id and service_account:
+    try:
+        zip_bytes = load_drive_cases(str(folder_id), service_account)
+        source_name = "私人 Google Drive（唯讀，快取一小時）"
+    except Exception:
+        st.warning("Google Drive 無法讀取：請確認憑證、資料夾共用權限與案例 ZIP；可先用手動匯入備援。")
 
 if zip_bytes is None:
-    st.info("請從私人 Google Drive 下載 2026-11-16 的 32 張圖案例 ZIP，於上方匯入；也可將檔案放在 training_app/data/cases16.zip。")
+    local_zip = Path(os.environ.get("TRAINER_CASE_ZIP", str(BASE / "data" / "cases16.zip")))
+    if local_zip.is_file():
+        zip_bytes = local_zip.read_bytes()
+        source_name = "本機私人圖庫"
+    else:
+        with st.expander("匯入 16 案例 ZIP（試用版）", expanded=True):
+            upload = st.file_uploader("選擇私人圖庫 ZIP", type=["zip"],
+                                      label_visibility="collapsed")
+        if upload is not None:
+            zip_bytes = upload.getvalue()
+            source_name = "本次匯入"
+
+if zip_bytes is None:
+    st.info("請先匯入既有 16 案例 ZIP；正式部署可設定唯讀 Google Drive 憑證以免手動上傳。")
     st.stop()
 
 try:
     rows, images, dataset_sha = parse_gallery(zip_bytes)
-except Exception as e:
-    st.error(f"案例驗證失敗：{e}")
+except Exception as exc:
+    st.error(f"案例檔案驗證未通過：{exc}")
     st.stop()
 
-if mode.startswith("實戰驗收"):
-    st.warning("首版驗收只有 4 題，僅供測試互動流程。已見過的案例不算真正樣本外，也不足以宣稱交易能力。")
-
-pool = pools(rows)[mode]
-if not pool:
-    st.info("此階段尚無普通、邊界、洗盤或偽成功的已驗證案例。擴充圖庫後再開放。")
-    st.stop()
-
-order = stable_order(pool, mode)
-row_by_id = {r["chart_id"]: r for r in rows}
+all_pools = pools(rows)
+pool = all_pools[mode]
+validation = mode.startswith("實戰驗收")
 with db() as conn:
-    completed = conn.execute(
-        "SELECT chart_id, choice, success, median_r FROM decisions WHERE reviewer=? AND dataset_sha=? AND mode=?",
-        (reviewer, dataset_sha, mode),
-    ).fetchall()
-decisions = {r[0]: r for r in completed}
+    if validation:
+        records = conn.execute(
+            """SELECT chart_id, choice, success, median_r FROM decisions
+            WHERE reviewer=? AND dataset_sha=? AND mode=?""",
+            (reviewer, dataset_sha, mode),
+        ).fetchall()
+    else:
+        records = conn.execute(
+            """SELECT chart_id FROM practice_views
+            WHERE reviewer=? AND dataset_sha=? AND mode=?""",
+            (reviewer, dataset_sha, mode),
+        ).fetchall()
 
-if st.session_state.get("mode_identity") != (reviewer, mode, dataset_sha):
-    st.session_state["mode_identity"] = (reviewer, mode, dataset_sha)
+completed = {r[0]: r for r in records}
+identity = (reviewer, mode, dataset_sha)
+if st.session_state.get("active_identity") != identity:
+    st.session_state["active_identity"] = identity
     st.session_state["reveal_id"] = None
 
-selected = [r for r in order if r["chart_id"] not in decisions]
-revealed = st.session_state.get("reveal_id")
-if revealed and revealed in decisions and revealed in {r["chart_id"] for r in pool}:
-    active = row_by_id[revealed]
+ordered = stable_order(pool, mode)
+revealed_id = st.session_state.get("reveal_id")
+if revealed_id and revealed_id in {r["chart_id"] for r in pool} and (
+        revealed_id in completed if validation else revealed_id not in completed):
+    active = next(r for r in ordered if r["chart_id"] == revealed_id)
     showing_reveal = True
-elif selected:
-    active = selected[0]
-    showing_reveal = False
 else:
-    active = None
+    active = next((r for r in ordered if r["chart_id"] not in completed), None)
     showing_reveal = False
 
-st.progress(len(decisions) / len(pool), text=f"本模式已完成 {len(decisions)} / {len(pool)} 題")
-if active is not None:
-    chart_id = active["chart_id"]
-    st.subheader(f"匿名案例 {chart_id}")
+st.progress(len(completed) / max(len(pool), 1),
+            text=f"{'驗收' if validation else '學習'} {len(completed)}/{len(pool)} 題 · {source_name}")
+
+if active is None:
+    st.success("本模式的案例已全部完成。")
+else:
+    cid = active["chart_id"]
+    label = "複盤" if showing_reveal else "盲看"
+    st.markdown(
+        f'<div class="case-head"><span>匿名案例 {cid} · {label}</span>'
+        f'<span style="font-weight:400;color:#8a919d">{("決策驗收" if validation else "自由觀察")}</span></div>',
+        unsafe_allow_html=True,
+    )
+    st.image(images[(cid, "reveal" if showing_reveal else "blind")],
+             use_container_width=True)
     if not showing_reveal:
-        st.image(images[(chart_id, "blind")], use_container_width=True)
-        left, right = st.columns(2)
-        answer = None
-        with left:
-            if st.button("買入", type="primary", use_container_width=True):
-                answer = "BUY"
-        with right:
-            if st.button("不買", use_container_width=True):
-                answer = "SKIP"
-        if answer is not None:
-            with db() as conn:
-                conn.execute(
-                    "INSERT OR IGNORE INTO decisions VALUES(?,?,?,?,?,?,?,?)",
-                    (reviewer, dataset_sha, mode, chart_id, answer,
-                     int(is_success(active)), float(active["median_net_R_8mode"]),
-                     datetime.now(timezone.utc).isoformat()),
-                )
-            st.session_state["reveal_id"] = chart_id
-            st.rerun()
+        if validation:
+            a, b = st.columns(2, gap="small")
+            answer = None
+            with a:
+                if st.button("買入", type="primary", use_container_width=True):
+                    answer = "BUY"
+            with b:
+                if st.button("不買", use_container_width=True):
+                    answer = "SKIP"
+            if answer is not None:
+                with db() as conn:
+                    conn.execute(
+                        """INSERT OR IGNORE INTO decisions
+                           (reviewer,dataset_sha,mode,chart_id,choice,success,median_r,answered_utc)
+                           VALUES(?,?,?,?,?,?,?,?)""",
+                        (reviewer, dataset_sha, mode, cid, answer,
+                         int(is_success(active)), float(active["median_net_R_8mode"]),
+                         datetime.now(timezone.utc).isoformat()),
+                    )
+                st.session_state["reveal_id"] = cid
+                st.rerun()
+        else:
+            if st.button("揭露複盤圖", type="primary", use_container_width=True):
+                st.session_state["reveal_id"] = cid
+                st.rerun()
     else:
-        choice = decisions[chart_id][1]
-        label = "成功" if is_success(active) else "失敗"
-        st.info(f"你的決定：{'買入' if choice == 'BUY' else '不買'}｜歷史探索分類：{label}｜八出場模式淨 R 中位數：{float(active['median_net_R_8mode']):+.2f}R")
-        st.image(images[(chart_id, "reveal")], use_container_width=True)
-        st.caption(f"代碼：{active['code']}｜T 日：{active['T']}｜EXPLORATORY_ONLY；並非正式可實現交易績效。")
+        fixed_capital = 60000.0
+        fin = case_financials(active, fixed_capital)
+        known_pct = (f"{fin['pct']:+.2f}%" if fin["pct"] is not None else "待主線同步")
+        known_cash = (f"NT$ {fin['cash']:+,.0f}" if fin["cash"] is not None else "待主線同步")
+        choice_text = f"你的判斷：{'買入' if completed[cid][1]=='BUY' else '不買'} · " if validation else ""
+        st.markdown(
+            f'<div class="result-bar">{choice_text}研究分類：'
+            f'{"成功" if is_success(active) else "失敗"} · 八模式淨 R 中位數：'
+            f'{float(fin["r"]):+.2f}R · 淨報酬率：{known_pct} · '
+            f'固定 NT$60,000 損益：{known_cash}</div>',
+            unsafe_allow_html=True,
+        )
+        if fin["cash_kind"] and "估算" in fin["cash_kind"]:
+            st.caption(fin["cash_kind"])
+        st.caption(f"股票 {active['code']}／訊號日 {active['T']} · EXPLORATORY_ONLY；僅作案例教學。")
         if st.button("下一題", type="primary", use_container_width=True):
+            if not validation:
+                with db() as conn:
+                    conn.execute(
+                        """INSERT OR IGNORE INTO practice_views
+                        (reviewer,dataset_sha,mode,chart_id,viewed_utc)
+                        VALUES(?,?,?,?,?)""",
+                        (reviewer, dataset_sha, mode, cid,
+                         datetime.now(timezone.utc).isoformat()),
+                    )
             st.session_state["reveal_id"] = None
             st.rerun()
-else:
-    st.success("這一模式的案例已全部完成。")
 
-st.divider()
-st.subheader("決策統計（只以買入為主要績效分母）")
-buys = [r for r in completed if r[1] == "BUY"]
-wins = sum(r[2] == 1 for r in buys)
-c1, c2, c3, c4 = st.columns(4)
-c1.metric("選擇買入", len(buys))
-c2.metric("買入成功率", f"{wins/len(buys):.1%}" if buys else "樣本不足")
-c3.metric("買入比例", f"{len(buys)/len(completed):.1%}" if completed else "樣本不足")
-c4.metric("買入案例八模式中位 R 均值", f"{sum(r[3] for r in buys)/len(buys):+.2f}R" if buys else "樣本不足")
-st.caption("買入成功率＝買入且屬成功組／全部選擇買入；中位 R 均值是案例摘要，並非單一策略或投資組合回報。")
-st.caption("資料只存本機 SQLite，不會寫入主線、LINE 或交易系統。重新整理後可使用相同學員代號繼續。")
+if validation:
+    buys = [r for r in records if r[1] == "BUY"]
+    wins = sum(r[2] == 1 for r in buys)
+    win_rate = f"{wins/len(buys):.1%}" if buys else "樣本不足"
+    buy_rate = f"{len(buys)/len(records):.1%}" if records else "樣本不足"
+    avg_r = f"{sum(r[3] for r in buys)/len(buys):+.2f}R" if buys else "樣本不足"
+    st.markdown(
+        '<div class="metric-grid">'
+        f'<div class="metric-cell"><div class="key">已選買入</div><div class="val">{len(buys)}</div></div>'
+        f'<div class="metric-cell"><div class="key">買入成功率</div><div class="val">{win_rate}</div></div>'
+        f'<div class="metric-cell"><div class="key">買入比例</div><div class="val">{buy_rate}</div></div>'
+        f'<div class="metric-cell"><div class="key">八模式 R 中位數平均</div><div class="val">{avg_r}</div></div>'
+        '</div>', unsafe_allow_html=True,
+    )
+    st.caption("MVP 驗收僅 4 題，為介面測試，非樣本外績效。未來需預先固定出場策略、使用驗收獨立題庫計算淨報酬率與固定本金損益。")
+else:
+    st.caption("訓練階段不要求買賣判斷，也不計算決策成功率。進階組混合所有「訓練案例」，不使用驗收保留集。")
