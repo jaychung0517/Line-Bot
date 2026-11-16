@@ -31,6 +31,8 @@ def load_gallery(blob):
         manifest = json.loads(arc.read(MANIFEST))
         if manifest.get("schema") != EXPECTED_SCHEMA:
             raise ValueError("案例資料集版本不符；目前只支援 2026-11-16 的 16 案例")
+        if sha256(arc.read(INDEX)) != manifest["files"].get(INDEX):
+            raise ValueError("私人結果索引 SHA256 不符")
         reader = csv.DictReader(io.StringIO(arc.read(INDEX).decode("utf-8-sig")))
         rows = list(reader)
         if len(rows) != 16 or len(set(r["chart_id"] for r in rows)) != 16:
