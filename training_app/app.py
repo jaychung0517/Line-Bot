@@ -124,9 +124,11 @@ if zip_bytes is None:
         zip_bytes = local_zip.read_bytes()
         source_name = "本機私人圖庫"
     else:
-        with st.expander("匯入 16 案例 ZIP（試用版）", expanded=True):
+        already_uploaded = st.session_state.get("case_upload") is not None
+        with st.expander("案例來源（已匯入可收合）" if already_uploaded else "匯入 16 案例 ZIP",
+                         expanded=not already_uploaded):
             upload = st.file_uploader("選擇私人圖庫 ZIP", type=["zip"],
-                                      label_visibility="collapsed")
+                                      key="case_upload", label_visibility="collapsed")
         if upload is not None:
             zip_bytes = upload.getvalue()
             source_name = "本次匯入"
@@ -216,7 +218,13 @@ else:
                 st.session_state["reveal_id"] = cid
                 st.rerun()
     else:
-        fixed_capital = 60000.0
+        try:
+            fixed_capital = float(secret("TRAINER_FIXED_CAPITAL_TWD", "60000"))
+        except (ValueError, TypeError):
+            fixed_capital = 60000.0
+        if not 0 < fixed_capital <= 100000000:
+            st.error("固定模擬投入金額設定不正確")
+            st.stop()
         fin = case_financials(active, fixed_capital)
         known_pct = (f"{fin['pct']:+.2f}%" if fin["pct"] is not None else "待主線同步")
         known_cash = (f"NT$ {fin['cash']:+,.0f}" if fin["cash"] is not None else "待主線同步")
@@ -225,7 +233,7 @@ else:
             f'<div class="result-bar">{choice_text}研究分類：'
             f'{"成功" if is_success(active) else "失敗"} · 八模式淨 R 中位數：'
             f'{float(fin["r"]):+.2f}R · 淨報酬率：{known_pct} · '
-            f'固定 NT$60,000 損益：{known_cash}</div>',
+            f'固定 NT${fixed_capital:,.0f} 損益：{known_cash}</div>',
             unsafe_allow_html=True,
         )
         if fin["cash_kind"] and "估算" in fin["cash_kind"]:
