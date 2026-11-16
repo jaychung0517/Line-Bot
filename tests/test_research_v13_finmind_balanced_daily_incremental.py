@@ -121,3 +121,32 @@ def test_prior_checkpoint_wrong_schema_and_source_identity_blocked(tmp_path):
         m.collect(tmp_path/"out","1006",previous=prior,
                   now=datetime(2026,11,16,12,tzinfo=timezone.utc),
                   token="test-secret",quota_reader=safe_quota,getter=raw_quote,sleeper=lambda _:None)
+
+def test_index_cannot_outrun_backlogged_stocks_by_more_than_two_sessions(tmp_path):
+    stock,spot=baselines(tmp_path)
+    qa=m.collect(tmp_path/"out","1007",stock_base=stock,spot_base=spot,
+                 now=datetime(2026,11,23,12,tzinfo=timezone.utc),
+                 max_calls=7,token="test-secret",quota_reader=safe_quota,
+                 getter=raw_quote,sleeper=lambda _:None)
+    assert qa["candidate_weekdays_after_baseline"]>=6
+    assert qa["spot_1330_candidate_days"]==2
+    assert qa["stock_code_source_replies"]==5
+    assert qa["source_requests_by_type"]=={"spot":2,"stock":5}
+    assert qa["market_sessions_ahead_of_stock"]==2
+    assert qa["market_lead_limit"]==2
+    assert not qa["source_date_alignment_complete"]
+    assert m.verify(tmp_path/"out")["spot_1330_candidate_days"]==2
+
+
+def test_70_request_buffer_halts_before_overusing_shared_free_account(tmp_path):
+    stock,spot=baselines(tmp_path)
+    def used(token):
+        return {"user_count":530,"api_request_limit":600}
+    def fail(*args):
+        raise AssertionError("Quota guard must prevent any provider source GET")
+    qa=m.collect(tmp_path/"out","1008",stock_base=stock,spot_base=spot,
+                 now=datetime(2026,11,16,12,tzinfo=timezone.utc),
+                 max_calls=8,token="test-secret",quota_reader=used,
+                 getter=fail,sleeper=lambda _:None)
+    assert qa["new_source_requests"]==0
+    assert qa["stop_reason"]=="SHARED_TOKEN_QUOTA_RESERVED_STOP"
