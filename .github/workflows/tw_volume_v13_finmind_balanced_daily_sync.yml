@@ -91,6 +91,50 @@ jobs:
         run: |
           python -m research_backtest.v13_finmind_balanced_daily_incremental \
             --out private_balanced_source --verify
+      - name: Publish actual source request and same-session stock/spot progress
+        if: always()
+        run: |
+          python - <<'PY'
+          import json, os
+          from pathlib import Path
+          p=Path("private_balanced_source/qa/progress.json")
+          dst=os.environ.get("GITHUB_STEP_SUMMARY")
+          if not dst:
+              raise RuntimeError("GitHub Actions step summary path absent")
+          with open(dst,"a",encoding="utf-8") as f:
+              f.write("## V1.3 個股與加權價格指數來源增量進度（非正式驗收）\n\n")
+              if not p.exists():
+                  f.write("本批未產生可驗證來源 QA；查看失敗步驟，不得沿用上次百分比。\n")
+              else:
+                  d=json.loads(p.read_bytes())
+                  def meter(n,total):
+                      if total<=0:
+                          return "進度未知：無已驗證分母"
+                      k=max(0,min(20,int(n*20/total)))
+                      return "▓"*k+"░"*(20-k)+f" {n:,}/{total:,} ({n*100/total:.1f}%)"
+                  codes=int(d.get("target_code_count",0))
+                  market=int(d.get("spot_1330_candidate_days",0))
+                  stock_replies=int(d.get("stock_code_source_replies",0))
+                  # 這個分母僅是已取得同日大盤候選值 × 舊股票 roster；
+                  # 不是已驗收全市場普通股 PIT 的完備股票日資料。
+                  stock_target=codes*market
+                  f.write(f"**加權指數新日期來源**：{meter(market,int(d.get('candidate_weekdays_after_baseline',0)))}\n\n")
+                  f.write(f"**個股來源回應**：{meter(stock_replies,stock_target)}\n\n")
+                  f.write(f"- 本批新 FinMind GET：{d.get('new_source_requests','未知')}；"
+                          f"個股 {d.get('source_requests_by_type',{}).get('stock','未知')}、"
+                          f"大盤 {d.get('source_requests_by_type',{}).get('spot','未知')}\n")
+                  f.write(f"- 已收到完整 roster 回應的交易日："
+                          f"{d.get('stock_source_fully_attempted_days','未知')}；"
+                          f"大盤領先個股：{d.get('market_sessions_ahead_of_stock','未知')} 交易日"
+                          f"（上限 {d.get('market_lead_limit','未知')}）\n")
+                  f.write(f"- 未完成對齊市場日：{len(d.get('unpaired_market_days',[]))}；"
+                          f"來源待查市場日：{len(d.get('index_unknown_dates',[]))}\n")
+                  f.write(f"- 本批停止原因：\`{d.get('stop_reason','未知')}\`；"
+                          f"共用 token 用量檢查次數：{d.get('quota_checks','未知')}\n")
+                  f.write("- **歷史 1,262/1,262 天是 FinMind 原始來源候選覆蓋，"
+                          "不是全部 TWSE 官方收盤驗收；正式 M0～M3×E0～E4 一律另依來源驗收 gate。**\n")
+                  f.write("- 個股來源回應可為空，僅表示 API 有回覆，不等於每日普通股 PIT／實際成交有效。\n")
+          PY
       - name: Preserve original stock and index JSON privately (14-day fallback)
         if: always()
         uses: actions/upload-artifact@v4
