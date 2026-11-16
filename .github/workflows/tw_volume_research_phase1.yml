@@ -51,7 +51,7 @@ jobs:
         with:
           python-version: '3.11'
       - name: Install test requirement
-        run: python -m pip install pytest
+        run: python -m pip install pytest 'pandas>=2,<3'
       - name: Run offline regression suite
         run: python -m pytest -q tests/test_research_*.py
 
