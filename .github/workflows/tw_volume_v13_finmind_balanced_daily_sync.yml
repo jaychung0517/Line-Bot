@@ -51,6 +51,24 @@ jobs:
             gh api "repos/$GITHUB_REPOSITORY/actions/artifacts/$latest/zip" > previous_balanced_state.zip
             test -s previous_balanced_state.zip
             echo "Verified immutable own-namespace incremental state is available"
+            reviews="$(python - <<'PY'
+          from pathlib import Path
+          from research_backtest.v13_finmind_balanced_daily_incremental import load_state, prior_stock_reviews
+          state = load_state(Path('previous_balanced_state.zip'), None, None)
+          for run in sorted({info['archive_run_id'] for _, _, info in prior_stock_reviews(state)}):
+              print(run)
+          PY
+            )"
+            mkdir -p review_originals
+            for run in $reviews; do
+              artifact="$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$run/artifacts?per_page=100" \
+                --jq "[.artifacts[] | select(.expired == false and .name == \"tw-v13-finmind-free-balanced-daily-originals-$run\")] | first | .id // empty")"
+              if [[ -z "$artifact" ]]; then
+                echo "STOP: original archive for stock review run $run is unavailable"
+                exit 1
+              fi
+              gh api "repos/$GITHUB_REPOSITORY/actions/artifacts/$artifact/zip" > "review_originals/$run.zip"
+            done
           else
             # NEVER silently restart an expired incremental checkpoint and
             # re-download weeks of sources! A previous run requires recovery
@@ -81,7 +99,7 @@ jobs:
           fi
           args=""
           if [[ -s previous_balanced_state.zip ]]; then
-            args="--previous-state-zip previous_balanced_state.zip"
+            args="--previous-state-zip previous_balanced_state.zip --review-originals-dir review_originals"
           else
             args="--stock-baseline-zip verified_stock_2023_2026_state.zip --spot-baseline-zip verified_spot_2021_2026_state.zip"
           fi
@@ -120,6 +138,7 @@ jobs:
                   stock_target=codes*market
                   f.write(f"**加權指數新日期來源**：{meter(market,int(d.get('candidate_weekdays_after_baseline',0)))}\n\n")
                   f.write(f"**個股來源回應**：{meter(stock_replies,stock_target)}\n\n")
+                  f.write(f"- 有成交活動但無可用 OHLC 的回應：{d.get('stock_unpriced_source_replies','未知')}\n")
                   f.write(f"- 本批新 FinMind GET：{d.get('new_source_requests','未知')}；"
                           f"個股 {d.get('source_requests_by_type',{}).get('stock','未知')}、"
                           f"大盤 {d.get('source_requests_by_type',{}).get('spot','未知')}\n")

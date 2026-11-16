@@ -33,6 +33,7 @@ STOCK_SOURCE = "TaiwanStockPrice"
 SPOT_SOURCE = "TaiwanVariousIndicators5Seconds"
 STOCK_ID = re.compile(r"^[0-9]{4}$")
 SHA = re.compile(r"^[a-f0-9]{64}$")
+UNPRICED_STOCK_REPLY = "SOURCE_UNPRICED_ACTIVITY_REQUIRES_PIT_REVIEW"
 
 
 def canon(x):
@@ -129,9 +130,44 @@ def stock_parse(raw:bytes,code:str,day:str):
     nums=[float(str(x[k]).replace(",","")) for k in keys[2:]]
     o,h,l,c,v,m=nums
     import math
-    if not all(math.isfinite(n) for n in nums) or min(o,h,l,c)<=0 or h<max(o,l,c) or l>min(o,c) or v<0 or m<0:
+    if not all(math.isfinite(n) for n in nums):
+        raise ValueError("Non-finite stock source OHLCV")
+    if o == h == l == c == 0 and v > 0 and m > 0:
+        return {"raw_sha256": digest(raw), "rows": 1, "status": UNPRICED_STOCK_REPLY}
+    if min(o,h,l,c)<=0 or h<max(o,l,c) or l>min(o,c) or v<0 or m<0:
         raise ValueError("Invalid stock source OHLCV")
     return {"raw_sha256":digest(raw),"rows":1,"status":"OHLCV_SOURCE_CANDIDATE_NOT_PIT_VERIFIED"}
+
+
+def prior_stock_reviews(state):
+    for day, day_state in state["stock_days"].items():
+        for code, info in day_state.get("review", {}).items():
+            run_id = info.get("archive_run_id", "")
+            if (date.fromisoformat(day).isoformat() != day or not STOCK_ID.fullmatch(code)
+                    or not re.fullmatch(r"[0-9]+", run_id)
+                    or not SHA.fullmatch(info.get("raw_sha256", ""))):
+                raise ValueError("Invalid previous stock review provenance")
+            yield day, code, info
+
+
+def reconcile_unpriced_stock_replies(state, originals_dir):
+    for day, code, info in list(prior_stock_reviews(state)):
+        if originals_dir is None:
+            raise ValueError("Unresolved prior stock source review; original archive required")
+        run_id = info["archive_run_id"]
+        with zipfile.ZipFile(originals_dir / f"{run_id}.zip") as archive:
+            member = archive.getinfo(f"raw/stock/{day}/{code}.json")
+            if member.file_size > MAX_RAW_BYTES:
+                raise ValueError("Oversized previous reviewed stock reply")
+            raw = archive.read(member)
+        if digest(raw) != info["raw_sha256"]:
+            raise ValueError("Previous reviewed stock reply SHA mismatch")
+        reply = stock_parse(raw, code, day)
+        if reply["status"] != UNPRICED_STOCK_REPLY:
+            raise ValueError("Unresolved prior stock source review; no silent skip")
+        day_state = state["stock_days"][day]
+        day_state["completed"][code] = {**reply, "archive_run_id": run_id}
+        del day_state["review"][code]
 
 
 def url(dataset:str,day:str,code:str|None=None):
@@ -195,13 +231,13 @@ def capped_market_requests(state,days,now,*,max_lead_days=2):
 
 def collect(out:Path,run_id:str,previous:Path|None=None,stock_base:Path|None=None,
             spot_base:Path|None=None,*,now:datetime|None=None,token:str|None=None,
-            quota_reader=None,getter=None,sleeper=_time.sleep,max_calls:int=MAX_SOURCE_GETS):
+            quota_reader=None,getter=None,sleeper=_time.sleep,max_calls:int=MAX_SOURCE_GETS,
+            review_originals_dir: Path | None = None):
     if not run_id or out.exists() or not 0<=max_calls<=MAX_SOURCE_GETS:
         raise ValueError("Invalid run or overwrite/budget attempt")
     now=now or datetime.now(timezone.utc)
     state=load_state(previous,stock_base,spot_base)
-    if any(v.get("review") for v in state["stock_days"].values()):
-        raise ValueError("Unresolved prior stock source review; no silent skip")
+    reconcile_unpriced_stock_replies(state, review_originals_dir)
     token=token if token is not None else os.getenv("FINMIND_API_TOKEN","")
     get=getter or http_get
     meter=quota_reader or spotbase.get_quota_usage
@@ -303,6 +339,11 @@ def collect(out:Path,run_id:str,previous:Path|None=None,stock_base:Path|None=Non
                                             "raw_sha256":digest(raw),"reason":"SOURCE_NOT_FULL_1330_CANDIDATE"}
     market_count=len([d for d in days if d in state["spot"]])
     stock_done=sum(len(v["completed"]) for v in state["stock_days"].values())
+    stock_unpriced = sum(
+        reply["status"] == UNPRICED_STOCK_REPLY
+        for day_state in state["stock_days"].values()
+        for reply in day_state["completed"].values()
+    )
     stock_full=[d for d in days if d in state["stock_days"] and
                 not state["stock_days"][d]["review"] and
                 len(state["stock_days"][d]["completed"])==len(state["codes"])]
@@ -311,6 +352,7 @@ def collect(out:Path,run_id:str,previous:Path|None=None,stock_base:Path|None=Non
         "candidate_weekdays_after_baseline":len(days),
         "spot_1330_candidate_days":market_count,"stock_source_fully_attempted_days":len(stock_full),
         "stock_source_fully_attempted_dates":stock_full,"stock_code_source_replies":stock_done,
+        "stock_unpriced_source_replies":stock_unpriced,
         "target_code_count":len(state["codes"]),"unpaired_market_days":sorted(set(state["spot"])-set(stock_full)),
         "market_sessions_ahead_of_stock":max(0,market_count-len(stock_full)),
         "market_lead_limit":2,
@@ -354,7 +396,9 @@ def verify(out:Path):
         elif item["dataset"]==STOCK_SOURCE:
             day=item["day"];code=item["code"]
             if code in state["stock_days"].get(day,{}).get("completed",{}) and state["stock_days"][day]["completed"][code]["archive_run_id"]==qa["run_id"]:
-                if stock_parse(raw,code,day)["raw_sha256"]!=item["sha256"]:
+                replay = stock_parse(raw, code, day)
+                saved = state["stock_days"][day]["completed"][code]
+                if any(replay[k] != saved.get(k) for k in ("raw_sha256", "rows", "status")):
                     raise ValueError("Stock source mismatch")
         else:raise ValueError("Unexpected source dataset")
     assert qa["formal_E0_E4_market_filter_allowed"] is False
@@ -367,6 +411,7 @@ def main():
     p.add_argument("--run-id",required=False,default="")
     p.add_argument("--previous-state-zip",type=Path)
     p.add_argument("--stock-baseline-zip",type=Path)
+    p.add_argument("--review-originals-dir", type=Path)
     p.add_argument("--spot-baseline-zip",type=Path)
     p.add_argument("--max-calls",type=int,default=MAX_SOURCE_GETS)
     p.add_argument("--verify",action="store_true")
@@ -374,5 +419,6 @@ def main():
     if a.verify:
         print(json.dumps(verify(a.out),ensure_ascii=False));return
     print(json.dumps(collect(a.out,a.run_id,a.previous_state_zip,a.stock_baseline_zip,
-        a.spot_baseline_zip,max_calls=a.max_calls),ensure_ascii=False))
+        a.spot_baseline_zip,max_calls=a.max_calls,
+        review_originals_dir=a.review_originals_dir),ensure_ascii=False))
 if __name__=="__main__": main()
