@@ -7,7 +7,7 @@ import unittest
 import zipfile
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
-from logic import EXPECTED_SCHEMA, load_gallery, pools, sha256
+from logic import EXPECTED_SCHEMA, case_financials, load_gallery, pools, sha256
 
 
 class GalleryTests(unittest.TestCase):
@@ -47,6 +47,47 @@ class GalleryTests(unittest.TestCase):
         self.assertEqual((len(rows),len(images)),(16,32))
         self.assertEqual((len(train_ids),len(holdout_ids)),(12,4))
         self.assertFalse(train_ids & holdout_ids)
+
+    def test_four_modes_and_separate_training(self):
+        rows, _, _ = load_gallery(self.make_zip())
+        groups = pools(rows)
+        self.assertEqual(list(groups), [
+            "第一階段｜成功組", "第二階段｜失敗組",
+            "第三階段｜進階組", "實戰驗收｜匿名混合"
+        ])
+        self.assertEqual([len(groups[name]) for name in groups], [6, 6, 12, 4])
+        self.assertTrue(all(r["market_group"].startswith("SUCCESS") for r in groups["第一階段｜成功組"]))
+        self.assertTrue(all(r["market_group"].startswith("FAILURE") for r in groups["第二階段｜失敗組"]))
+        self.assertFalse({r["chart_id"] for r in groups["第三階段｜進階組"]} &
+                         {r["chart_id"] for r in groups["實戰驗收｜匿名混合"]})
+
+    def test_optional_percent_and_cash_without_r_invention(self):
+        row = {"median_net_R_8mode": "2.5"}
+        empty = case_financials(row, 60000)
+        self.assertEqual(empty["r"], 2.5)
+        self.assertIsNone(empty["pct"])
+        self.assertIsNone(empty["cash"])
+        row["net_return_pct"] = "4.25"
+        inferred = case_financials(row, 60000)
+        self.assertEqual(inferred["cash"], 2550)
+        self.assertIn("估算", inferred["cash_kind"])
+        row.update({"fixed_investment_net_pnl_twd": "2420", "fixed_investment_twd": "60000"})
+        official = case_financials(row, 60000)
+        self.assertEqual(official["cash"], 2420)
+        self.assertIn("研究來源", official["cash_kind"])
+
+    def test_corrupted_spoiler_index_rejected(self):
+        original = self.make_zip()
+        src = zipfile.ZipFile(io.BytesIO(original))
+        changed = io.BytesIO()
+        with zipfile.ZipFile(changed, "w") as dst:
+            for name in src.namelist():
+                data = src.read(name)
+                if name.endswith("chart_index_PRIVATE_spoiler.csv"):
+                    data = data.replace(b"SUCCESS_8MODE_GE2R", b"FAILURE_8MODE_LT0R", 1)
+                dst.writestr(name, data)
+        with self.assertRaisesRegex(ValueError, "索引 SHA256"):
+            load_gallery(changed.getvalue())
 
     def test_tampered_image_rejected(self):
         with self.assertRaisesRegex(ValueError,'SHA256'):
