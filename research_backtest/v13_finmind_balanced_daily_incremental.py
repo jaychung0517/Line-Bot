@@ -176,6 +176,23 @@ def ready_index_dates(state,days:list[str],now:datetime):
     return eligible
 
 
+def capped_market_requests(state,days,now,*,max_lead_days=2):
+    """Keep the post-baseline spot source at most two sessions ahead of stock.
+
+    A session with an empty stock response is still only a source-attempted
+    candidate, NOT a validated full-market issuer-day PIT denominator.
+    """
+    full=sum(
+        not v.get("review") and
+        v.get("roster_sha")==digest(canon(state["codes"])) and
+        len(v.get("completed",{}))==len(state["codes"])
+        for v in state["stock_days"].values()
+    )
+    market=len(state["spot"])
+    allowed=max(0,max_lead_days-max(0,market-full))
+    return ready_index_dates(state,days,now)[:allowed]
+
+
 def collect(out:Path,run_id:str,previous:Path|None=None,stock_base:Path|None=None,
             spot_base:Path|None=None,*,now:datetime|None=None,token:str|None=None,
             quota_reader=None,getter=None,sleeper=_time.sleep,max_calls:int=MAX_SOURCE_GETS):
@@ -226,7 +243,7 @@ def collect(out:Path,run_id:str,previous:Path|None=None,stock_base:Path|None=Non
         entries.append({"file":rel,"sha256":digest(raw),"dataset":dataset,"day":day,"code":code})
         return raw
     # Source date discovery first: one market day GET, then stock code batches.
-    missing=ready_index_dates(state,days,now)
+    missing=capped_market_requests(state,days,now)
     first_market_budget=min(len(missing),max_calls//2) if state["codes"] else max_calls
     for d in missing[:first_market_budget]:
         if calls>=max_calls:break
@@ -271,7 +288,7 @@ def collect(out:Path,run_id:str,previous:Path|None=None,stock_base:Path|None=Non
     if calls<max_calls and reason not in (
             "SHARED_TOKEN_QUOTA_RESERVED_STOP","SHARED_TOKEN_USAGE_UNAVAILABLE_STOP",
             "PROVIDER_OR_TRANSPORT_STOP_NO_RETRY","ROSTER_CHANGED_REQUIRES_REVIEW","STOCK_SOURCE_REVIEW_STOP"):
-        for d in ready_index_dates(state,days,now):
+        for d in capped_market_requests(state,days,now):
             if calls>=max_calls:break
             raw=one(SPOT_SOURCE,d)
             if raw is None:break
@@ -295,6 +312,8 @@ def collect(out:Path,run_id:str,previous:Path|None=None,stock_base:Path|None=Non
         "spot_1330_candidate_days":market_count,"stock_source_fully_attempted_days":len(stock_full),
         "stock_source_fully_attempted_dates":stock_full,"stock_code_source_replies":stock_done,
         "target_code_count":len(state["codes"]),"unpaired_market_days":sorted(set(state["spot"])-set(stock_full)),
+        "market_sessions_ahead_of_stock":max(0,market_count-len(stock_full)),
+        "market_lead_limit":2,
         "index_unknown_dates":sorted(state["index_pending"]),
         "new_source_requests":calls,"source_requests_by_type":{
             "spot":sum(x["dataset"]==SPOT_SOURCE for x in entries),
