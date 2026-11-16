@@ -1,0 +1,173 @@
+name: TW V1.3 FinMind Free Balanced Daily Stock and TAIEX Source Sync
+
+# SINGLE source writer for BOTH data streams, with ONE token-wide rolling quota
+# guard. Do not re-enable the completed historic stock/index collectors' cron.
+# Initial runs after 17:30 Asia/Taipei. Later UTC runs finish same TW market day.
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths:
+      - '.github/workflows/tw_volume_v13_finmind_balanced_daily_sync.yml'
+      - 'research_backtest/v13_finmind_balanced_daily_incremental.py'
+      - 'tests/test_research_v13_finmind_balanced_daily_incremental.py'
+  schedule:
+    - cron: '7 11,13,15,17,19 * * 1-6'
+
+permissions:
+  contents: read
+  actions: read
+
+concurrency:
+  group: v13-finmind-free-single-stock-index-incremental-writer
+  cancel-in-progress: false
+
+jobs:
+  source-balance:
+    runs-on: ubuntu-latest
+    timeout-minutes: 55
+    env:
+      GH_TOKEN: ${{ github.token }}
+      FINMIND_API_TOKEN: ${{ secrets.FINMIND_API_TOKEN }}
+      TW_VOLUME_GDRIVE_CLIENT_ID: ${{ secrets.TW_VOLUME_GDRIVE_CLIENT_ID }}
+      TW_VOLUME_GDRIVE_CLIENT_SECRET: ${{ secrets.TW_VOLUME_GDRIVE_CLIENT_SECRET }}
+      TW_VOLUME_GDRIVE_REFRESH_TOKEN: ${{ secrets.TW_VOLUME_GDRIVE_REFRESH_TOKEN }}
+      TW_VOLUME_GDRIVE_FOLDER_ID: ${{ vars.TW_VOLUME_GDRIVE_FOLDER_ID }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - name: No-network 50-50 source quota, daily calendar and state-replay tests
+        run: |
+          python -m pip install -q pytest
+          python -m pytest -q tests/test_research_v13_finmind_balanced_daily_incremental.py
+      - name: Restore original validated history and prior own-namespace incremental checkpoint
+        run: |
+          set -euo pipefail
+          latest="$(gh api "repos/$GITHUB_REPOSITORY/actions/artifacts?name=tw-v13-finmind-free-balanced-daily-cumulative-state&per_page=100" \
+            --jq '[.artifacts[] | select(.expired == false)] | sort_by(.created_at) | last | .id // empty')"
+          if [[ -n "$latest" ]]; then
+            gh api "repos/$GITHUB_REPOSITORY/actions/artifacts/$latest/zip" > previous_balanced_state.zip
+            test -s previous_balanced_state.zip
+            echo "Verified immutable own-namespace incremental state is available"
+          else
+            # NEVER silently restart an expired incremental checkpoint and
+            # re-download weeks of sources! A previous run requires recovery
+            # from the owner's permanent Drive archive first.
+            gh api "repos/$GITHUB_REPOSITORY/actions/workflows/tw_volume_v13_finmind_balanced_daily_sync.yml/runs?per_page=5" > older_daily_runs.json
+            older="$(jq --argjson self "$GITHUB_RUN_ID" '[.workflow_runs[] | select(.id != $self)] | length' older_daily_runs.json)"
+            if [[ "$older" != "0" ]]; then
+              echo "STOP: prior incremental checkpoint expired or unavailable; restore from private Drive, no duplicate downloads"
+              exit 1
+            fi
+            stock="$(gh api "repos/$GITHUB_REPOSITORY/actions/artifacts?name=tw-volume-private-finmind-free-year1-cumulative-state&per_page=100" \
+              --jq '[.artifacts[] | select(.expired == false)] | sort_by(.created_at) | last | .id // empty')"
+            spot="$(gh api "repos/$GITHUB_REPOSITORY/actions/artifacts?name=tw-v13-taiex-spot-private-cumulative-state&per_page=100" \
+              --jq '[.artifacts[] | select(.expired == false)] | sort_by(.created_at) | last | .id // empty')"
+            if [[ -z "$stock" || -z "$spot" ]]; then
+              echo "STOP: full 2026-11-13 historical stock/spot evidence no longer in GitHub artifact; restore owner-private state"
+              exit 1
+            fi
+            gh api "repos/$GITHUB_REPOSITORY/actions/artifacts/$stock/zip" > verified_stock_2023_2026_state.zip
+            gh api "repos/$GITHUB_REPOSITORY/actions/artifacts/$spot/zip" > verified_spot_2021_2026_state.zip
+          fi
+      - name: One serial 510-request max shared-token slot (balanced, no duplicate dates)
+        run: |
+          set -euo pipefail
+          if [[ -z "$FINMIND_API_TOKEN" ]]; then
+            echo "Missing connected Free token; never send anonymous mass requests"
+            exit 1
+          fi
+          args=""
+          if [[ -s previous_balanced_state.zip ]]; then
+            args="--previous-state-zip previous_balanced_state.zip"
+          else
+            args="--stock-baseline-zip verified_stock_2023_2026_state.zip --spot-baseline-zip verified_spot_2021_2026_state.zip"
+          fi
+          python -m research_backtest.v13_finmind_balanced_daily_incremental \
+            --out private_balanced_source --run-id "$GITHUB_RUN_ID" --max-calls 510 $args
+      - name: Original response SHA and same-session date replay (no API)
+        run: |
+          python -m research_backtest.v13_finmind_balanced_daily_incremental \
+            --out private_balanced_source --verify
+      - name: Preserve original stock and index JSON privately (14-day fallback)
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: tw-v13-finmind-free-balanced-daily-originals-${{ github.run_id }}
+          path: private_balanced_source/batch/
+          retention-days: 14
+          if-no-files-found: ignore
+      - name: Preserve self-namespaced resumable day/code state
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: tw-v13-finmind-free-balanced-daily-cumulative-state
+          path: private_balanced_source/state/
+          retention-days: 14
+          if-no-files-found: ignore
+      - name: Preserve T-day alignment and quota QA, never a formal market filter
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: tw-v13-finmind-free-balanced-daily-qa-${{ github.run_id }}
+          path: private_balanced_source/qa/
+          retention-days: 14
+          if-no-files-found: ignore
+      - name: Permanently preserve new original JSON/state/QA in owner-private Drive
+        if: success()
+        run: |
+          set -euo pipefail
+          if [[ -z "$TW_VOLUME_GDRIVE_CLIENT_ID" || -z "$TW_VOLUME_GDRIVE_CLIENT_SECRET" || -z "$TW_VOLUME_GDRIVE_REFRESH_TOKEN" || -z "$TW_VOLUME_GDRIVE_FOLDER_ID" ]]; then
+            echo "ERROR: private Drive cannot be verified; source remains 14-day GitHub artifact only"
+            exit 1
+          fi
+          count="$(python -c 'import json;print(json.load(open("private_balanced_source/qa/progress.json"))["new_source_requests"])')"
+          if (( count == 0 )); then
+            echo "No new source responses; no redundant Drive raw data upload"
+            exit 0
+          fi
+          python -m pip install -q google-api-python-client google-auth-httplib2 google-auth-oauthlib
+          for kind in batch state qa; do
+            for attempt in 1 2 3; do
+              if python -m research_backtest.drive_backup \
+                --source-dir "private_balanced_source/$kind" \
+                --folder-id "$TW_VOLUME_GDRIVE_FOLDER_ID" \
+                --filename "TW-V13-FinMindFree-BALANCED-$kind-$GITHUB_RUN_ID.zip" \
+                --run-id "$GITHUB_RUN_ID"; then
+                  break
+              fi
+              if (( attempt == 3 )); then
+                echo "Private Drive backup failed; GH artifact recovery required"
+                exit 1
+              fi
+              sleep 30
+            done
+          done
+  independent-source-replay:
+    needs: source-balance
+    if: success()
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - uses: actions/download-artifact@v4
+        with:
+          name: tw-v13-finmind-free-balanced-daily-originals-${{ github.run_id }}
+          path: independent/batch
+      - uses: actions/download-artifact@v4
+        with:
+          name: tw-v13-finmind-free-balanced-daily-cumulative-state
+          path: independent/state
+      - uses: actions/download-artifact@v4
+        with:
+          name: tw-v13-finmind-free-balanced-daily-qa-${{ github.run_id }}
+          path: independent/qa
+      - name: Repeat JSON and checkpoint SHA replay, no FinMind requests
+        run: |
+          python -m research_backtest.v13_finmind_balanced_daily_incremental \
+            --out independent --verify
