@@ -98,3 +98,9 @@ V1.2 介面已完成使用者桌機驗收，正式上線的網站可供桌機、
 ### 驗收
 
 同一學員代號於桌機答一題 → iPhone 檢查進度 → iPad 繼續 → 重新啟動雲端 App 再驗證進度仍存在。實際網頁必須是 Private，未授權者不能瀏覽歷史圖片或結果；訓練與實戰驗收繼續隔離。
+
+## Google OAuth 無服務帳號金鑰方案
+
+若 GCP 組織政策禁止產生服務帳號 JSON 金鑰，可改用 Google OAuth Desktop app 的個人離線授權。請詳閱 [Google Drive OAuth 操作教學](DRIVE_OAUTH_SETUP_ZH.md)；先於本機安全取得 Refresh Token，然後將 Client ID、Client Secret、Refresh Token 存入私人 Streamlit Secrets。授權程式只讀取指定 16 案例 ZIP、不修改主線或 Supabase。
+
+注意：External / Testing 授權的 Refresh Token 可能在 7 天後失效，屆時要重新授權；不能把 OAuth Desktop JSON 或 Token 存在 GitHub。

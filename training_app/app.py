@@ -27,9 +27,9 @@ def parse_gallery(blob):
 
 
 @st.cache_data(show_spinner=False, ttl=3600)
-def load_drive_cases(folder_id, service_account):
+def load_drive_cases(folder_id, service_account, oauth_user):
     from drive_source import fetch_pilot_zip
-    return fetch_pilot_zip(folder_id, service_account)
+    return fetch_pilot_zip(folder_id, service_account=service_account, oauth_user=oauth_user)
 
 
 def secret(name, default=""):
@@ -101,16 +101,30 @@ if not 0 < fixed_capital <= 100000000:
     st.error("固定模擬投入金額設定不正確")
     st.stop()
 
-folder_id = secret("TRAINER_DRIVE_FOLDER_ID")
+folder_id = str(secret("TRAINER_DRIVE_FOLDER_ID", "")).strip()
 service_account = secret("TRAINER_DRIVE_SERVICE_ACCOUNT_JSON")
+oauth_user = {
+    "client_id": str(secret("TRAINER_DRIVE_OAUTH_CLIENT_ID", "")).strip(),
+    "client_secret": str(secret("TRAINER_DRIVE_OAUTH_CLIENT_SECRET", "")).strip(),
+    "refresh_token": str(secret("TRAINER_DRIVE_OAUTH_REFRESH_TOKEN", "")).strip(),
+}
+oauth_configured = all(oauth_user.values())
+oauth_partial = any(oauth_user.values()) and not oauth_configured
 zip_bytes = None
 source_name = ""
-if folder_id and service_account:
+if oauth_partial:
+    st.error("Google Drive OAuth Secrets 尚未填齊 Client ID、Client Secret 與 Refresh Token。")
+    st.stop()
+if folder_id and (oauth_configured or service_account):
     try:
-        zip_bytes = load_drive_cases(str(folder_id), service_account)
-        source_name = "私人 Google Drive（唯讀，快取一小時）"
+        zip_bytes = load_drive_cases(
+            folder_id,
+            None if oauth_configured else service_account,
+            oauth_user if oauth_configured else None,
+        )
+        source_name = "私人 Google Drive（OAuth 唯讀，快取一小時）" if oauth_configured else "私人 Google Drive（服務帳號唯讀）"
     except Exception:
-        st.warning("Google Drive 無法讀取：請確認憑證、資料夾共用權限與案例 ZIP；可先用手動匯入備援。")
+        st.warning("Google Drive 自動讀取失敗：請確認 OAuth 授權期限、Drive API、圖庫權限和指定 ZIP。可先手動匯入。")
 
 if zip_bytes is None:
     local_zip = Path(os.environ.get("TRAINER_CASE_ZIP", str(BASE / "data" / "cases16.zip")))

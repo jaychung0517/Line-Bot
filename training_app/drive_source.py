@@ -26,17 +26,45 @@ def parse_service_account(value):
     return info
 
 
-def fetch_pilot_zip(folder_id, service_account):
+def oauth_user_credentials(details):
+    """Short-lived access tokens are refreshed using the user's offline grant.
+
+    The long-lived refresh token must only be supplied from private cloud
+    Secrets, never GitHub code, downloaded case ZIPs or logs.
+    """
+    if not isinstance(details, Mapping):
+        raise ValueError("個人 OAuth 憑證設定格式不正確")
+    keys = ("client_id", "client_secret", "refresh_token")
+    if any(not isinstance(details.get(k), str) or not details.get(k).strip() for k in keys):
+        raise ValueError("Google OAuth 缺少 Client ID、Client Secret 或 Refresh Token")
+    from google.oauth2.credentials import Credentials
+    return Credentials(
+        token=None,
+        refresh_token=details["refresh_token"],
+        token_uri="https://oauth2.googleapis.com/token",
+        client_id=details["client_id"],
+        client_secret=details["client_secret"],
+        scopes=READONLY_SCOPE,
+    )
+
+
+def fetch_pilot_zip(folder_id, service_account=None, oauth_user=None):
+    """Read one immutable, expected-name 16-case ZIP; no writes to Drive."""
     if not isinstance(folder_id, str) or not re.fullmatch(r"[A-Za-z0-9_-]{10,}", folder_id):
         raise ValueError("Google Drive 資料夾 ID 不正確")
-    # Lazy imports: local ZIP training still runs when Drive has not been set up.
-    from google.oauth2 import service_account as google_sa
     from googleapiclient.discovery import build
     from googleapiclient.http import MediaIoBaseDownload
 
-    creds = google_sa.Credentials.from_service_account_info(
-        parse_service_account(service_account), scopes=READONLY_SCOPE
-    )
+    if oauth_user is not None:
+        creds = oauth_user_credentials(oauth_user)
+    elif service_account is not None:
+        from google.oauth2 import service_account as google_sa
+        creds = google_sa.Credentials.from_service_account_info(
+            parse_service_account(service_account), scopes=READONLY_SCOPE
+        )
+    else:
+        raise ValueError("尚未提供 Google Drive 授權方式")
+
     api = build("drive", "v3", credentials=creds, cache_discovery=False)
     q = f"'{folder_id}' in parents and trashed = false and name = '{PILOT_NAME}'"
     response = api.files().list(
