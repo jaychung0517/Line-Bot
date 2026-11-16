@@ -154,8 +154,9 @@ except Exception as exc:
 all_pools = pools(rows)
 pool = all_pools[mode]
 validation = mode.startswith("實戰驗收")
+scored_mode = validation or mode.startswith("第三階段")
 with db() as conn:
-    if validation:
+    if scored_mode:
         records = conn.execute(
             """SELECT chart_id, choice, success, median_r FROM decisions
             WHERE reviewer=? AND dataset_sha=? AND mode=?""",
@@ -177,7 +178,7 @@ if st.session_state.get("active_identity") != identity:
 ordered = stable_order(pool, mode)
 revealed_id = st.session_state.get("reveal_id")
 if revealed_id and revealed_id in {r["chart_id"] for r in pool} and (
-        revealed_id in completed if validation else revealed_id not in completed):
+        revealed_id in completed if scored_mode else revealed_id not in completed):
     active = next(r for r in ordered if r["chart_id"] == revealed_id)
     showing_reveal = True
 else:
@@ -185,7 +186,7 @@ else:
     showing_reveal = False
 
 st.progress(len(completed) / max(len(pool), 1),
-            text=f"{'驗收' if validation else '學習'} {len(completed)}/{len(pool)} 題 · {source_name}")
+            text=f"{'驗收' if validation else '進階練習' if scored_mode else '學習'} {len(completed)}/{len(pool)} 題 · {source_name}")
 
 if active is None:
     st.success("本模式的案例已全部完成。")
@@ -194,13 +195,13 @@ else:
     label = "複盤" if showing_reveal else "盲看"
     st.markdown(
         f'<div class="case-head"><span>匿名案例 {cid} · {label}</span>'
-        f'<span style="font-weight:400;color:#8a919d">{("決策驗收" if validation else "自由觀察")}</span></div>',
+        f'<span style="font-weight:400;color:#8a919d">{("決策驗收" if validation else "進階決策練習" if scored_mode else "自由觀察")}</span></div>',
         unsafe_allow_html=True,
     )
     st.image(images[(cid, "reveal" if showing_reveal else "blind")],
              use_container_width=True)
     if not showing_reveal:
-        if validation:
+        if scored_mode:
             a, b = st.columns(2, gap="small")
             answer = None
             with a:
@@ -229,7 +230,7 @@ else:
         fin = case_financials(active, fixed_capital)
         known_pct = (f"{fin['pct']:+.2f}%" if fin["pct"] is not None else "待主線同步")
         known_cash = (f"NT$ {fin['cash']:+,.0f}" if fin["cash"] is not None else "待主線同步")
-        choice_text = f"你的判斷：{'買入' if completed[cid][1]=='BUY' else '不買'} · " if validation else ""
+        choice_text = f"你的判斷：{'買入' if completed[cid][1]=='BUY' else '不買'} · " if scored_mode else ""
         st.markdown(
             f'<div class="result-bar">{choice_text}研究分類：'
             f'{"成功" if is_success(active) else "失敗"} · 八模式淨 R 中位數：'
@@ -241,7 +242,7 @@ else:
             st.caption(fin["cash_kind"])
         st.caption(f"股票 {active['code']}／訊號日 {active['T']} · EXPLORATORY_ONLY；僅作案例教學。")
         if st.button("下一題", type="primary", use_container_width=True):
-            if not validation:
+            if not scored_mode:
                 with db() as conn:
                     conn.execute(
                         """INSERT OR IGNORE INTO practice_views
@@ -253,7 +254,7 @@ else:
             st.session_state["reveal_id"] = None
             st.rerun()
 
-if validation:
+if scored_mode:
     buys = [r for r in records if r[1] == "BUY"]
     wins = sum(r[2] == 1 for r in buys)
     win_rate = f"{wins/len(buys):.1%}" if buys else "樣本不足"
@@ -280,6 +281,6 @@ if validation:
         f'<div class="metric-cell"><div class="key">買入固定本金損益合計</div><div class="val">{cash_total}</div></div>'
         '</div>', unsafe_allow_html=True,
     )
-    st.caption(f"MVP 驗收僅 4 題，為介面測試，非樣本外績效。%／元資料：{cash_caption}；需主線提供同一出場策略、成本與成交條件。")
+    st.caption(f"{'實戰驗收首版僅 4 題，不能推論樣本外能力。' if validation else '第三階段屬混合訓練，分數不計入實戰驗收。'}%／元資料：{cash_caption}；需主線提供同一出場策略、成本與成交條件。")
 else:
-    st.caption("訓練階段不要求買賣判斷，也不計算決策成功率。進階組混合所有「訓練案例」，不使用驗收保留集。")
+    st.caption("成功組／失敗組只需揭露複盤，不要求交易判斷。進階組混合所有訓練案例並獨立記錄練習成績；驗收保留集不參與訓練。")
