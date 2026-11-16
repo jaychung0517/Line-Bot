@@ -41,7 +41,7 @@ def fetch_pilot_zip(folder_id, service_account):
     q = f"'{folder_id}' in parents and trashed = false and name = '{PILOT_NAME}'"
     response = api.files().list(
         q=q, fields="nextPageToken,files(id,name,mimeType,size)",
-        page_size=10, supportsAllDrives=True, includeItemsFromAllDrives=True
+        pageSize=10, supportsAllDrives=True, includeItemsFromAllDrives=True
     ).execute()
     matches = [f for f in response.get("files", []) if
                f.get("name") == PILOT_NAME and f.get("mimeType") == "application/zip"]
