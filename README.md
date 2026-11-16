@@ -48,3 +48,5 @@ STREAMLIT: `streamlit run stock_scorer_integrated.py`。
     python -m streamlit run training_app/app.py
 
 - **開發原則：** 先確認 16 案例功能／不同裝置樣式，再擴充每日 200 成功題、第二階段另加 200 失敗題、進階組多類型，並保持未揭露的獨立驗收資料集。
+
+- **Google Drive OAuth 個人授權：** 因 GCP 安全政策可能禁止服務帳號金鑰，可使用本機 Desktop OAuth 取得離線憑證；詳見 [繁體中文 Drive OAuth 設定手冊](training_app/DRIVE_OAUTH_SETUP_ZH.md)。憑證只存私人 Streamlit Secrets，不存 GitHub；Testing 授權有 7 天期限。
