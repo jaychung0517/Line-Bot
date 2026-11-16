@@ -12,6 +12,12 @@ from dataclasses import dataclass
 from typing import Optional
 import math
 
+from research_backtest.v13_actual_money_return_accounting import (
+    ALL_EXIT_IDS,
+    TaiwanCostAssumption,
+    affordable_shares,
+    e3_remaining_75_breakeven_price,
+)
 from research_backtest.v13_structural_dynamic_r_engine import Entry, choose_anchor
 
 
@@ -142,8 +148,56 @@ def _result(status, reason, *, entry=None, initial_stop=None,
                 investable=False, warning="EXPLORATORY_OHLC_UNVERIFIED_LIMIT_FILLS_AND_CORPORATE_LEDGER")
 
 
+@dataclass(frozen=True)
+class _FixedPrincipal:
+    mode: str
+    principal_ntd: float
+    costs: TaiwanCostAssumption
+
+
+def replay_fixed_principal(
+    spec: Entry, asof_bars: list[Bar], next_bars: list[Bar], *,
+    mode: str, principal_ntd: float, costs: TaiwanCostAssumption,
+    tick_size: Optional[float] = None, minimum_progress_R: float = 0.0,
+):
+    """Replay one preregistered variant with whole shares and per-order costs.
+
+    OHLC fills are modeled. The caller supplies verified per-session inputs,
+    an applicable break-even price tick for E3, and the test principal.
+    """
+    if mode not in ALL_EXIT_IDS:
+        raise ValueError("Unknown E0..E4 exit mode")
+    if not math.isfinite(principal_ntd) or principal_ntd <= 0:
+        raise ValueError("Fixed principal must be positive")
+    costs.validate()
+    e3 = mode.startswith("E3_")
+    use_breakeven = mode in {"E3_EMA5", "E3_EMA10"}
+    activation = {
+        "E0": "immediate", "E1": "first", "E2": "second",
+        "E3": "second", "E4": "never",
+    }
+    policy = ExitHypothesis(
+        trail_after=activation[mode.split("_")[0]],
+        trail_ema=5 if mode.endswith("EMA5") else 10,
+        sell_first=.25 if e3 else 0.0,
+        sell_second=.25 if e3 else 0.0,
+        minimum_progress_R=minimum_progress_R,
+        breakeven_after_first_partial=use_breakeven,
+        tick_size=tick_size,
+    )
+    outcome = simulate(
+        spec, asof_bars, next_bars, policy,
+        _execution=_FixedPrincipal(mode, principal_ntd, costs),
+    )
+    return {
+        "mode": mode, "fixed_principal_ntd": principal_ntd,
+        "net_return_pct": None, "net_profit_ntd": None, **outcome,
+    }
+
+
 def simulate(spec: Entry, asof_bars: list[Bar],
-             next_bars: list[Bar], p: ExitHypothesis = ExitHypothesis()):
+             next_bars: list[Bar], p: ExitHypothesis = ExitHypothesis(),
+             *, _execution: Optional[_FixedPrincipal] = None):
     """Paired experimental exit variants, same T+1 entry and structural R0.
 
     End of observation with shares still held is RIGHT_CENSORED: never
@@ -187,25 +241,77 @@ def simulate(spec: Entry, asof_bars: list[Bar],
                        entry=entry, initial_stop=initial_stop,
                        target1=target1, target2=target2, provenance=provenance)
 
-    breakeven = (cost_inclusive_breakeven_price(entry, p)
-                 if p.breakeven_after_first_partial else None)
+    allocation = None
+    costs = None
+    shares = 0
+    if _execution is not None:
+        costs = _execution.costs
+        allocation = affordable_shares(
+            _execution.principal_ntd, entry, costs,
+            e3_exact_quarters=_execution.mode.startswith("E3_"),
+        )
+        shares = allocation["shares"]
+        if not shares:
+            return _result(
+                "UNINVESTABLE", allocation["status"], entry=entry,
+                initial_stop=initial_stop, target1=target1, target2=target2,
+                remaining=0.0, provenance=provenance,
+            ) | {"allocation": allocation, "remaining_shares": 0}
+
+    breakeven = None
+    if p.breakeven_after_first_partial:
+        if costs is None:
+            breakeven = cost_inclusive_breakeven_price(entry, p)
+        else:
+            breakeven = e3_remaining_75_breakeven_price(
+                entry, shares, costs, tick=p.tick_size,
+            )
     if breakeven is not None:
         provenance = {**provenance, "E3_cost_breakeven_price": breakeven,
                       "E3_breakeven_active_only_after_first_sale": True}
     rem, cash, stop, touched1, touched2 = 1.0, 0.0, initial_stop, False, False
     first_partial_sold = False
     due_time, trades, stop_log = False, [], []
+
+    def finish(status, reason, **kwargs):
+        result = _result(status, reason, **kwargs)
+        if allocation is None:
+            return result
+        result["allocation"] = allocation
+        result["entry_date"] = first.date
+        result["remaining_shares"] = remaining_shares
+        pnl = sum(trade["net_profit_ntd"] for trade in trades)
+        result["realized_pnl_to_date_ntd"] = pnl
+        if status == "SIMULATED_EXIT" and remaining_shares == 0:
+            result["net_profit_ntd"] = pnl
+            result["net_return_pct"] = 100 * pnl / allocation["buy_cash_ntd"]
+        return result
+
+    remaining_shares = shares
+
     def sell(day, price, fraction, why):
-        nonlocal rem, cash
+        nonlocal rem, cash, remaining_shares
         f = min(rem, fraction)
         if f <= 1e-12:
             return 0.0
-        # Each tranche bears its own proportional entry fee, exit fee and tax.
-        net = f*((price-entry) - p.buy_fee*entry - (p.sell_fee+p.sell_tax)*price)
+        trade = {"date": day, "reason": why, "price": price,
+                 "fraction_of_initial": round(f, 10)}
+        if costs is None:
+            net = f*((price-entry) - p.buy_fee*entry - (p.sell_fee+p.sell_tax)*price)
+        else:
+            units = remaining_shares if f == rem else shares // 4
+            gross = units * price
+            commission = costs.commission(gross)
+            tax = gross * costs.sell_stock_tax_rate
+            proceeds = gross - commission - tax
+            pnl = proceeds - units / shares * allocation["buy_cash_ntd"]
+            trade.update(shares=units, sell_commission_ntd=commission,
+                         sell_tax_ntd=tax, net_proceeds_ntd=proceeds, net_profit_ntd=pnl)
+            remaining_shares -= units
+            net = pnl / shares
         cash += net
         rem = max(0.0, rem-f)
-        trades.append({"date": day, "reason": why, "price": price,
-                       "fraction_of_initial": round(f, 10), "net_cash": net})
+        trades.append({**trade, "net_cash": net})
         return f
 
     def touch_targets(day, observed):
@@ -221,7 +327,7 @@ def simulate(spec: Entry, asof_bars: list[Bar],
 
     for held, b in enumerate(next_bars, 1):
         if b.halted_or_untradable or b.unverified_corporate_action:
-            return _result("RIGHT_CENSORED", "UNVERIFIED_ACTION_OR_HALT",
+            return finish("RIGHT_CENSORED", "UNVERIFIED_ACTION_OR_HALT",
                 entry=entry, initial_stop=initial_stop, target1=target1,
                 target2=target2, held=held-1, remaining=rem,
                 realized_cash=cash, trades=trades, stop_log=stop_log,
@@ -232,18 +338,17 @@ def simulate(spec: Entry, asof_bars: list[Bar],
             if b.open <= stop:
                 why = "GAP_THROUGH_STOP_AT_OPEN"
             sell(b.date, b.open, rem, why)
-            return _result("SIMULATED_EXIT", why, entry=entry,
+            return finish("SIMULATED_EXIT", why, entry=entry,
                 initial_stop=initial_stop, target1=target1, target2=target2,
                 net_R=cash/risk, held=held, remaining=rem, realized_cash=cash,
                 exit_date=b.date, exit_price=b.open,
                 trades=trades, stop_log=stop_log, provenance=provenance)
-        # OPEN target sale is chronologically before the later daily high/low;
-        # a contingent protective stop can be modeled at OPEN only in this case.
-        # Intraday target fills remain OHLC-order ambiguous, so their new
-        # break-even protection is applied only NEXT session after EOD.
+        # The original proportional-cost comparison arms at OPEN if marketable.
+        # Fixed-principal E3 applies the new protection from the next session
+        # regardless of when the first target fills.
         had_first_sale_at_open = first_partial_sold
         touch_targets(b.date, b.open)
-        if (breakeven is not None and first_partial_sold
+        if (_execution is None and breakeven is not None and first_partial_sold
                 and not had_first_sale_at_open):
             stop = max(stop, breakeven)
         if b.low <= stop:
@@ -253,7 +358,7 @@ def simulate(spec: Entry, asof_bars: list[Bar],
                            and math.isclose(stop, breakeven, abs_tol=1e-9)
                            else "STOP_FIRST_IF_INTRADAY_AMBIGUOUS")
             sell(b.date, stop, rem, stop_reason)
-            return _result("SIMULATED_EXIT", stop_reason,
+            return finish("SIMULATED_EXIT", stop_reason,
                 entry=entry, initial_stop=initial_stop, target1=target1,
                 target2=target2, net_R=cash/risk, held=held, remaining=rem,
                 realized_cash=cash, exit_date=b.date, exit_price=stop,
@@ -273,7 +378,7 @@ def simulate(spec: Entry, asof_bars: list[Bar],
             if not math.isfinite(value) or value <= 0:
                 raise ValueError("Invalid EOD EMA input")
             if stop < value < b.close:
-                next_stop = value
+                next_stop = max(next_stop, value)
         # The newly confirmed defense is effective only NEXT session.
         stop_log.append({"date": b.date, "held": held, "stop_today": stop,
                          "stop_next": next_stop, "first_hit": touched1,
@@ -284,12 +389,17 @@ def simulate(spec: Entry, asof_bars: list[Bar],
                              breakeven is not None and first_partial_sold})
         stop = next_stop
         if held == p.progress_day:
-            estimated_net = cash + rem*((b.close-entry) -
-                p.buy_fee*entry - (p.sell_fee+p.sell_tax)*b.close)
+            if costs is None:
+                estimated_net = cash + rem*((b.close-entry) -
+                    p.buy_fee*entry - (p.sell_fee+p.sell_tax)*b.close)
+            else:
+                proceeds = costs.sell_cash(remaining_shares, b.close)
+                basis = allocation["buy_cash_ntd"] * remaining_shares / shares
+                estimated_net = cash + (proceeds - basis) / shares
             if estimated_net/risk <= p.minimum_progress_R:
                 due_time = True
 
-    return _result("RIGHT_CENSORED", "NEXT_SESSION_REQUIRED",
+    return finish("RIGHT_CENSORED", "NEXT_SESSION_REQUIRED",
         entry=entry, initial_stop=initial_stop, target1=target1,
         target2=target2, held=len(next_bars), remaining=rem,
         realized_cash=cash, trades=trades, stop_log=stop_log,
