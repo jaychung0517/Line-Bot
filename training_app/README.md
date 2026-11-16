@@ -67,3 +67,34 @@ ChatGPT 中已連線的 Google Drive **不會自動授權**另一個獨立執行
 ## 下一輪擴充
 
 先完成 16 案例在桌機、iPad、iPhone 的操作與可讀性驗收，再從已核驗資料擴充到每日 200 個成功案例、另加每日 200 個失敗案例及後續多類別訓練。實戰驗收繼續獨立保留未揭露題庫，防止重覆練習被誤判為樣本外進步。
+
+
+## 正式跨裝置部署：Streamlit Community Cloud
+
+V1.2 介面已完成使用者桌機驗收，正式上線的網站可供桌機、iPad、iPhone 使用同一網址。建議部署**私人 App**，保護歷史 K 線及答案。GitHub 合併程式碼不等於線上部署成功。
+
+1. 將 PR #154 合併至私人 Line-Bot 的 main。
+2. 到 https://share.streamlit.io 使用自己的 GitHub 帳號登入、授權私人 Repo。
+3. Create app → Yup, I have an app，指定 Repository = jaychung0517/Line-Bot、Branch = main、Main file path = training_app/app.py。Python 選擇受支援的穩定版，例如 3.12。
+4. 設定為 Private，僅本人可以存取。平台有私人 App 數量限制，若已用滿須由本人管理。
+5. Advanced settings → Secrets 設定以下私有值（示意鍵名；不含真實密鑰）：
+
+    TRAINER_DRIVE_FOLDER_ID = "私人副線資料夾 ID"
+    TRAINER_DRIVE_SERVICE_ACCOUNT_JSON = '{"type":"service_account", ...}'
+    TRAINER_DATABASE_URL = "postgresql://USER:PASSWORD@HOST:PORT/DB?sslmode=require"
+    TRAINER_FIXED_CAPITAL_TWD = "60000"
+
+6. 按 Deploy，從 Streamlit 平台取得真實 streamlit.app 網址。iPhone/iPad 使用 Safari 登入後操作，無需讓本機電腦保持開機。
+
+### 雲端權限與資料保存
+
+- ChatGPT 的 Google Drive 連線不會自動授權獨立 Streamlit。需設定 Drive API 服務帳號，並在私人副線資料夾給該帳號檢視者權限。此階段僅自動載入既有 16 個案例的固定 ZIP。
+- 跨裝置訓練紀錄應使用持久化 PostgreSQL（可採 Supabase）。建議獨立訓練專用資料庫或最小權限角色，不授予正式回測表寫入權限。程式只使用 decisions 和 practice_views 兩個資料表。
+- Streamlit Community Cloud 的本機 SQLite 不保證重啟後存續；沒有 TRAINER_DATABASE_URL 時雖然可以操作，但不適合正式持久訓練。已有 PostgreSQL 連線設定卻失敗時，程式會停止，不會偷偷回退到臨時 SQLite。
+- 請使用資料庫提供的 TLS / SSL 連線字串。所有金鑰只放在平台 Secrets，不要提交 GitHub、發布在公開網站、或貼進聊天。
+- GitHub repo 為私人時，新建 Streamlit App 預設私人，但應在管理畫面重新檢查存取權限。
+- 正式所有歷史案例動態索引、每日 200 題、增量載入仍是下一階段。不能誤認已完成。
+
+### 驗收
+
+同一學員代號於桌機答一題 → iPhone 檢查進度 → iPad 繼續 → 重新啟動雲端 App 再驗證進度仍存在。實際網頁必須是 Private，未授權者不能瀏覽歷史圖片或結果；訓練與實戰驗收繼續隔離。
