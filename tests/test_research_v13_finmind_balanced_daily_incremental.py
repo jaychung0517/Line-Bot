@@ -150,3 +150,52 @@ def test_70_request_buffer_halts_before_overusing_shared_free_account(tmp_path):
                  getter=fail,sleeper=lambda _:None)
     assert qa["new_source_requests"]==0
     assert qa["stop_reason"]=="SHARED_TOKEN_QUOTA_RESERVED_STOP"
+
+
+def test_unpriced_activity_is_preserved_without_claiming_a_candle():
+    raw = json.loads(raw_quote(m.STOCK_SOURCE, "2026-11-16", "1538", "test-secret"))
+    row = raw["data"][0]
+    row.update(open=0, max=0, min=0, close=0)
+    reply = m.stock_parse(json.dumps(raw).encode(), "1538", "2026-11-16")
+    assert reply["status"] == m.UNPRICED_STOCK_REPLY
+    row["open"] = -1
+    with pytest.raises(ValueError, match="Invalid stock source OHLCV"):
+        m.stock_parse(json.dumps(raw).encode(), "1538", "2026-11-16")
+
+
+def test_previous_unpriced_stock_reply_resumes_without_refetch(tmp_path):
+    stock, spot = baselines(tmp_path)
+    state = m.verify_baselines(stock, spot)
+    day, run, code = "2026-11-16", "1009", CODES[0]
+    state["spot"][day] = {"archive_run_id": run}
+    raw = json.loads(raw_quote(m.STOCK_SOURCE, day, code, "test-secret"))
+    raw["data"][0].update(open=0, max=0, min=0, close=0)
+    raw = json.dumps(raw).encode()
+    state["stock_days"][day] = {
+        "roster_sha": m.digest(m.canon(state["codes"])),
+        "completed": {},
+        "review": {code: {"archive_run_id": run, "raw_sha256": m.digest(raw)}},
+    }
+    prior = state_zip(tmp_path, "previous", state)
+    archive = tmp_path / f"{run}.zip"
+    member = f"raw/stock/{day}/{code}.json"
+    with zipfile.ZipFile(archive, "w") as z:
+        z.writestr(member, raw + b" ")
+    now = datetime(2026, 11, 16, 12, tzinfo=timezone.utc)
+    with pytest.raises(ValueError, match="SHA mismatch"):
+        m.collect(tmp_path / "bad", "1010", previous=prior, now=now,
+                  review_originals_dir=tmp_path)
+    with zipfile.ZipFile(archive, "w") as z:
+        z.writestr(member, raw)
+
+    def next_symbol(dataset, requested_day, requested_code, token):
+        assert requested_code == CODES[1]
+        return raw_quote(dataset, requested_day, requested_code, token)
+
+    qa = m.collect(tmp_path / "out", "1010", previous=prior, now=now,
+                   review_originals_dir=tmp_path, max_calls=1, token="test-secret",
+                   quota_reader=safe_quota, getter=next_symbol)
+    assert qa["stock_code_source_replies"] == 2
+    assert qa["stock_unpriced_source_replies"] == 1
+    assert not qa["ordinary_stock_issuer_day_PIT_accepted"]
+    assert m.verify(tmp_path / "out")["new_source_requests"] == 1
