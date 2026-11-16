@@ -60,14 +60,55 @@ def load_gallery(blob):
 
 
 def pools(rows):
+    """Training stages are separate views over training-only cases.
+
+    Advanced = all TRAINING cases. Validation holdout is never exposed in
+    successful/failed/advanced training, regardless of label.
+    """
     train = [r for r in rows if r["chart_id"] not in HOLDOUT]
     return {
-        "第一階段｜成功組": [r for r in train if r["market_group"].startswith("SUCCESS")],
-        "第二階段｜成功組": [r for r in train if r["market_group"].startswith("SUCCESS")],
-        "第二階段｜失敗組": [r for r in train if r["market_group"].startswith("FAILURE")],
-        "第三階段｜進階組（待擴充）": [],
+        "第一階段｜成功組": [r for r in train if is_success(r)],
+        "第二階段｜失敗組": [r for r in train if not is_success(r)],
+        "第三階段｜進階組": train,
         "實戰驗收｜匿名混合": [r for r in rows if r["chart_id"] in HOLDOUT],
     }
+
+
+def optional_number(row, name):
+    """Never infer a return percentage from an R multiple."""
+    import math
+    raw = row.get(name, "")
+    if raw is None or str(raw).strip() == "":
+        return None
+    try:
+        val = float(raw)
+    except (TypeError, ValueError):
+        raise ValueError(f"{name} 不是可用數值")
+    if not math.isfinite(val):
+        raise ValueError(f"{name} 必須是有限數值")
+    return val
+
+
+def case_financials(row, fixed_capital):
+    """Opt-in schema for main-line cost-inclusive results.
+
+    A pilot 8-mode net R median is not interchangeable with one fixed
+    exit policy's net return, so missing percentage/cash fields remain NULL.
+    Cash derived from percent is explicitly an indicative fractional-share
+    notional, not executable round-lot profit.
+    """
+    if fixed_capital <= 0:
+        raise ValueError("固定模擬本金必須為正數")
+    r = optional_number(row, "median_net_R_8mode")
+    pct = optional_number(row, "net_return_pct")
+    recorded_cash = optional_number(row, "fixed_investment_net_pnl_twd")
+    recorded_capital = optional_number(row, "fixed_investment_twd")
+    if recorded_cash is not None and recorded_capital is not None and abs(recorded_capital - fixed_capital) < 0.01:
+        return {"r": r, "pct": pct, "cash": recorded_cash, "cash_kind": "研究來源固定本金結果"}
+    if pct is not None:
+        return {"r": r, "pct": pct, "cash": round(fixed_capital * pct / 100, 2),
+                "cash_kind": "依淨報酬率等比例估算（未檢查整張/零股限制）"}
+    return {"r": r, "pct": None, "cash": None, "cash_kind": None}
 
 
 def stable_order(rows, mode):
