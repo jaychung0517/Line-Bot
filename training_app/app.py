@@ -107,6 +107,14 @@ if not reviewer:
     st.warning("請輸入學員代號。")
     st.stop()
 
+try:
+    fixed_capital = float(secret("TRAINER_FIXED_CAPITAL_TWD", "60000"))
+except (ValueError, TypeError):
+    fixed_capital = 60000.0
+if not 0 < fixed_capital <= 100000000:
+    st.error("固定模擬投入金額設定不正確")
+    st.stop()
+
 folder_id = secret("TRAINER_DRIVE_FOLDER_ID")
 service_account = secret("TRAINER_DRIVE_SERVICE_ACCOUNT_JSON")
 zip_bytes = None
@@ -218,13 +226,6 @@ else:
                 st.session_state["reveal_id"] = cid
                 st.rerun()
     else:
-        try:
-            fixed_capital = float(secret("TRAINER_FIXED_CAPITAL_TWD", "60000"))
-        except (ValueError, TypeError):
-            fixed_capital = 60000.0
-        if not 0 < fixed_capital <= 100000000:
-            st.error("固定模擬投入金額設定不正確")
-            st.stop()
         fin = case_financials(active, fixed_capital)
         known_pct = (f"{fin['pct']:+.2f}%" if fin["pct"] is not None else "待主線同步")
         known_cash = (f"NT$ {fin['cash']:+,.0f}" if fin["cash"] is not None else "待主線同步")
@@ -258,14 +259,27 @@ if validation:
     win_rate = f"{wins/len(buys):.1%}" if buys else "樣本不足"
     buy_rate = f"{len(buys)/len(records):.1%}" if records else "樣本不足"
     avg_r = f"{sum(r[3] for r in buys)/len(buys):+.2f}R" if buys else "樣本不足"
+    buy_rows = {r["chart_id"]: r for r in pool}
+    returns = [case_financials(buy_rows[b[0]], fixed_capital) for b in buys]
+    percent_complete = bool(returns) and all(f["pct"] is not None for f in returns)
+    cash_complete = bool(returns) and all(f["cash"] is not None for f in returns)
+    avg_percent = (f"{sum(f['pct'] for f in returns)/len(returns):+.2f}%"
+                   if percent_complete else "待主線同步")
+    cash_total = (f"NT$ {sum(f['cash'] for f in returns):+,.0f}"
+                  if cash_complete else "待主線同步")
+    cash_caption = ("等比例估算，非可成交的正式淨損益"
+                    if cash_complete and any("估算" in (f["cash_kind"] or "") for f in returns)
+                    else "須採同一策略與成本口徑")
     st.markdown(
         '<div class="metric-grid">'
         f'<div class="metric-cell"><div class="key">已選買入</div><div class="val">{len(buys)}</div></div>'
         f'<div class="metric-cell"><div class="key">買入成功率</div><div class="val">{win_rate}</div></div>'
         f'<div class="metric-cell"><div class="key">買入比例</div><div class="val">{buy_rate}</div></div>'
         f'<div class="metric-cell"><div class="key">八模式 R 中位數平均</div><div class="val">{avg_r}</div></div>'
+        f'<div class="metric-cell"><div class="key">買入平均淨報酬率</div><div class="val">{avg_percent}</div></div>'
+        f'<div class="metric-cell"><div class="key">買入固定本金損益合計</div><div class="val">{cash_total}</div></div>'
         '</div>', unsafe_allow_html=True,
     )
-    st.caption("MVP 驗收僅 4 題，為介面測試，非樣本外績效。未來需預先固定出場策略、使用驗收獨立題庫計算淨報酬率與固定本金損益。")
+    st.caption(f"MVP 驗收僅 4 題，為介面測試，非樣本外績效。%／元資料：{cash_caption}；需主線提供同一出場策略、成本與成交條件。")
 else:
     st.caption("訓練階段不要求買賣判斷，也不計算決策成功率。進階組混合所有「訓練案例」，不使用驗收保留集。")
