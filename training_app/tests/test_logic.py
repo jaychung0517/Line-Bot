@@ -30,6 +30,7 @@ class GalleryTests(unittest.TestCase):
         writer=csv.DictWriter(text,fieldnames=head)
         writer.writeheader();writer.writerows(rows)
         manifest={"schema":EXPECTED_SCHEMA,"files":{p:sha256(b) for p,b in files.items()}}
+        manifest["files"]["qa/chart_index_PRIVATE_spoiler.csv"] = sha256(text.getvalue().encode())
         out=io.BytesIO()
         with zipfile.ZipFile(out,'w') as z:
             z.writestr("qa/chart_index_PRIVATE_spoiler.csv",text.getvalue())
