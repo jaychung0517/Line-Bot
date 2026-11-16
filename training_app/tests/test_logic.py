@@ -12,7 +12,7 @@ from logic import EXPECTED_SCHEMA, load_gallery, pools, sha256
 
 class GalleryTests(unittest.TestCase):
     def make_zip(self, tamper=False):
-        success = {1,4,5,6,7,11,12,16}
+        success = {2,3,6,8,9,11,13,16}  # synthetic fixture; NOT the real labels
         rows = []
         files = {}
         for n in range(1,17):
