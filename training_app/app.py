@@ -227,6 +227,23 @@ else:
                 st.session_state["reveal_id"] = cid
                 st.rerun()
     else:
+        # Keep the action immediately below the chart in BOTH blind/reveal views.
+        # The revealed outcome/caption must not push "下一題" lower than "揭露複盤圖".
+        if st.button("下一題", type="primary", use_container_width=True):
+            if not scored_mode:
+                with db() as conn:
+                    conn.execute(
+                        """INSERT OR IGNORE INTO practice_views
+                        (reviewer,dataset_sha,mode,chart_id,viewed_utc)
+                        VALUES(?,?,?,?,?)""",
+                        (reviewer, dataset_sha, mode, cid,
+                         datetime.now(timezone.utc).isoformat()),
+                    )
+            st.session_state["reveal_id"] = None
+            st.rerun()
+
+        # Details follow the action. The reveal image already contains outcome
+        # annotations, and this text no longer shifts the primary button.
         fin = case_financials(active, fixed_capital)
         known_pct = (f"{fin['pct']:+.2f}%" if fin["pct"] is not None else "待主線同步")
         known_cash = (f"NT$ {fin['cash']:+,.0f}" if fin["cash"] is not None else "待主線同步")
@@ -241,18 +258,6 @@ else:
         if fin["cash_kind"] and "估算" in fin["cash_kind"]:
             st.caption(fin["cash_kind"])
         st.caption(f"股票 {active['code']}／訊號日 {active['T']} · EXPLORATORY_ONLY；僅作案例教學。")
-        if st.button("下一題", type="primary", use_container_width=True):
-            if not scored_mode:
-                with db() as conn:
-                    conn.execute(
-                        """INSERT OR IGNORE INTO practice_views
-                        (reviewer,dataset_sha,mode,chart_id,viewed_utc)
-                        VALUES(?,?,?,?,?)""",
-                        (reviewer, dataset_sha, mode, cid,
-                         datetime.now(timezone.utc).isoformat()),
-                    )
-            st.session_state["reveal_id"] = None
-            st.rerun()
 
 if scored_mode:
     buys = [r for r in records if r[1] == "BUY"]
