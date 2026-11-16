@@ -1,38 +1,24 @@
 """Compact, private K-line chart practice and separate blind validation."""
 import os
-import sqlite3
 from datetime import datetime, timezone
 from pathlib import Path
 
 import streamlit as st
 from logic import case_financials, is_success, load_gallery, pools, stable_order
+from storage import RecordStore
 
 st.set_page_config(page_title="K 線決策訓練", page_icon="📈", layout="wide",
                    initial_sidebar_state="collapsed")
 
 BASE = Path(__file__).resolve().parent
 STORE = Path(os.environ.get("TRAINER_DB_PATH", str(BASE / "data" / "training.sqlite3")))
-STORE.parent.mkdir(parents=True, exist_ok=True)
-
+# Local default; private cloud deployments should set TRAINER_DATABASE_URL.
 MODES = ["第一階段｜成功組", "第二階段｜失敗組", "第三階段｜進階組",
          "實戰驗收｜匿名混合"]
 
 
 def db():
-    conn = sqlite3.connect(STORE)
-    # Old pilot decisions remain valid; no changes to the stored column order.
-    conn.execute("""CREATE TABLE IF NOT EXISTS decisions (
-        reviewer TEXT NOT NULL, dataset_sha TEXT NOT NULL, mode TEXT NOT NULL,
-        chart_id TEXT NOT NULL, choice TEXT NOT NULL, success INTEGER NOT NULL,
-        median_r REAL NOT NULL, answered_utc TEXT NOT NULL,
-        PRIMARY KEY(reviewer, dataset_sha, mode, chart_id)
-    )""")
-    conn.execute("""CREATE TABLE IF NOT EXISTS practice_views (
-        reviewer TEXT NOT NULL, dataset_sha TEXT NOT NULL, mode TEXT NOT NULL,
-        chart_id TEXT NOT NULL, viewed_utc TEXT NOT NULL,
-        PRIMARY KEY(reviewer, dataset_sha, mode, chart_id)
-    )""")
-    return conn
+    return RecordStore(STORE, str(secret("TRAINER_DATABASE_URL", "")))
 
 
 @st.cache_data(show_spinner=False)
@@ -155,19 +141,23 @@ all_pools = pools(rows)
 pool = all_pools[mode]
 validation = mode.startswith("實戰驗收")
 scored_mode = validation or mode.startswith("第三階段")
-with db() as conn:
-    if scored_mode:
-        records = conn.execute(
-            """SELECT chart_id, choice, success, median_r FROM decisions
-            WHERE reviewer=? AND dataset_sha=? AND mode=?""",
-            (reviewer, dataset_sha, mode),
-        ).fetchall()
-    else:
-        records = conn.execute(
-            """SELECT chart_id FROM practice_views
-            WHERE reviewer=? AND dataset_sha=? AND mode=?""",
-            (reviewer, dataset_sha, mode),
-        ).fetchall()
+try:
+    with db() as conn:
+        if scored_mode:
+            records = conn.execute(
+                """SELECT chart_id, choice, success, median_r FROM decisions
+                WHERE reviewer=? AND dataset_sha=? AND mode=?""",
+                (reviewer, dataset_sha, mode),
+            ).fetchall()
+        else:
+            records = conn.execute(
+                """SELECT chart_id FROM practice_views
+                WHERE reviewer=? AND dataset_sha=? AND mode=?""",
+                (reviewer, dataset_sha, mode),
+            ).fetchall()
+except Exception:
+    st.error("無法讀取訓練紀錄資料庫。若已設定 PostgreSQL，請確認連線及權限；不會改用暫存資料庫。")
+    st.stop()
 
 completed = {r[0]: r for r in records}
 identity = (reviewer, mode, dataset_sha)
@@ -213,9 +203,9 @@ else:
             if answer is not None:
                 with db() as conn:
                     conn.execute(
-                        """INSERT OR IGNORE INTO decisions
+                        """INSERT INTO decisions
                            (reviewer,dataset_sha,mode,chart_id,choice,success,median_r,answered_utc)
-                           VALUES(?,?,?,?,?,?,?,?)""",
+                           VALUES(?,?,?,?,?,?,?,?) ON CONFLICT DO NOTHING""",
                         (reviewer, dataset_sha, mode, cid, answer,
                          int(is_success(active)), float(active["median_net_R_8mode"]),
                          datetime.now(timezone.utc).isoformat()),
@@ -233,9 +223,9 @@ else:
             if not scored_mode:
                 with db() as conn:
                     conn.execute(
-                        """INSERT OR IGNORE INTO practice_views
+                        """INSERT INTO practice_views
                         (reviewer,dataset_sha,mode,chart_id,viewed_utc)
-                        VALUES(?,?,?,?,?)""",
+                        VALUES(?,?,?,?,?) ON CONFLICT DO NOTHING""",
                         (reviewer, dataset_sha, mode, cid,
                          datetime.now(timezone.utc).isoformat()),
                     )
@@ -289,3 +279,7 @@ if scored_mode:
     st.caption(f"{'實戰驗收首版僅 4 題，不能推論樣本外能力。' if validation else '第三階段屬混合訓練，分數不計入實戰驗收。'}%／元資料：{cash_caption}；需主線提供同一出場策略、成本與成交條件。")
 else:
     st.caption("成功組／失敗組只需揭露複盤，不要求交易判斷。進階組混合所有訓練案例並獨立記錄練習成績；驗收保留集不參與訓練。")
+
+
+if not secret("TRAINER_DATABASE_URL", ""):
+    st.caption("目前使用 SQLite；雲端部署重啟可能遺失紀錄。正式跨裝置使用請設定持久化 PostgreSQL。")
