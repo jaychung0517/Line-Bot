@@ -40,6 +40,9 @@ def load_gallery(blob):
         images = {}
         for r in rows:
             cid = r["chart_id"]
+            import re
+            if not re.fullmatch(r"CH_[0-9]{4}", cid):
+                raise ValueError("匿名案例 ID 格式不符合規格")
             for mode in ("blind", "reveal"):
                 path = r[f"{mode}_image"]
                 if not path.startswith(f"{mode}/") or ".." in path or path not in names:
