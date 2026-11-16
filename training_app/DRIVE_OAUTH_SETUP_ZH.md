@@ -15,8 +15,8 @@
 
 先在你的 Line-Bot 專案根目錄執行：
 
-    git fetch origin feature/training-drive-oauth-user-20261116
-    git switch feature/training-drive-oauth-user-20261116
+    git switch main
+    git pull origin main
     python -m pip install -r training_app/requirements.txt
 
 然後使用你已下載的 OAuth Desktop JSON（替換範例路徑）：
