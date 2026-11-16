@@ -1,0 +1,123 @@
+"""No-network, deterministic incremental balancing & SHA checkpoint controls."""
+from datetime import date, datetime, timedelta, timezone
+import json
+import zipfile
+from pathlib import Path
+import pytest
+from research_backtest import v13_finmind_balanced_daily_incremental as m
+from research_backtest import v13_finmind_free_taiex_2021_2026_resumable_collector as spotbase
+
+CODES=[f"{i:04d}" for i in range(1000,2900)]  # 1900 fixture symbols, source-safe
+
+
+def state_zip(tmp_path,name,data):
+    p=tmp_path/f"{name}.zip"
+    with zipfile.ZipFile(p,"w") as z:z.writestr("state.json",json.dumps(data))
+    return p
+
+
+def baselines(tmp_path):
+    st={"schema":"P0_FINMIND_FREE_YEAR1_FULL_MARKET_CANDIDATES_BATCH_STATE_V1",
+        "requested_end":m.BASELINE_END,"codes":CODES,
+        "completed":{code:{"state":"ORIGINAL_SOURCE_REPLAYED"} for code in CODES}}
+    ix={"schema":spotbase.SCHEMA,"end":m.BASELINE_END,
+        "calendar_date_count":1262,"pilot_verified":True,"review_required":{},
+        "completed":{**{f"2026-01-{i:02d}":{} for i in range(1,1262) if i<=28},
+                       "2026-11-13":{}}}
+    # Source completeness must be exactly 1262; historical date strings in
+    # synthetic baseline represent immutable source identifiers, not date math.
+    dates=[(date(2021,9,1)+timedelta(days=i)).isoformat() for i in range(1261)]
+    ix["completed"]={d:{} for d in dates}
+    ix["completed"]["2026-11-13"]={}
+    return state_zip(tmp_path,"historic_stock",st),state_zip(tmp_path,"historic_spot",ix)
+
+
+def raw_quote(dataset,day,code,token):
+    assert token=="test-secret"
+    if dataset==m.SPOT_SOURCE:
+        from datetime import datetime as dt, timedelta
+        start=dt.fromisoformat(day+"T09:00:00")
+        rows=[{"date":(start+timedelta(seconds=i*5)).strftime("%Y-%m-%d %H:%M:%S"),
+               "TAIEX":10000.0+i/3241} for i in range(3241)]
+        return json.dumps({"status":200,"data":rows}).encode()
+    if dataset==m.STOCK_SOURCE:
+        return json.dumps({"status":200,"data":[{
+            "date":day,"stock_id":code,"open":25,"max":30,"min":24,"close":28,
+            "Trading_Volume":5000,"Trading_money":140000}]}).encode()
+    raise AssertionError("Unknown dataset")
+
+
+def safe_quota(token):
+    assert token=="test-secret"
+    return {"user_count":0,"api_request_limit":600}
+
+
+def test_first_run_proves_both_historical_baselines_then_one_market_two_stock(tmp_path):
+    stock,spot=baselines(tmp_path)
+    now=datetime(2026,11,16,12,0,tzinfo=timezone.utc)
+    qa=m.collect(tmp_path/"out","1001",stock_base=stock,spot_base=spot,
+                 now=now,max_calls=3,token="test-secret",quota_reader=safe_quota,
+                 getter=raw_quote,sleeper=lambda _:None)
+    assert qa["spot_1330_candidate_days"]==1
+    assert qa["stock_code_source_replies"]==2
+    assert qa["source_requests_by_type"]=={"stock":2,"spot":1}
+    assert qa["formal_E0_E4_market_filter_allowed"] is False
+    assert m.verify(tmp_path/"out")["new_source_requests"]==3
+    prior=state_zip(tmp_path,"prior",json.loads((tmp_path/"out/state/state.json").read_text()))
+    qa2=m.collect(tmp_path/"out2","1002",previous=prior,now=now,
+                  max_calls=2,token="test-secret",quota_reader=safe_quota,getter=raw_quote,sleeper=lambda _:None)
+    assert qa2["stock_code_source_replies"]==4
+    assert qa2["source_requests_by_type"]=={"spot":0,"stock":2}
+
+
+def test_closed_market_date_never_gets_stocks_or_marks_holiday(tmp_path):
+    stock,spot=baselines(tmp_path)
+    logs=[]
+    def getter(ds,day,code,token):
+        logs.append(ds)
+        return b'{"status":200,"data":[]}'
+    qa=m.collect(tmp_path/"out","1003",stock_base=stock,spot_base=spot,
+                 now=datetime(2026,11,16,12,tzinfo=timezone.utc),
+                 max_calls=4,token="test-secret",quota_reader=safe_quota,getter=getter,sleeper=lambda _:None)
+    assert qa["spot_1330_candidate_days"]==0
+    assert qa["stock_code_source_replies"]==0
+    assert qa["index_unknown_dates"]==["2026-11-16"]
+    assert all(x==m.SPOT_SOURCE for x in logs)
+    assert not qa["source_date_alignment_complete"]
+
+
+def test_missing_quota_fails_closed_before_provider_get(tmp_path):
+    stock,spot=baselines(tmp_path)
+    def fail(token):raise RuntimeError("quota unavailable")
+    def no_request(*args):raise AssertionError("FinMind GET must not happen")
+    qa=m.collect(tmp_path/"out","1004",stock_base=stock,spot_base=spot,
+                 now=datetime(2026,11,16,12,tzinfo=timezone.utc),
+                 max_calls=10,token="test-secret",quota_reader=fail,getter=no_request,sleeper=lambda _:None)
+    assert qa["new_source_requests"]==0
+    assert qa["stop_reason"]=="SHARED_TOKEN_USAGE_UNAVAILABLE_STOP"
+
+
+def test_taiwan_close_barrier_weekends_and_no_future_day():
+    assert m.latest_eligible(datetime(2026,11,16,8,tzinfo=timezone.utc)).isoformat()=="2026-11-15"
+    assert m.latest_eligible(datetime(2026,11,16,12,tzinfo=timezone.utc)).isoformat()=="2026-11-16"
+    assert m.weekdays_after("2026-11-13",m.latest_eligible(datetime(2026,11,16,8,tzinfo=timezone.utc)))==[]
+
+
+def test_invalid_source_sha_replay_refuses_tamper(tmp_path):
+    stock,spot=baselines(tmp_path)
+    m.collect(tmp_path/"out","1005",stock_base=stock,spot_base=spot,
+              now=datetime(2026,11,16,12,tzinfo=timezone.utc),
+              max_calls=2,token="test-secret",quota_reader=safe_quota,getter=raw_quote,sleeper=lambda _:None)
+    item=tmp_path/"out/batch/raw/stock/2026-11-16/1000.json"
+    item.write_text("garbage")
+    with pytest.raises(ValueError,match="SHA"):
+        m.verify(tmp_path/"out")
+
+
+def test_prior_checkpoint_wrong_schema_and_source_identity_blocked(tmp_path):
+    stock,spot=baselines(tmp_path)
+    prior=state_zip(tmp_path,"bad",{"schema":"other","codes":CODES})
+    with pytest.raises(ValueError,match="Wrong daily"):
+        m.collect(tmp_path/"out","1006",previous=prior,
+                  now=datetime(2026,11,16,12,tzinfo=timezone.utc),
+                  token="test-secret",quota_reader=safe_quota,getter=raw_quote,sleeper=lambda _:None)
