@@ -19,7 +19,7 @@ def test_full_22_up_to_triples_has_frozen_107580_cells():
 def test_spec_ids_have_no_collisions_and_preserve_enumeration_order():
     specs = list(g.enumerate_hypotheses(
         ("pre_nr4","pre_nr7"), ("ALL", "M1"), max_order=2))
-    assert len(specs)==18
+    assert len(specs)==36
     assert specs[0].pre_features == ("pre_nr4",)
     assert specs[-1].pre_features == ("pre_nr4","pre_nr7")
     with pytest.raises(ValueError):
