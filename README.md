@@ -56,3 +56,9 @@ STREAMLIT: `streamlit run stock_scorer_integrated.py`。
 以 Google Drive 永久保存原始圖庫、Google Apps Script（個人授權）把已核對的 PNG 逐批上傳 Supabase **Private Storage**，再由私人 Streamlit App 逐張讀取；Supabase PostgreSQL 繼續保存練習紀錄。首批 16 案例 32 張 PNG 約 5.94 MB，不公開研究圖庫、不依賴 Streamlit 七天測試 OAuth。
 
 目前只完成首批 16 題的同步模組，還沒有啟用新的 Apps Script 或將私人 Storage 金鑰設定到使用者環境；請依 [繁體中文 Private Gallery 部署教學](training_app/PRIVATE_GALLERY_STORAGE_ZH.md) 配置。正式數百題擴充需驗收合格的新批次，不能把未驗證事件自動當題目。此功能和原本掃描器、LINE、Kronos、研究排程相互隔離。
+
+### K 線決策訓練副線｜第一階段成功組（2026-11-18）
+
+目前以已核驗成功題為主，從初始 497 筆成功候選中先製作 320 題可發布的新訓練案例，加上原先 6 題成功訓練；新題仍是探索用途。失敗組、1R～2R、進階混合與新保留驗收先封存不開放。主線行情收集與回測不變。
+
+**[第一階段成功 320 題同步操作與 QA 說明](training_app/STAGE1_SUCCESS_320_README_ZH.md)**。此版本新增獨立的 Google Apps Script 同步器（NextRound.gs），不影響正式選股程式、LINE 推播、Kronos 或 Supabase 已有訓練紀錄。
