@@ -90,6 +90,14 @@ jobs:
             gh api "repos/$GITHUB_REPOSITORY/actions/artifacts/$stock/zip" > verified_stock_2023_2026_state.zip
             gh api "repos/$GITHUB_REPOSITORY/actions/artifacts/$spot/zip" > verified_spot_2021_2026_state.zip
           fi
+      # Verify permanent private archive authorization BEFORE requesting new market data.
+      # A revoked refresh token must STOP here, never after 510 valuable FinMind GETs.
+      # Existing checkpoint and source artifacts are untouched; original schedule unchanged.
+      - name: Preflight Google Drive OAuth and exact archive folder before FinMind GET
+        run: |
+          set -euo pipefail
+          python -m pip install -q google-api-python-client google-auth-httplib2 google-auth-oauthlib
+          python -m research_backtest.v13_drive_backup_preflight
       - name: One serial 510-request max shared-token slot (balanced, no duplicate dates)
         run: |
           set -euo pipefail
