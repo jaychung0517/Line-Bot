@@ -7,6 +7,7 @@ import argparse
 import io
 import json
 import os
+import re
 from pathlib import Path
 import shutil
 import subprocess
@@ -28,12 +29,21 @@ def gh_set(repo: str, name: str, value: str, kind: str = "secret") -> None:
         raise RuntimeError(f"gh {kind} set {name} failed: {result.stderr.strip()}")
 
 
+
+
+def validate_existing_folder_id(value: str) -> str:
+    """Only permit opaque Drive folder IDs (never URLs or path traversal)."""
+    if not isinstance(value, str) or not re.fullmatch(r"[A-Za-z0-9_-]{10,200}", value):
+        raise ValueError("Invalid existing Drive folder ID")
+    return value
+
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--oauth-client-json", required=True, type=Path,
                         help="Google Cloud Desktop OAuth client JSON, on your computer only")
     parser.add_argument("--repo", default="jaychung0517/Line-Bot")
     parser.add_argument("--folder-name", default="TW_Volume_Research_Auto_Upload")
+    parser.add_argument("--existing-folder-id", default="", help="Reauthorize the SAME app-created backup folder instead of creating a new one")
     parser.add_argument("--configure-github", action="store_true",
                         help="Use logged-in GitHub CLI to set Secrets and a folder ID variable")
     args = parser.parse_args()
@@ -62,11 +72,21 @@ def main() -> None:
         raise RuntimeError("Google did not issue an offline refresh token; check consent/prompt settings")
     drive = build("drive", "v3", credentials=creds, cache_discovery=False)
 
-    folder = drive.files().create(body={
-        "name": args.folder_name,
-        "mimeType": "application/vnd.google-apps.folder",
-    }, fields="id,name,webViewLink").execute()
-    folder_id = folder["id"]
+    if args.existing_folder_id:
+        folder_id = validate_existing_folder_id(args.existing_folder_id)
+        folder = drive.files().get(
+            fileId=folder_id, fields="id,name,mimeType,trashed"
+        ).execute()
+        if (folder.get("id") != folder_id or
+                folder.get("mimeType") != "application/vnd.google-apps.folder" or
+                folder.get("trashed") is True):
+            raise RuntimeError("Original owner-private Drive backup folder is missing or not accessible")
+    else:
+        folder = drive.files().create(body={
+            "name": args.folder_name,
+            "mimeType": "application/vnd.google-apps.folder",
+        }, fields="id,name,webViewLink").execute()
+        folder_id = folder["id"]
 
     # Verify the identity can actually upload content using the LIMITED drive.file scope.
     probe = b"TW volume research OAuth upload probe; no sensitive data.\n"
@@ -96,9 +116,13 @@ def main() -> None:
         print("Add 3 Secrets and 1 Variable via GitHub Settings -> Secrets and variables -> Actions.")
         print("Delete the local file after GitHub configuration is verified.")
 
-    print("New upload folder (created under My Drive root):")
+    if args.existing_folder_id:
+        print("Reused original app-created private Drive backup folder (no duplicate folder created):")
+    else:
+        print("New upload folder (created under My Drive root):")
     print("https://drive.google.com/drive/folders/" + folder_id)
-    print("You may manually MOVE this app-created folder into TW_Stock_Volume_Backtest.")
+    if not args.existing_folder_id:
+        print("You may manually MOVE this app-created folder into TW_Stock_Volume_Backtest.")
     print("Do not give your full Drive scope or send OAuth tokens in chat.")
 
 
