@@ -111,8 +111,10 @@ V1.2 介面已完成使用者桌機驗收，正式上線的網站可供桌機、
 
 完整手冊：[PRIVATE_GALLERY_STORAGE_ZH.md](PRIVATE_GALLERY_STORAGE_ZH.md)。程式與測試：private_storage_source.py、apps_script/Code.gs、tests/test_private_storage.py。未設定 Private Storage 前，既有 Google OAuth／手動 ZIP 仍可使用。首批驗收通過後才建議移除七天到期 OAuth；更多合格批次仍須獨立擴充同步器。
 
-## 新一輪 440 題圖庫（2026-11-18）
+## 目前啟用：第一階段成功組（2026-11-18）
 
-已在私人 Google Drive 的專屬資料夾封存新增 200 題成功、200 題失敗與 40 題獨立歷史驗收，共 880 張盲看與複盤圖。它們仍屬 EXPLORATORY_ONLY，**尚未同步進正在使用的 Supabase Storage**。
+已封存首批 16 案例，並從最初 497 個成功候選經原始日 K、風控與期段驗證，安全產出新增 **320 題成功訓練案例**（200 原批＋120 額外），共 640 張 PNG。加上首批 6 題成功訓練，預計上線後共 326 題。
 
-詳見 [新一輪 440 題研究 QA 與同步教學](ROUND2_440_README_ZH.md)。現有 Apps Script 的 Code.gs 原封不動，只需增加 NextRound.gs 並先執行 `validateNextRoundOnly`；驗證成功後才可分批上傳，避免私有圖庫中混入半批或未核驗內容。原本 Streamlit V1.2、決策紀錄和私人 Bucket 設定均無須修改。
+**只發布第一階段成功組**；Google Drive 中另外封存的失敗／匿名驗收 ZIP 不會被這次 Apps Script 上傳。先練習幾天，1R～2R 案例與第二階段另經使用者明確確認才加入。現有 UI 透過 `TRAINER_RELEASE_PHASE` 預設 `stage1`，如將來明確同意可設 `all` 開放原有四模式，但不可把已曝光歷史題當成新樣本外。
+
+請使用 [第一階段 320 題繁體中文操作教學](STAGE1_SUCCESS_320_README_ZH.md)；Apps Script 僅需新增獨立 `NextRound.gs`（現有 `Code.gs` 不動）。使用者 Google Apps Script 與 Supabase Private Storage 的金鑰與資料均不放進 GitHub。
