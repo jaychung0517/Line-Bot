@@ -15,7 +15,9 @@ const NEXT_ROUND = Object.freeze({
   folderProperty: "NEW_ROUND_FOLDER_ID",
   zipMaxBytes: 35000000,
   singleImageMax: 3000000,
-  maxPerRun: 16,
+  maxPerRun: 24,
+  qaCursorKey: "KLINE_N2_QA_SUCCESS_CURSOR",
+  qaApprovedKey: "KLINE_N2_QA_SUCCESS_APPROVED",
   maxActiveBytes: 800000000,
   cursorPrefix: "KLINE_N2_CURSOR_",
   catalogFormat: "KLINE_PRIVATE_CATALOG_V1",
@@ -155,38 +157,45 @@ function nrAssertNoDuplicates_(ctx, catalog, pack) {
   }
 }
 
-/** Read-only; verifies all 7 SUCCESS ZIPs with 320 TRAIN cases. */
+/** Read-only: at most ONE ZIP per execution to stay under Apps Script's
+ *  per-execution runtime limit. Repeat 7 times before enabling sync.
+ *  Each ZIP is checked again during publication, so post-QA tampering fails.
+ */
 function validateNextRoundOnly() {
-  let n = 0, imgCount = 0, bytes = 0;
-  const allEvents = {}, allIDs = {};
-  for (const id of NEXT_ROUND.batchIds) {
-    const b = nrValidatePack_(id);
-    for (const row of b.pack.cases) {
-      if (row.split !== "TRAIN" || row.case_class !== "success" ||
-          allEvents[row.code+"|"+row.T] || allIDs[row.chart_id]) {
-        throw Error("新批次跨 ZIP 重複事件或非成功訓練題");
-      }
-      allEvents[row.code+"|"+row.T] = true;
-      allIDs[row.chart_id] = true;
-    }
-    n += b.pack.cases.length;
-    imgCount += b.images.length;
-    bytes += b.imageBytes;
-    console.log("來源驗證：" + id + " / " + b.pack.cases.length + " 案例");
+  const props = PropertiesService.getScriptProperties();
+  const n = Math.max(0, Math.min(
+    Number(props.getProperty(NEXT_ROUND.qaCursorKey) || 0),
+    NEXT_ROUND.batchIds.length
+  ));
+  if (n >= NEXT_ROUND.batchIds.length) {
+    props.setProperty(NEXT_ROUND.qaApprovedKey, "passed");
+    console.log("已完成第一階段 7 批 / 320 成功案例來源 QA；不包含失敗組及 1R-2R");
+    return;
   }
-  if (n !== 320 || imgCount !== 640 || bytes > NEXT_ROUND.maxActiveBytes) {
-    throw Error("新一輪批次總數或容量超出已批准規格");
+  const id = NEXT_ROUND.batchIds[n];
+  const b = nrValidatePack_(id);
+  const expected = id.endsWith("extra-03") ? 20 : 50;
+  if (b.pack.cases.length !== expected || b.images.length !== expected * 2) {
+    throw Error("批次數量驗證失敗：" + id);
   }
-  console.log("離線來源 QA 完成：" + n + " 案例、" + imgCount +
-              " 張 PNG、" + bytes + " bytes；尚未上傳");
+  props.setProperty(NEXT_ROUND.qaCursorKey, String(n + 1));
+  if (n + 1 === NEXT_ROUND.batchIds.length) {
+    props.setProperty(NEXT_ROUND.qaApprovedKey, "passed");
+    console.log("第一階段來源 QA 全部通過：7 包，320 題，640 PNG；尚未上傳");
+  } else {
+    console.log("來源 QA 已通過：" + (n + 1) + " / 7，批次 " + id + "；尚未上傳");
+  }
 }
 
-/** Upload up to 16 pictures; publish each batch manifest and catalog LAST. */
+/** Upload at most 24 pictures; publish manifest and catalog only on success. */
 function syncNextRound() {
   const lock = LockService.getScriptLock();
   if (!lock.tryLock(10000)) throw Error("另一個同步流程仍在執行");
   try {
     const ctx = props_();
+    if (ctx.props.getProperty(NEXT_ROUND.qaApprovedKey) !== "passed") {
+      throw Error("第一階段尚未完成 7 批來源驗證；請先反覆執行 validateNextRoundOnly");
+    }
     const catalog = nrCatalog_(ctx);
     const nextID = NEXT_ROUND.batchIds.find(id =>
       !catalog.packs.some(p => p.batch_id === id));
@@ -235,8 +244,8 @@ function syncNextRound() {
 function installNextRoundTrigger() {
   const has = ScriptApp.getProjectTriggers()
     .some(t => t.getHandlerFunction() === "syncNextRound");
-  if (!has) ScriptApp.newTrigger("syncNextRound").timeBased().everyMinutes(15).create();
-  console.log("每 15 分鐘分批同步，完成後自動移除排程");
+  if (!has) ScriptApp.newTrigger("syncNextRound").timeBased().everyMinutes(5).create();
+  console.log("每 5 分鐘分批同步第一階段成功組，完成後自動移除排程");
 }
 
 function stopNextRoundTrigger() {
