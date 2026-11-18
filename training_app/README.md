@@ -110,3 +110,9 @@ V1.2 介面已完成使用者桌機驗收，正式上線的網站可供桌機、
 為解決個人 Google OAuth Testing 七天到期，新方案由使用者自己的 Google Apps Script 定期讀取 Drive，對首批 16 案例 32 張 PNG、研究 manifest、索引逐一驗證 SHA256 後，才把 PNG 與私人 catalog 上傳 Supabase Private Storage。Streamlit 只按需讀取當前盲看／複盤圖片，原本的 PostgreSQL 訓練紀錄保留。Private Storage 設定與 Script Properties 由使用者在自己的帳號完成，**不能把後端 Secret Key 提交 GitHub**。
 
 完整手冊：[PRIVATE_GALLERY_STORAGE_ZH.md](PRIVATE_GALLERY_STORAGE_ZH.md)。程式與測試：private_storage_source.py、apps_script/Code.gs、tests/test_private_storage.py。未設定 Private Storage 前，既有 Google OAuth／手動 ZIP 仍可使用。首批驗收通過後才建議移除七天到期 OAuth；更多合格批次仍須獨立擴充同步器。
+
+## 新一輪 440 題圖庫（2026-11-18）
+
+已在私人 Google Drive 的專屬資料夾封存新增 200 題成功、200 題失敗與 40 題獨立歷史驗收，共 880 張盲看與複盤圖。它們仍屬 EXPLORATORY_ONLY，**尚未同步進正在使用的 Supabase Storage**。
+
+詳見 [新一輪 440 題研究 QA 與同步教學](ROUND2_440_README_ZH.md)。現有 Apps Script 的 Code.gs 原封不動，只需增加 NextRound.gs 並先執行 `validateNextRoundOnly`；驗證成功後才可分批上傳，避免私有圖庫中混入半批或未核驗內容。原本 Streamlit V1.2、決策紀錄和私人 Bucket 設定均無須修改。
