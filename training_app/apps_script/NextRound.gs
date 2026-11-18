@@ -1,12 +1,12 @@
 /**
- * Kline Next Round | 2026-11-18 | 440 cases (9 private ZIP packs)
+ * Kline Next Round | 2026-11-18 | first-stage success-only: 320 cases (7 private ZIP packs)
  *
  * IMPORTANT: copy this as a SECOND Apps Script file NextRound.gs alongside
  * the existing Code.gs. Uses the existing props_(), digest_(), fetchPrivate_(),
  * putPrivate_() and LockService. Does NOT touch the original 16-case workflow.
  *
  * Script Properties additionally require:
- *    NEW_ROUND_FOLDER_ID = the private Drive folder containing 9 zip packs
+ *    NEW_ROUND_FOLDER_ID = the private Drive folder containing success ZIP packs
  * Existing SOURCE_FOLDER_ID, SUPABASE_URL and SUPABASE_SECRET_KEY remain unchanged.
  *
  * Archive labels are EXPLORATORY_ONLY. Do not expose archive or catalog publicly.
@@ -23,9 +23,8 @@ const NEXT_ROUND = Object.freeze({
   batchIds: [
     "qa20261118-success-01", "qa20261118-success-02",
     "qa20261118-success-03", "qa20261118-success-04",
-    "qa20261118-failure-01", "qa20261118-failure-02",
-    "qa20261118-failure-03", "qa20261118-failure-04",
-    "qa20261118-holdout-01",
+    "qa20261118-success-extra-01", "qa20261118-success-extra-02",
+    "qa20261118-success-extra-03",
   ],
 });
 
@@ -83,17 +82,18 @@ function nrValidatePack_(id) {
   if (!audit.all_png_sha256 || typeof audit.all_png_sha256 !== "object") {
     throw Error("圖片來源 QA manifest 不完整");
   }
-  const usedIDs = {}, usedCodes = {};
+  const usedIDs = {}, usedEvents = {};
   const images = [];
   for (const row of pack.cases) {
     const cid = String(row.chart_id || "");
     const code = String(row.code || "");
     if (!/^CH_[0-9]{4,8}$/.test(cid) || usedIDs[cid]) throw Error("匿名 ID 重複或不合法");
-    if (!/^[0-9]{4,6}$/.test(code) || usedCodes[code]) throw Error("股票代碼重複或不合法");
-    if (!/^\d{4}-\d{2}-\d{2}$/.test(String(row.T || ""))) throw Error("訊號日格式不符");
+    if (!/^[0-9]{4,6}$/.test(code)) throw Error("股票代碼不合法");
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(String(row.T || "")) || usedEvents[code+"|"+row.T])
+      throw Error("訊號日格式錯誤或同股票同日重複");
     if (row.case_class !== "success" && row.case_class !== "failure") throw Error("案例分類不支援");
     if (row.split !== "TRAIN" && row.split !== "VALIDATION") throw Error("分組資訊錯誤");
-    usedIDs[cid] = true; usedCodes[code] = true;
+    usedIDs[cid] = true; usedEvents[code+"|"+row.T] = true;
     for (const view of ["blind","reveal"]) {
       const path = String(row[view + "_image"] || "");
       const prefix = "packs/" + id + "/" + view + "/";
@@ -114,18 +114,12 @@ function nrValidatePack_(id) {
       audit.total_png_bytes !== images.reduce((a, x) => a + x.bytes.length, 0)) {
     throw Error("圖片數量或容量 QA 不符");
   }
-  const expectedCategory = id.indexOf("-success-") >= 0 ? "success" :
-                           id.indexOf("-failure-") >= 0 ? "failure" : "holdout";
-  if (expectedCategory === "holdout") {
-    if (pack.cases.length !== 40 ||
-        pack.cases.filter(x => x.case_class === "success").length !== 20 ||
-        pack.cases.filter(x => x.case_class === "failure").length !== 20 ||
-        pack.cases.some(x => x.split !== "VALIDATION")) {
-      throw Error("匿名混合驗收批次數量不符");
-    }
-  } else if (pack.cases.length !== 50 ||
-             pack.cases.some(x => x.case_class !== expectedCategory || x.split !== "TRAIN")) {
-    throw Error("訓練批次類別、數量或 split 不符");
+  // Stage 1 is exclusively a success TRAIN pool. Failure, 1-2R and
+  // holdout ZIPs remain archived in Drive and CANNOT enter this publisher.
+  const expectedCount = id === "qa20261118-success-extra-03" ? 20 : 50;
+  if (pack.cases.length !== expectedCount ||
+      pack.cases.some(x => x.case_class !== "success" || x.split !== "TRAIN")) {
+    throw Error("只允許已通過 QA 的第一階段成功訓練案例");
   }
   return {pack: pack, images: images, imageBytes: audit.total_png_bytes};
 }
@@ -140,41 +134,47 @@ function nrCatalog_(ctx) {
 }
 
 function nrAssertNoDuplicates_(ctx, catalog, pack) {
-  const oldEventKeys = {}, oldIDs = {}, oldStockCodes = {};
+  const priorEvents = {}, priorIDs = {}, validationCodes = {};
   for (const b of catalog.packs) {
-    const manifest = nrJson_(fetchPrivate_(ctx,"packs/" + b.batch_id + "/manifest.json",false),
-                              "published pack");
+    const manifest = nrJson_(
+      fetchPrivate_(ctx, "packs/" + b.batch_id + "/manifest.json", false),
+      "published pack"
+    );
     for (const row of manifest.cases) {
-      oldEventKeys[row.code + "|" + row.T] = true;
-      oldIDs[row.chart_id] = true;
-      oldStockCodes[row.code] = true;
+      priorEvents[row.code + "|" + row.T] = true;
+      priorIDs[row.chart_id] = true;
+      if (row.split === "VALIDATION") validationCodes[row.code] = true;
     }
   }
-  // The new selection deliberately reserves entirely distinct tickers, not
-  // only distinct signal dates, so no validation shares a stock with training.
   for (const row of pack.cases) {
-    if (oldEventKeys[row.code + "|" + row.T] || oldIDs[row.chart_id] || oldStockCodes[row.code]) {
-      throw Error("新舊批次重複股票／訊號，停止避免驗收洩漏");
+    if (row.split !== "TRAIN" || row.case_class !== "success" ||
+        priorEvents[row.code + "|" + row.T] || priorIDs[row.chart_id] ||
+        validationCodes[row.code]) {
+      throw Error("新批與已發布圖庫之案例 ID／事件重複，或與驗收股票交叉");
     }
   }
 }
 
-/** Read-only; validates all 9 ZIP bundles in Drive and prints aggregate counts. */
+/** Read-only; verifies all 7 SUCCESS ZIPs with 320 TRAIN cases. */
 function validateNextRoundOnly() {
   let n = 0, imgCount = 0, bytes = 0;
-  const allCodes = {};
+  const allEvents = {}, allIDs = {};
   for (const id of NEXT_ROUND.batchIds) {
     const b = nrValidatePack_(id);
     for (const row of b.pack.cases) {
-      if (allCodes[row.code]) throw Error("新批次跨 ZIP 重複股票：" + row.code);
-      allCodes[row.code] = true;
+      if (row.split !== "TRAIN" || row.case_class !== "success" ||
+          allEvents[row.code+"|"+row.T] || allIDs[row.chart_id]) {
+        throw Error("新批次跨 ZIP 重複事件或非成功訓練題");
+      }
+      allEvents[row.code+"|"+row.T] = true;
+      allIDs[row.chart_id] = true;
     }
     n += b.pack.cases.length;
     imgCount += b.images.length;
     bytes += b.imageBytes;
     console.log("來源驗證：" + id + " / " + b.pack.cases.length + " 案例");
   }
-  if (n !== 440 || imgCount !== 880 || bytes > NEXT_ROUND.maxActiveBytes) {
+  if (n !== 320 || imgCount !== 640 || bytes > NEXT_ROUND.maxActiveBytes) {
     throw Error("新一輪批次總數或容量超出已批准規格");
   }
   console.log("離線來源 QA 完成：" + n + " 案例、" + imgCount +
@@ -191,7 +191,7 @@ function syncNextRound() {
     const nextID = NEXT_ROUND.batchIds.find(id =>
       !catalog.packs.some(p => p.batch_id === id));
     if (!nextID) {
-      console.log("全部 9 批圖庫已發布，無需再上傳");
+      console.log("第一階段全部 7 批成功圖庫已發布，無需再上傳");
       stopNextRoundTrigger();
       return;
     }
@@ -224,7 +224,7 @@ function syncNextRound() {
     console.log("已發布批次 " + nextID + "，目前 catalog 共 " + catalog.packs.length + " 批");
     if (NEXT_ROUND.batchIds.every(id => catalog.packs.some(p => p.batch_id === id))) {
       stopNextRoundTrigger();
-      console.log("新一輪 440 案例同步完成");
+      console.log("第一階段成功 320 案例同步完成，失敗與 1-2R 未啟用");
     }
   } finally {
     lock.releaseLock();
