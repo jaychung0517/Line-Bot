@@ -88,8 +88,16 @@ div[data-testid="stButton"] button {min-height:2.6rem; font-weight:650;}
 
 st.markdown('<div class="compact-heading">台股 K 線決策訓練 <span style="color:#87909b">｜副線 V1.2</span></div>', unsafe_allow_html=True)
 bar1, bar2, bar3 = st.columns([2.5, 1.2, 1.1], gap="small")
+# The default release is intentionally only the successful first-stage pool.
+# Do not expose failure, boundary, advanced or historical validation until
+# the user explicitly approves the next stage. Existing stored records remain.
+release_phase = str(secret("TRAINER_RELEASE_PHASE", "stage1")).lower().strip()
+if release_phase not in {"stage1", "all"}:
+    st.error("TRAINER_RELEASE_PHASE 設定錯誤；可用 stage1 或 all")
+    st.stop()
+released_modes = MODES[:1] if release_phase == "stage1" else MODES
 with bar1:
-    mode = st.selectbox("訓練模式", MODES, label_visibility="collapsed")
+    mode = st.selectbox("訓練模式", released_modes, label_visibility="collapsed")
 with bar2:
     reviewer = st.text_input("學員代號", value="local", placeholder="學員代號",
                              max_chars=48, label_visibility="collapsed").strip()
