@@ -243,6 +243,16 @@ function syncPilot16() {
   }
 }
 
+/** Run this first: verify all 16 cases and SHA without calling Supabase. */
+function validatePilotOnly() {
+  const folderId = PropertiesService.getScriptProperties().getProperty("SOURCE_FOLDER_ID");
+  if (!folderId) throw Error("請先設定 SOURCE_FOLDER_ID");
+  const src = readPilot_(folderId);
+  console.log("來源 QA 成功：" + src.pack.cases.length + " 案例、" +
+              src.uploadImages.length + " 張 PNG、" + src.imageBytes +
+              " bytes；尚未上傳任何檔案");
+}
+
 function installPilotTrigger() {
   const existing = ScriptApp.getProjectTriggers()
     .some(t => t.getHandlerFunction() === "syncPilot16");
