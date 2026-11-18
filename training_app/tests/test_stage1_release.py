@@ -10,7 +10,7 @@ ROOT = Path(__file__).resolve().parents[1]
 class Stage1ReleaseTests(unittest.TestCase):
     def test_success_only_allowlist_and_expected_pack_count(self):
         code = (ROOT / "apps_script" / "NextRound.gs").read_text(encoding="utf-8")
-        match = re.search(r"batchIds:\\s*\\[([\\s\\S]*?)\\]", code)
+        match = re.search(r"batchIds:\s*\[([\s\S]*?)\]", code)
         self.assertIsNotNone(match)
         ids = re.findall(r'"(qa20261118-[^"]+)"', match.group(1))
         self.assertEqual(len(ids), 7)
