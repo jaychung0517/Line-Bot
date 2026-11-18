@@ -26,4 +26,8 @@ jobs:
       - name: Python syntax
         run: python -m compileall -q training_app
       - name: Apps Script JavaScript syntax
-        run: cp training_app/apps_script/Code.gs /tmp/kline_gallery_sync.js && node --check /tmp/kline_gallery_sync.js
+        run: |
+          cp training_app/apps_script/Code.gs /tmp/kline_gallery_sync.js
+          node --check /tmp/kline_gallery_sync.js
+          cp training_app/apps_script/NextRound.gs /tmp/kline_next_round.js
+          node --check /tmp/kline_next_round.js

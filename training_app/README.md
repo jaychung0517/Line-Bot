@@ -110,3 +110,11 @@ V1.2 介面已完成使用者桌機驗收，正式上線的網站可供桌機、
 為解決個人 Google OAuth Testing 七天到期，新方案由使用者自己的 Google Apps Script 定期讀取 Drive，對首批 16 案例 32 張 PNG、研究 manifest、索引逐一驗證 SHA256 後，才把 PNG 與私人 catalog 上傳 Supabase Private Storage。Streamlit 只按需讀取當前盲看／複盤圖片，原本的 PostgreSQL 訓練紀錄保留。Private Storage 設定與 Script Properties 由使用者在自己的帳號完成，**不能把後端 Secret Key 提交 GitHub**。
 
 完整手冊：[PRIVATE_GALLERY_STORAGE_ZH.md](PRIVATE_GALLERY_STORAGE_ZH.md)。程式與測試：private_storage_source.py、apps_script/Code.gs、tests/test_private_storage.py。未設定 Private Storage 前，既有 Google OAuth／手動 ZIP 仍可使用。首批驗收通過後才建議移除七天到期 OAuth；更多合格批次仍須獨立擴充同步器。
+
+## 目前啟用：第一階段成功組（2026-11-18）
+
+已封存首批 16 案例，並從最初 497 個成功候選經原始日 K、風控與期段驗證，安全產出新增 **320 題成功訓練案例**（200 原批＋120 額外），共 640 張 PNG。加上首批 6 題成功訓練，預計上線後共 326 題。
+
+**只發布第一階段成功組**；Google Drive 中另外封存的失敗／匿名驗收 ZIP 不會被這次 Apps Script 上傳。先練習幾天，1R～2R 案例與第二階段另經使用者明確確認才加入。現有 UI 透過 `TRAINER_RELEASE_PHASE` 預設 `stage1`，如將來明確同意可設 `all` 開放原有四模式，但不可把已曝光歷史題當成新樣本外。
+
+請使用 [第一階段 320 題繁體中文操作教學](STAGE1_SUCCESS_320_README_ZH.md)；Apps Script 僅需新增獨立 `NextRound.gs`（現有 `Code.gs` 不動）。使用者 Google Apps Script 與 Supabase Private Storage 的金鑰與資料均不放進 GitHub。
