@@ -34,6 +34,7 @@ SPOT_SOURCE = "TaiwanVariousIndicators5Seconds"
 STOCK_ID = re.compile(r"^[0-9]{4}$")
 SHA = re.compile(r"^[a-f0-9]{64}$")
 UNPRICED_STOCK_REPLY = "SOURCE_UNPRICED_ACTIVITY_REQUIRES_PIT_REVIEW"
+ZERO_ACTIVITY_STOCK_REPLY = "SOURCE_ZERO_ACTIVITY_NOT_PROOF_OF_DELIST_OR_HALT"
 
 
 def canon(x):
@@ -134,6 +135,8 @@ def stock_parse(raw:bytes,code:str,day:str):
         raise ValueError("Non-finite stock source OHLCV")
     if o == h == l == c == 0 and v > 0 and m > 0:
         return {"raw_sha256": digest(raw), "rows": 1, "status": UNPRICED_STOCK_REPLY}
+    if o == h == l == c == v == m == 0 and float(x.get("Trading_turnover", -1)) == 0:
+        return {"raw_sha256": digest(raw), "rows": 1, "status": ZERO_ACTIVITY_STOCK_REPLY}
     if min(o,h,l,c)<=0 or h<max(o,l,c) or l>min(o,c) or v<0 or m<0:
         raise ValueError("Invalid stock source OHLCV")
     return {"raw_sha256":digest(raw),"rows":1,"status":"OHLCV_SOURCE_CANDIDATE_NOT_PIT_VERIFIED"}
@@ -163,7 +166,7 @@ def reconcile_unpriced_stock_replies(state, originals_dir):
         if digest(raw) != info["raw_sha256"]:
             raise ValueError("Previous reviewed stock reply SHA mismatch")
         reply = stock_parse(raw, code, day)
-        if reply["status"] != UNPRICED_STOCK_REPLY:
+        if reply["status"] not in (UNPRICED_STOCK_REPLY, ZERO_ACTIVITY_STOCK_REPLY):
             raise ValueError("Unresolved prior stock source review; no silent skip")
         day_state = state["stock_days"][day]
         day_state["completed"][code] = {**reply, "archive_run_id": run_id}
@@ -344,6 +347,11 @@ def collect(out:Path,run_id:str,previous:Path|None=None,stock_base:Path|None=Non
         for day_state in state["stock_days"].values()
         for reply in day_state["completed"].values()
     )
+    stock_zero_activity = sum(
+        reply["status"] == ZERO_ACTIVITY_STOCK_REPLY
+        for day_state in state["stock_days"].values()
+        for reply in day_state["completed"].values()
+    )
     stock_full=[d for d in days if d in state["stock_days"] and
                 not state["stock_days"][d]["review"] and
                 len(state["stock_days"][d]["completed"])==len(state["codes"])]
@@ -353,6 +361,7 @@ def collect(out:Path,run_id:str,previous:Path|None=None,stock_base:Path|None=Non
         "spot_1330_candidate_days":market_count,"stock_source_fully_attempted_days":len(stock_full),
         "stock_source_fully_attempted_dates":stock_full,"stock_code_source_replies":stock_done,
         "stock_unpriced_source_replies":stock_unpriced,
+        "stock_zero_activity_source_replies":stock_zero_activity,
         "target_code_count":len(state["codes"]),"unpaired_market_days":sorted(set(state["spot"])-set(stock_full)),
         "market_sessions_ahead_of_stock":max(0,market_count-len(stock_full)),
         "market_lead_limit":2,

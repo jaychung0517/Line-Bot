@@ -163,13 +163,16 @@ def test_unpriced_activity_is_preserved_without_claiming_a_candle():
         m.stock_parse(json.dumps(raw).encode(), "1538", "2026-11-16")
 
 
-def test_previous_unpriced_stock_reply_resumes_without_refetch(tmp_path):
+@pytest.mark.parametrize("zero_activity", [False, True])
+def test_previous_unpriced_stock_reply_resumes_without_refetch(tmp_path, zero_activity):
     stock, spot = baselines(tmp_path)
     state = m.verify_baselines(stock, spot)
     day, run, code = "2026-11-16", "1009", CODES[0]
     state["spot"][day] = {"archive_run_id": run}
     raw = json.loads(raw_quote(m.STOCK_SOURCE, day, code, "test-secret"))
     raw["data"][0].update(open=0, max=0, min=0, close=0)
+    if zero_activity:
+        raw["data"][0].update(Trading_Volume=0, Trading_money=0, Trading_turnover=0)
     raw = json.dumps(raw).encode()
     state["stock_days"][day] = {
         "roster_sha": m.digest(m.canon(state["codes"])),
@@ -196,6 +199,7 @@ def test_previous_unpriced_stock_reply_resumes_without_refetch(tmp_path):
                    review_originals_dir=tmp_path, max_calls=1, token="test-secret",
                    quota_reader=safe_quota, getter=next_symbol)
     assert qa["stock_code_source_replies"] == 2
-    assert qa["stock_unpriced_source_replies"] == 1
+    assert qa["stock_unpriced_source_replies"] == int(not zero_activity)
+    assert qa["stock_zero_activity_source_replies"] == int(zero_activity)
     assert not qa["ordinary_stock_issuer_day_PIT_accepted"]
     assert m.verify(tmp_path / "out")["new_source_requests"] == 1
