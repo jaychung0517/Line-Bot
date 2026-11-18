@@ -56,6 +56,14 @@ function objectUrl_(ctx, path) {
     path.split("/").map(encodeURIComponent).join("/");
 }
 
+function uploadUrl_(ctx, path) {
+  if (!/^[A-Za-z0-9_./-]+$/.test(path) || path.includes("..")) {
+    throw Error("不合法的 Supabase 上傳路徑");
+  }
+  return ctx.endpoint + "/storage/v1/object/" + CFG.bucket + "/" +
+    path.split("/").map(encodeURIComponent).join("/");
+}
+
 function fetchPrivate_(ctx, path, allowMissing) {
   const res = UrlFetchApp.fetch(objectUrl_(ctx, path), {
     method: "get", headers: headers_(ctx.key), muteHttpExceptions: true,
@@ -70,7 +78,7 @@ function fetchPrivate_(ctx, path, allowMissing) {
 function putPrivate_(ctx, path, bytes, mime, expected, upsert) {
   const headers = headers_(ctx.key);
   if (upsert) headers["x-upsert"] = "true";
-  const res = UrlFetchApp.fetch(objectUrl_(ctx, path), {
+  const res = UrlFetchApp.fetch(uploadUrl_(ctx, path), {
     method: "post", contentType: mime, headers,
     payload: bytes, muteHttpExceptions: true, followRedirects: false,
   });
