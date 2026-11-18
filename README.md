@@ -50,3 +50,9 @@ STREAMLIT: `streamlit run stock_scorer_integrated.py`。
 - **開發原則：** 先確認 16 案例功能／不同裝置樣式，再擴充每日 200 成功題、第二階段另加 200 失敗題、進階組多類型，並保持未揭露的獨立驗收資料集。
 
 - **Google Drive OAuth 個人授權：** 因 GCP 安全政策可能禁止服務帳號金鑰，可使用本機 Desktop OAuth 取得離線憑證；詳見 [繁體中文 Drive OAuth 設定手冊](training_app/DRIVE_OAUTH_SETUP_ZH.md)。憑證只存私人 Streamlit Secrets，不存 GitHub；Testing 授權有 7 天期限。
+
+## 私人圖庫容量與同步（新增）
+
+以 Google Drive 永久保存原始圖庫、Google Apps Script（個人授權）把已核對的 PNG 逐批上傳 Supabase **Private Storage**，再由私人 Streamlit App 逐張讀取；Supabase PostgreSQL 繼續保存練習紀錄。首批 16 案例 32 張 PNG 約 5.94 MB，不公開研究圖庫、不依賴 Streamlit 七天測試 OAuth。
+
+目前只完成首批 16 題的同步模組，還沒有啟用新的 Apps Script 或將私人 Storage 金鑰設定到使用者環境；請依 [繁體中文 Private Gallery 部署教學](training_app/PRIVATE_GALLERY_STORAGE_ZH.md) 配置。正式數百題擴充需驗收合格的新批次，不能把未驗證事件自動當題目。此功能和原本掃描器、LINE、Kronos、研究排程相互隔離。

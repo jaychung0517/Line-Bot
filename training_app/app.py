@@ -6,6 +6,7 @@ from pathlib import Path
 import streamlit as st
 from logic import case_financials, is_success, load_gallery, pools, stable_order
 from storage import RecordStore
+from private_storage_source import BUCKET_NAME, load_private_catalog, fetch_private_image
 
 st.set_page_config(page_title="K 線決策訓練", page_icon="📈", layout="wide",
                    initial_sidebar_state="collapsed")
@@ -30,6 +31,16 @@ def parse_gallery(blob):
 def load_drive_cases(folder_id, service_account, oauth_user):
     from drive_source import fetch_pilot_zip
     return fetch_pilot_zip(folder_id, service_account=service_account, oauth_user=oauth_user)
+
+
+@st.cache_data(show_spinner=False, ttl=1800)
+def storage_catalog(url, key, bucket):
+    return load_private_catalog(url, key, bucket)
+
+
+@st.cache_data(show_spinner=False, ttl=3600, max_entries=100)
+def storage_image(url, key, bucket, image_path, image_sha):
+    return fetch_private_image(url, key, bucket, image_path, image_sha)
 
 
 def secret(name, default=""):
@@ -101,109 +112,147 @@ if not 0 < fixed_capital <= 100000000:
     st.error("固定模擬投入金額設定不正確")
     st.stop()
 
-folder_id = str(secret("TRAINER_DRIVE_FOLDER_ID", "")).strip()
-service_account = secret("TRAINER_DRIVE_SERVICE_ACCOUNT_JSON")
-oauth_user = {
-    "client_id": str(secret("TRAINER_DRIVE_OAUTH_CLIENT_ID", "")).strip(),
-    "client_secret": str(secret("TRAINER_DRIVE_OAUTH_CLIENT_SECRET", "")).strip(),
-    "refresh_token": str(secret("TRAINER_DRIVE_OAUTH_REFRESH_TOKEN", "")).strip(),
-}
-oauth_configured = all(oauth_user.values())
-oauth_partial = any(oauth_user.values()) and not oauth_configured
-zip_bytes = None
+storage_url = str(secret("TRAINER_SUPABASE_URL", "")).strip()
+storage_key = str(secret("TRAINER_STORAGE_SECRET_KEY", "")).strip()
+storage_bucket = str(secret("TRAINER_STORAGE_BUCKET", BUCKET_NAME)).strip()
+storage_active = False
+rows, images = [], {}
 source_name = ""
-if oauth_partial:
-    st.error("Google Drive OAuth Secrets 尚未填齊 Client ID、Client Secret 與 Refresh Token。")
-    st.stop()
-if folder_id and (oauth_configured or service_account):
+
+# Private Storage takes priority only after an approved catalog exists.
+# Failed rollout does not interrupt the already working Drive OAuth/ZIP path.
+if storage_url and storage_key:
     try:
-        zip_bytes = load_drive_cases(
-            folder_id,
-            None if oauth_configured else service_account,
-            oauth_user if oauth_configured else None,
-        )
-        source_name = "私人 Google Drive（OAuth 唯讀，快取一小時）" if oauth_configured else "私人 Google Drive（服務帳號唯讀）"
+        rows = storage_catalog(storage_url, storage_key, storage_bucket)
+        storage_active = True
+        source_name = "Supabase 私有圖庫（PNG 按需載入）"
     except Exception:
-        st.warning("Google Drive 自動讀取失敗：請確認 OAuth 授權期限、Drive API、圖庫權限和指定 ZIP。可先手動匯入。")
+        st.warning("Supabase 私有圖庫尚未就緒，暫時使用既有 Google Drive／ZIP 來源。")
 
-if zip_bytes is None:
-    local_zip = Path(os.environ.get("TRAINER_CASE_ZIP", str(BASE / "data" / "cases16.zip")))
-    if local_zip.is_file():
-        zip_bytes = local_zip.read_bytes()
-        source_name = "本機私人圖庫"
-    else:
-        already_uploaded = st.session_state.get("case_upload") is not None
-        with st.expander("案例來源（已匯入可收合）" if already_uploaded else "匯入 16 案例 ZIP",
-                         expanded=not already_uploaded):
-            upload = st.file_uploader("選擇私人圖庫 ZIP", type=["zip"],
-                                      key="case_upload", label_visibility="collapsed")
-        if upload is not None:
-            zip_bytes = upload.getvalue()
-            source_name = "本次匯入"
-
-if zip_bytes is None:
-    st.info("請先匯入既有 16 案例 ZIP；正式部署可設定唯讀 Google Drive 憑證以免手動上傳。")
-    st.stop()
-
-try:
-    rows, images, dataset_sha = parse_gallery(zip_bytes)
-except Exception as exc:
-    st.error(f"案例檔案驗證未通過：{exc}")
-    st.stop()
+if not storage_active:
+    folder_id = str(secret("TRAINER_DRIVE_FOLDER_ID", "")).strip()
+    service_account = secret("TRAINER_DRIVE_SERVICE_ACCOUNT_JSON")
+    oauth_user = {
+        "client_id": str(secret("TRAINER_DRIVE_OAUTH_CLIENT_ID", "")).strip(),
+        "client_secret": str(secret("TRAINER_DRIVE_OAUTH_CLIENT_SECRET", "")).strip(),
+        "refresh_token": str(secret("TRAINER_DRIVE_OAUTH_REFRESH_TOKEN", "")).strip(),
+    }
+    oauth_configured = all(oauth_user.values())
+    oauth_partial = any(oauth_user.values()) and not oauth_configured
+    zip_bytes = None
+    source_name = ""
+    if oauth_partial:
+        st.error("Google Drive OAuth Secrets 尚未填齊 Client ID、Client Secret 與 Refresh Token。")
+        st.stop()
+    if folder_id and (oauth_configured or service_account):
+        try:
+            zip_bytes = load_drive_cases(
+                folder_id,
+                None if oauth_configured else service_account,
+                oauth_user if oauth_configured else None,
+            )
+            source_name = "私人 Google Drive（OAuth 唯讀，快取一小時）" if oauth_configured else "私人 Google Drive（服務帳號唯讀）"
+        except Exception:
+            st.warning("Google Drive 自動讀取失敗：請確認 OAuth 授權期限、Drive API、圖庫權限和指定 ZIP。可先手動匯入。")
+    
+    if zip_bytes is None:
+        local_zip = Path(os.environ.get("TRAINER_CASE_ZIP", str(BASE / "data" / "cases16.zip")))
+        if local_zip.is_file():
+            zip_bytes = local_zip.read_bytes()
+            source_name = "本機私人圖庫"
+        else:
+            already_uploaded = st.session_state.get("case_upload") is not None
+            with st.expander("案例來源（已匯入可收合）" if already_uploaded else "匯入 16 案例 ZIP",
+                             expanded=not already_uploaded):
+                upload = st.file_uploader("選擇私人圖庫 ZIP", type=["zip"],
+                                          key="case_upload", label_visibility="collapsed")
+            if upload is not None:
+                zip_bytes = upload.getvalue()
+                source_name = "本次匯入"
+    
+    if zip_bytes is None:
+        st.info("請先匯入既有 16 案例 ZIP；正式部署可設定唯讀 Google Drive 憑證以免手動上傳。")
+        st.stop()
+    
+    try:
+        rows, images, dataset_sha = parse_gallery(zip_bytes)
+    except Exception as exc:
+        st.error(f"案例檔案驗證未通過：{exc}")
+        st.stop()
+    
+    # Existing 16-case source has a stable source-manifest hash already used
+    # in PostgreSQL. Keep it to preserve old progress after source migration.
+    for record in rows:
+        record["dataset_sha"] = dataset_sha
 
 all_pools = pools(rows)
 pool = all_pools[mode]
 validation = mode.startswith("實戰驗收")
 scored_mode = validation or mode.startswith("第三階段")
+pool_keys = {(r["dataset_sha"], r["chart_id"]) for r in pool}
 try:
     with db() as conn:
         if scored_mode:
             records = conn.execute(
-                """SELECT chart_id, choice, success, median_r FROM decisions
-                WHERE reviewer=? AND dataset_sha=? AND mode=?""",
-                (reviewer, dataset_sha, mode),
+                """SELECT dataset_sha, chart_id, choice, success, median_r FROM decisions
+                WHERE reviewer=? AND mode=?""", (reviewer, mode),
             ).fetchall()
         else:
             records = conn.execute(
-                """SELECT chart_id FROM practice_views
-                WHERE reviewer=? AND dataset_sha=? AND mode=?""",
-                (reviewer, dataset_sha, mode),
+                """SELECT dataset_sha, chart_id FROM practice_views
+                WHERE reviewer=? AND mode=?""", (reviewer, mode),
             ).fetchall()
 except Exception:
-    st.error("無法讀取訓練紀錄資料庫。若已設定 PostgreSQL，請確認連線及權限；不會改用暫存資料庫。")
+    st.error("無法讀取訓練紀錄資料庫，請確認 PostgreSQL 連線和權限。")
     st.stop()
 
-completed = {r[0]: r for r in records}
-identity = (reviewer, mode, dataset_sha)
+completed = {(r[0], r[1]): r for r in records if (r[0], r[1]) in pool_keys}
+# Use the set of published cases as identity; new batches don't invalidate
+# results for older packs, and the unchanged pilot SHA keeps old records.
+import hashlib
+pool_hash = hashlib.sha256(
+    repr(sorted(pool_keys)).encode("utf-8")).hexdigest()
+identity = (reviewer, mode, pool_hash)
 if st.session_state.get("active_identity") != identity:
     st.session_state["active_identity"] = identity
     st.session_state["reveal_id"] = None
 
 ordered = stable_order(pool, mode)
-revealed_id = st.session_state.get("reveal_id")
-if revealed_id and revealed_id in {r["chart_id"] for r in pool} and (
-        revealed_id in completed if scored_mode else revealed_id not in completed):
-    active = next(r for r in ordered if r["chart_id"] == revealed_id)
+revealed_key = st.session_state.get("reveal_id")
+if revealed_key and revealed_key in pool_keys and (
+        revealed_key in completed if scored_mode else revealed_key not in completed):
+    active = next(r for r in ordered if (r["dataset_sha"], r["chart_id"]) == revealed_key)
     showing_reveal = True
 else:
-    active = next((r for r in ordered if r["chart_id"] not in completed), None)
+    active = next((r for r in ordered
+                   if (r["dataset_sha"], r["chart_id"]) not in completed), None)
     showing_reveal = False
 
 st.progress(len(completed) / max(len(pool), 1),
             text=f"{'驗收' if validation else '進階練習' if scored_mode else '學習'} {len(completed)}/{len(pool)} 題 · {source_name}")
 
 if active is None:
-    st.success("本模式的案例已全部完成。")
+    st.success("本模式的案例已全部完成。" if pool else "本模式目前沒有已驗收的訓練題。")
 else:
     cid = active["chart_id"]
+    active_key = (active["dataset_sha"], cid)
     label = "複盤" if showing_reveal else "盲看"
     st.markdown(
         f'<div class="case-head"><span>匿名案例 {cid} · {label}</span>'
         f'<span style="font-weight:400;color:#8a919d">{("決策驗收" if validation else "進階決策練習" if scored_mode else "自由觀察")}</span></div>',
         unsafe_allow_html=True,
     )
-    st.image(images[(cid, "reveal" if showing_reveal else "blind")],
-             use_container_width=True)
+    view = "reveal" if showing_reveal else "blind"
+    try:
+        image_bytes = (
+            storage_image(storage_url, storage_key, storage_bucket,
+                          active[f"{view}_image"], active[f"{view}_sha256"])
+            if storage_active else images[(cid, view)]
+        )
+    except Exception:
+        st.error("圖片下載或 SHA256 驗證失敗，已停止顯示該圖。")
+        st.stop()
+    st.image(image_bytes, use_container_width=True)
     if not showing_reveal:
         if scored_mode:
             a, b = st.columns(2, gap="small")
@@ -220,15 +269,15 @@ else:
                         """INSERT INTO decisions
                            (reviewer,dataset_sha,mode,chart_id,choice,success,median_r,answered_utc)
                            VALUES(?,?,?,?,?,?,?,?) ON CONFLICT DO NOTHING""",
-                        (reviewer, dataset_sha, mode, cid, answer,
+                        (reviewer, active["dataset_sha"], mode, cid, answer,
                          int(is_success(active)), float(active["median_net_R_8mode"]),
                          datetime.now(timezone.utc).isoformat()),
                     )
-                st.session_state["reveal_id"] = cid
+                st.session_state["reveal_id"] = active_key
                 st.rerun()
         else:
             if st.button("揭露複盤圖", type="primary", use_container_width=True):
-                st.session_state["reveal_id"] = cid
+                st.session_state["reveal_id"] = active_key
                 st.rerun()
     else:
         # Keep the action immediately below the chart in BOTH blind/reveal views.
@@ -240,7 +289,7 @@ else:
                         """INSERT INTO practice_views
                         (reviewer,dataset_sha,mode,chart_id,viewed_utc)
                         VALUES(?,?,?,?,?) ON CONFLICT DO NOTHING""",
-                        (reviewer, dataset_sha, mode, cid,
+                        (reviewer, active["dataset_sha"], mode, cid,
                          datetime.now(timezone.utc).isoformat()),
                     )
             st.session_state["reveal_id"] = None
@@ -251,7 +300,7 @@ else:
         fin = case_financials(active, fixed_capital)
         known_pct = (f"{fin['pct']:+.2f}%" if fin["pct"] is not None else "待主線同步")
         known_cash = (f"NT$ {fin['cash']:+,.0f}" if fin["cash"] is not None else "待主線同步")
-        choice_text = f"你的判斷：{'買入' if completed[cid][1]=='BUY' else '不買'} · " if scored_mode else ""
+        choice_text = f"你的判斷：{'買入' if completed[active_key][2]=='BUY' else '不買'} · " if scored_mode else ""
         st.markdown(
             f'<div class="result-bar">{choice_text}研究分類：'
             f'{"成功" if is_success(active) else "失敗"} · 八模式淨 R 中位數：'
@@ -264,13 +313,13 @@ else:
         st.caption(f"股票 {active['code']}／訊號日 {active['T']} · EXPLORATORY_ONLY；僅作案例教學。")
 
 if scored_mode:
-    buys = [r for r in records if r[1] == "BUY"]
-    wins = sum(r[2] == 1 for r in buys)
+    buys = [r for r in completed.values() if r[2] == "BUY"]
+    wins = sum(r[3] == 1 for r in buys)
     win_rate = f"{wins/len(buys):.1%}" if buys else "樣本不足"
-    buy_rate = f"{len(buys)/len(records):.1%}" if records else "樣本不足"
-    avg_r = f"{sum(r[3] for r in buys)/len(buys):+.2f}R" if buys else "樣本不足"
-    buy_rows = {r["chart_id"]: r for r in pool}
-    returns = [case_financials(buy_rows[b[0]], fixed_capital) for b in buys]
+    buy_rate = f"{len(buys)/len(completed):.1%}" if completed else "樣本不足"
+    avg_r = f"{sum(r[4] for r in buys)/len(buys):+.2f}R" if buys else "樣本不足"
+    buy_rows = {(r["dataset_sha"], r["chart_id"]): r for r in pool}
+    returns = [case_financials(buy_rows[(b[0], b[1])], fixed_capital) for b in buys]
     percent_complete = bool(returns) and all(f["pct"] is not None for f in returns)
     cash_complete = bool(returns) and all(f["cash"] is not None for f in returns)
     avg_percent = (f"{sum(f['pct'] for f in returns)/len(returns):+.2f}%"

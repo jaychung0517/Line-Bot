@@ -104,3 +104,9 @@ V1.2 介面已完成使用者桌機驗收，正式上線的網站可供桌機、
 若 GCP 組織政策禁止產生服務帳號 JSON 金鑰，可改用 Google OAuth Desktop app 的個人離線授權。請詳閱 [Google Drive OAuth 操作教學](DRIVE_OAUTH_SETUP_ZH.md)；先於本機安全取得 Refresh Token，然後將 Client ID、Client Secret、Refresh Token 存入私人 Streamlit Secrets。授權程式只讀取指定 16 案例 ZIP、不修改主線或 Supabase。
 
 注意：External / Testing 授權的 Refresh Token 可能在 7 天後失效，屆時要重新授權；不能把 OAuth Desktop JSON 或 Token 存在 GitHub。
+
+## Google Drive → Supabase Private Storage（PNG-only）
+
+為解決個人 Google OAuth Testing 七天到期，新方案由使用者自己的 Google Apps Script 定期讀取 Drive，對首批 16 案例 32 張 PNG、研究 manifest、索引逐一驗證 SHA256 後，才把 PNG 與私人 catalog 上傳 Supabase Private Storage。Streamlit 只按需讀取當前盲看／複盤圖片，原本的 PostgreSQL 訓練紀錄保留。Private Storage 設定與 Script Properties 由使用者在自己的帳號完成，**不能把後端 Secret Key 提交 GitHub**。
+
+完整手冊：[PRIVATE_GALLERY_STORAGE_ZH.md](PRIVATE_GALLERY_STORAGE_ZH.md)。程式與測試：private_storage_source.py、apps_script/Code.gs、tests/test_private_storage.py。未設定 Private Storage 前，既有 Google OAuth／手動 ZIP 仍可使用。首批驗收通過後才建議移除七天到期 OAuth；更多合格批次仍須獨立擴充同步器。
