@@ -62,18 +62,33 @@ def load_gallery(blob):
         return rows, images, sha256(arc.read(MANIFEST))
 
 
-def pools(rows):
-    """Training stages are separate views over training-only cases.
+def case_class(row):
+    """New explicit label; legacy pilot labels remain backward compatible."""
+    if row.get("case_class"):
+        return row["case_class"]
+    group = row.get("market_group", "")
+    if group == "SUCCESS_8MODE_GE2R":
+        return "success"
+    if group == "FAILURE_8MODE_LT0R":
+        return "failure"
+    return "normal"
 
-    Advanced = all TRAINING cases. Validation holdout is never exposed in
-    successful/failed/advanced training, regardless of label.
-    """
-    train = [r for r in rows if r["chart_id"] not in HOLDOUT]
+
+def study_split(row):
+    """Holdout status is immutable and must never leak into training."""
+    if row.get("split"):
+        return row["split"]
+    return "VALIDATION" if row["chart_id"] in HOLDOUT else "TRAIN"
+
+
+def pools(rows):
+    train = [r for r in rows if study_split(r) == "TRAIN"]
+    validation = [r for r in rows if study_split(r) == "VALIDATION"]
     return {
-        "第一階段｜成功組": [r for r in train if is_success(r)],
-        "第二階段｜失敗組": [r for r in train if not is_success(r)],
+        "第一階段｜成功組": [r for r in train if case_class(r) == "success"],
+        "第二階段｜失敗組": [r for r in train if case_class(r) == "failure"],
         "第三階段｜進階組": train,
-        "實戰驗收｜匿名混合": [r for r in rows if r["chart_id"] in HOLDOUT],
+        "實戰驗收｜匿名混合": validation,
     }
 
 
@@ -121,4 +136,4 @@ def stable_order(rows, mode):
 
 
 def is_success(row):
-    return row["market_group"] == "SUCCESS_8MODE_GE2R"
+    return case_class(row) == "success"
