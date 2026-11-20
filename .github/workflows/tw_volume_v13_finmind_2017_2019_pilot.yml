@@ -53,20 +53,36 @@ jobs:
           else
             echo "permit=true" >> "$GITHUB_OUTPUT"
           fi
+      - name: Restore immutable non-secret source seeds from private Actions cache
+        id: seedcache
+        if: steps.idle.outputs.permit == 'true'
+        uses: actions/cache/restore@v4
+        with:
+          path: |
+            prior_finmind_info.zip
+            prior_finmind_other.zip
+            predecessor_2020_22.zip
+          key: v13-private-seeds-2017-19-2020-22-80002d306cba-v1
       - name: Restore exact historic roster and 2020-22 source checkpoint
         if: steps.idle.outputs.permit == 'true'
         run: |
           set -euo pipefail
-          gh api "repos/$GITHUB_REPOSITORY/actions/artifacts/14040307111/zip" > prior_finmind_info.zip
-          gh api "repos/$GITHUB_REPOSITORY/actions/artifacts/14038697023/zip" > prior_finmind_other.zip
+          if [[ ! -s prior_finmind_info.zip ]]; then
+            gh api "repos/$GITHUB_REPOSITORY/actions/artifacts/14040307111/zip" > prior_finmind_info.zip
+          fi
+          if [[ ! -s prior_finmind_other.zip ]]; then
+            gh api "repos/$GITHUB_REPOSITORY/actions/artifacts/14038697023/zip" > prior_finmind_other.zip
+          fi
           echo "dbd05b027814c7adcfdae8a96be631298bb85f0b508f73b07447b70787b48fe0  prior_finmind_info.zip" | sha256sum -c -
           echo "7bb132dcf98d67f984b738304d2c3734c84e4eb4a68fa4fafa7e43989409e335  prior_finmind_other.zip" | sha256sum -c -
-          parent="$(gh api "repos/$GITHUB_REPOSITORY/actions/artifacts?name=tw-volume-private-finmind-free-2020-22-cumulative-state&per_page=100" --jq '[.artifacts[] | select(.expired == false)] | sort_by(.created_at) | last | .id // empty')"
-          if [[ -z "$parent" ]]; then
-            echo "STOP: missing 2020-22 immutable historic state; do not refetch" >&2
-            exit 1
+          if [[ ! -s predecessor_2020_22.zip ]]; then
+            parent="$(gh api "repos/$GITHUB_REPOSITORY/actions/artifacts?name=tw-volume-private-finmind-free-2020-22-cumulative-state&per_page=100" --jq '[.artifacts[] | select(.expired == false)] | sort_by(.created_at) | last | .id // empty')"
+            if [[ -z "$parent" ]]; then
+              echo "STOP: both private cache and GitHub 2020-22 source evidence unavailable; no FinMind GET" >&2
+              exit 1
+            fi
+            gh api "repos/$GITHUB_REPOSITORY/actions/artifacts/$parent/zip" > predecessor_2020_22.zip
           fi
-          gh api "repos/$GITHUB_REPOSITORY/actions/artifacts/$parent/zip" > predecessor_2020_22.zip
           python - <<'PY'
           from pathlib import Path
           from research_backtest.p0_finmind_free_historical_extension_2017_2019 import prove_2020_22_source_before_older_extension
@@ -83,6 +99,15 @@ jobs:
               exit 1
             fi
           fi
+      - name: Save SHA-proven seed calendar/roster/2020-22 evidence into private cache
+        if: steps.idle.outputs.permit == 'true' && steps.seedcache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v4
+        with:
+          path: |
+            prior_finmind_info.zip
+            prior_finmind_other.zip
+            predecessor_2020_22.zip
+          key: v13-private-seeds-2017-19-2020-22-80002d306cba-v1
       - name: Recover prior isolated 2016-2021 index checkpoint (no re-request)
         if: steps.idle.outputs.permit == 'true'
         run: |
