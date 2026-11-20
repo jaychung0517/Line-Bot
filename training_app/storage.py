@@ -19,6 +19,24 @@ SCHEMA = (
         chart_id TEXT NOT NULL, viewed_utc TEXT NOT NULL,
         PRIMARY KEY(reviewer, dataset_sha, mode, chart_id)
     )""",
+    """CREATE TABLE IF NOT EXISTS training_rounds (
+        reviewer TEXT NOT NULL, mode TEXT NOT NULL,
+        round_no INTEGER NOT NULL, started_utc TEXT NOT NULL,
+        pool_sha256 TEXT NOT NULL,
+        PRIMARY KEY(reviewer, mode, round_no)
+    )""",
+    """CREATE TABLE IF NOT EXISTS training_round_items (
+        reviewer TEXT NOT NULL, mode TEXT NOT NULL,
+        round_no INTEGER NOT NULL, position INTEGER NOT NULL,
+        dataset_sha TEXT NOT NULL, chart_id TEXT NOT NULL,
+        viewed_utc TEXT NOT NULL DEFAULT '',
+        PRIMARY KEY(reviewer, mode, round_no, position),
+        UNIQUE(reviewer, mode, round_no, dataset_sha, chart_id),
+        FOREIGN KEY(reviewer, mode, round_no)
+            REFERENCES training_rounds(reviewer, mode, round_no)
+    )""",
+    """CREATE INDEX IF NOT EXISTS training_rounds_items_lookup
+       ON training_round_items(reviewer, mode, round_no)""",
 )
 
 
