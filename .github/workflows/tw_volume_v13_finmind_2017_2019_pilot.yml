@@ -9,9 +9,10 @@ on:
     paths:
       - '.github/workflows/tw_volume_v13_finmind_2017_2019_pilot.yml'
   schedule:
-    # Hourly at :43 UTC, but yield when any other repo Actions runs.
+    # Hourly at :53 UTC. Refresh cron registration after observed missed runs;
+    # GitHub schedules are best-effort; keep repo-idle/FinMind budget gates.
     # 7 stock + 3 market candidate requests MAX per hour; daily sources first.
-    - cron: '43 * * * *'
+    - cron: '53 * * * *'
 
 permissions:
   contents: read
