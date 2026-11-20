@@ -1,7 +1,7 @@
-name: TW V1.3 FinMind Free 2017-2019 Historic Pilot (private)
+name: TW V1.3 FinMind Free 2017-19 Stock and 2016-21 TAIEX Historic Pilot (private)
 # Candidate SOURCE only: never call this a complete issuer-PIT or market strategy.
 # Original 2020-22 archive is SHA-verified before any 2017-19 GET.
-# At most 20 source GETs/run; current daily stock+spot workflow has priority.
+# At most 10 combined GETs/run (7 stock + 3 TAIEX); daily stock+spot first.
 on:
   workflow_dispatch:
   push:
@@ -40,7 +40,7 @@ jobs:
       - name: No-network 2017-19 source provenance and money-first ranking tests
         run: |
           python -m pip install -q pytest
-          python -m pytest -q tests/test_research_p0_finmind_free_historical_extension_2017_2019.py tests/test_research_v13_net_money_primary_ranking_gate.py
+          python -m pytest -q tests/test_research_p0_finmind_free_historical_extension_2017_2019.py tests/test_research_v13_net_money_primary_ranking_gate.py tests/test_research_v13_finmind_free_taiex_2016_2021_source_pilot.py
       - name: Yield to all other active repo Actions; daily stock and TAIEX first
         id: idle
         run: |
@@ -83,12 +83,23 @@ jobs:
               exit 1
             fi
           fi
+      - name: Recover prior isolated 2016-2021 index checkpoint (no re-request)
+        if: steps.idle.outputs.permit == 'true'
+        run: |
+          set -euo pipefail
+          prior="$(gh api "repos/$GITHUB_REPOSITORY/actions/artifacts?name=tw-v13-finmind-free-2016-21-index-cumulative-state&per_page=100" --jq '[.artifacts[] | select(.expired == false)] | sort_by(.created_at) | last | .id // empty')"
+          if [[ -n "$prior" ]]; then
+            gh api "repos/$GITHUB_REPOSITORY/actions/artifacts/$prior/zip" > previous_2016_21_index.zip
+          elif [[ -s previous_2017_19.zip ]]; then
+            echo "STOP: index checkpoint missing while older stock state exists; recover index Drive archive first (do not silently redownload)" >&2
+            exit 1
+          fi
       - name: OAuth folder preflight before new FinMind requests
         if: steps.idle.outputs.permit == 'true'
         run: |
           python -m pip install -q google-api-python-client google-auth-httplib2 google-auth-oauthlib
           python -m research_backtest.v13_drive_backup_preflight
-      - name: At most 10 NEW bounded 2017-2019 requests per run
+      - name: At most 7 NEW bounded 2017-2019 stock requests per run
         if: steps.idle.outputs.permit == 'true'
         run: |
           set -euo pipefail
@@ -99,7 +110,7 @@ jobs:
           python -m research_backtest.p0_finmind_free_historical_extension_2017_2019 \
             --info-zip prior_finmind_info.zip --other-zip prior_finmind_other.zip \
             --predecessor-state-zip predecessor_2020_22.zip \
-            --out private_2017_2019 --run-id "$GITHUB_RUN_ID" --max-calls 10 "${args[@]}"
+            --out private_2017_2019 --run-id "$GITHUB_RUN_ID" --max-calls 7 "${args[@]}"
       - name: Independently replay all source SHA without provider GET
         if: steps.idle.outputs.permit == 'true'
         run: |
@@ -138,5 +149,56 @@ jobs:
               --source-dir "private_2017_2019/$kind" \
               --folder-id "$TW_VOLUME_GDRIVE_FOLDER_ID" \
               --filename "TW-V13-FinMindFree-2017-19-$kind-$GITHUB_RUN_ID.zip" \
+              --run-id "$GITHUB_RUN_ID"
+          done
+      - name: At most 3 independent earlier-price-index candidate source days
+        if: steps.idle.outputs.permit == 'true'
+        run: |
+          set -euo pipefail
+          args=()
+          if [[ -s previous_2016_21_index.zip ]]; then
+            args+=(--previous-state-zip previous_2016_21_index.zip)
+          fi
+          python -m research_backtest.v13_finmind_free_taiex_2016_2021_source_pilot \
+            --calendar-zip prior_finmind_other.zip \
+            --out private_2016_2021_index --run-id "$GITHUB_RUN_ID" --max-calls 3 "${args[@]}"
+      - name: Independently replay 2016-21 TAIEX source original JSON SHA
+        if: steps.idle.outputs.permit == 'true'
+        run: |
+          python -m research_backtest.v13_finmind_free_taiex_2016_2021_source_pilot \
+            --out private_2016_2021_index --verify
+      - name: Preserve private older-index original 5s provider responses
+        if: steps.idle.outputs.permit == 'true' && always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: tw-v13-finmind-free-2016-21-index-originals-${{ github.run_id }}
+          path: private_2016_2021_index/batch/
+          retention-days: 14
+          if-no-files-found: ignore
+      - name: Preserve independent older-index source checkpoint
+        if: steps.idle.outputs.permit == 'true' && always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: tw-v13-finmind-free-2016-21-index-cumulative-state
+          path: private_2016_2021_index/state/
+          retention-days: 14
+          if-no-files-found: ignore
+      - name: Preserve older-index candidate-source QA
+        if: steps.idle.outputs.permit == 'true' && always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: tw-v13-finmind-free-2016-21-index-qa-${{ github.run_id }}
+          path: private_2016_2021_index/qa/
+          retention-days: 14
+          if-no-files-found: ignore
+      - name: Permanently archive older-index original JSON, isolated checkpoint and QA
+        if: steps.idle.outputs.permit == 'true' && success()
+        run: |
+          set -euo pipefail
+          for kind in batch state qa; do
+            python -m research_backtest.drive_backup \
+              --source-dir "private_2016_2021_index/$kind" \
+              --folder-id "$TW_VOLUME_GDRIVE_FOLDER_ID" \
+              --filename "TW-V13-FinMindFree-2016-21-TAIEX-$kind-$GITHUB_RUN_ID.zip" \
               --run-id "$GITHUB_RUN_ID"
           done
