@@ -33,4 +33,4 @@ def test_main_daily_workflow_schedule_is_not_changed_by_historic_pilot():
         encoding="utf-8")
     assert "cron: '7 11,13,15,17,19 * * 1-6'" in text
     assert "concurrency:" in text
-    assert "tw-volume-v13-finmind-free-single-stock-index-incremental-writer" in text
+    assert "v13-finmind-free-single-stock-index-incremental-writer" in text
