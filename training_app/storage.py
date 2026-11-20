@@ -59,7 +59,14 @@ class RecordStore:
         else:
             self.sqlite_path.parent.mkdir(parents=True, exist_ok=True)
             self.conn = sqlite3.connect(self.sqlite_path, timeout=20)
+        if self.database_url:
+            # Production PostgreSQL migrations belong in the Supabase SQL Editor.
+            # Repeating CREATE TABLE/INDEX DDL on every Streamlit rerun can fail
+            # for a restricted connection role and incorrectly block READs.
+            # Existing practice_views/decisions remain untouched.
+            return self
         try:
+            # Local SQLite may bootstrap its own disposable schema.
             for statement in SCHEMA:
                 self.conn.execute(statement)
             self.conn.commit()
@@ -88,3 +95,27 @@ class RecordStore:
                 self.conn.close()
                 self.conn = None
         return False
+
+
+def training_db_error_label(exc):
+    """Describe the failure without echoing a DSN, SQL or user credentials.
+
+    psycopg errors expose stable SQLSTATE codes, which are safer to surface
+    than raw exception messages that could contain connection details.
+    """
+    sqlstate = getattr(exc, "sqlstate", None)
+    if not sqlstate and getattr(exc, "__cause__", None):
+        sqlstate = getattr(exc.__cause__, "sqlstate", None)
+    if sqlstate in ("42P01", "42703"):
+        return "輪次資料表尚未建立或欄位不完整（SQLSTATE 42P01/42703）。"
+    if sqlstate == "42501":
+        return "資料庫角色缺少輪次資料表的存取權（SQLSTATE 42501）。"
+    if sqlstate and sqlstate.startswith("08"):
+        return "PostgreSQL 連線失敗（SQLSTATE 08***）。"
+    if sqlstate == "23505":
+        return "輪次建立發生併發重複，請重新整理網頁（SQLSTATE 23505）。"
+    if sqlstate:
+        return f"PostgreSQL 輪次操作異常（SQLSTATE {sqlstate}）。"
+    if isinstance(exc, (ConnectionError, TimeoutError, OSError)):
+        return "無法建立或維持 PostgreSQL 連線。"
+    return "輪次存取失敗，詳細原因請查看私人 Streamlit App 的伺服器日誌。"
