@@ -51,7 +51,7 @@ def validate_legacy_percent_events(events: pd.DataFrame) -> None:
         raise ValueError("R is prohibited from normalized percentage comparison input")
     if events[["date", "code"]].isna().any().any() or events[["date","code"]].duplicated().any():
         raise ValueError("Duplicated or missing stock/T event identity")
-    if events["date"].astype(str).str.match(r"^\d{4}-\d{2}-\d{2}$").all() is not True:
+    if not bool(events["date"].astype(str).str.match(r"^\d{4}-\d{2}-\d{2}$").all()):
         raise ValueError("Invalid T date")
     status = events["status"].eq("EXIT_SIMULATED")
     pct = pd.to_numeric(events["netpct"], errors="coerce")
