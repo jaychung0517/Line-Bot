@@ -59,7 +59,14 @@ class RecordStore:
         else:
             self.sqlite_path.parent.mkdir(parents=True, exist_ok=True)
             self.conn = sqlite3.connect(self.sqlite_path, timeout=20)
+        if self.database_url:
+            # Production PostgreSQL migrations belong in the Supabase SQL Editor.
+            # Repeating CREATE TABLE/INDEX DDL on every Streamlit rerun can fail
+            # for a restricted connection role and incorrectly block READs.
+            # Existing practice_views/decisions remain untouched.
+            return self
         try:
+            # Local SQLite may bootstrap its own disposable schema.
             for statement in SCHEMA:
                 self.conn.execute(statement)
             self.conn.commit()
