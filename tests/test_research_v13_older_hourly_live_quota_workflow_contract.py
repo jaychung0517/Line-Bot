@@ -8,7 +8,7 @@ from pathlib import Path
 def test_private_older_years_workflow_hourly_and_fails_closed_before_api():
     text = Path(".github/workflows/tw_volume_v13_finmind_2017_2019_pilot.yml").read_text(
         encoding="utf-8")
-    assert "cron: '43 * * * *'" in text
+    assert "cron: '53 * * * *'" in text
     assert "group: tw-volume-v13-finmind-free-2017-19-pilot-one-writer" in text
     assert 'id: quota' in text
     assert 'from research_backtest.v13_finmind_free_taiex_2021_2026_resumable_collector import get_quota_usage' in text
