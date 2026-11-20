@@ -30,6 +30,11 @@ def fixture(tmp_path):
                 "stockpos":1,"volume_band":"[2,3)","mode":mode,
                 "signals":120, "completed":80,"censored_or_nonentry":40,
                 "completion_pct":round(100*80/120,4),
+                "status_EXIT_SIMULATED":80,
+                "status_NO_ENTRY":20,
+                "status_INVALID_STRUCTURE":10,
+                "status_INELIGIBLE_TARGET":8,
+                "status_RIGHT_CENSORED":2,
                 "mean_completed_old_model_net_pct":2.5,
                 "median_completed_old_model_net_pct":0.4,
                 "after_drop_top5pct_gains_mean_net_pct":1.0,
@@ -134,4 +139,12 @@ def test_source_requires_exact_cohort_signature_and_all_modes(tmp_path):
     events.pop(0)
     write_rows(a,events)
     with pytest.raises(ValueError,match="Missing annual matrix or any"):
+        m.audit_exit_percent_matrix(a,b)
+
+
+def test_ineligible_target_is_not_a_censored_trade_and_status_counts_required(tmp_path):
+    a,b,events,annual=fixture(tmp_path)
+    events[0]["status_INELIGIBLE_TARGET"]=7
+    write_rows(a,events)
+    with pytest.raises(ValueError,match="status counts disagree"):
         m.audit_exit_percent_matrix(a,b)
