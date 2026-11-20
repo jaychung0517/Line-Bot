@@ -36,3 +36,12 @@ FinMind官方TaiwanStockPrice 2026/11品質報告顯示服務史料最早1999-01
 - 一律不能用固定金額風險決定每檔部位，R只作結構風險/圖庫參考；不能把已完成者均值冒充全投組績效。
 
 本次不宣稱已找到經真正未見樣本驗證且能長期正報酬的策略，正式 scanner/LINE/Kronos/secrets/原有排程均未修改。
+
+
+## 2016–2021年8月大盤候選來源（與既有2021年9月起資料無重疊）
+
+已新增 v13_finmind_free_taiex_2016_2021_source_pilot.py，使用**既有且允許FinMind Free帳號呼叫的 TaiwanVariousIndicators5Seconds**。絕不使用TaiwanStockTotalReturnIndex（含息）替代一般加權價格指數，也不使用FinMind付費的TaiwanStockKBar或直接爬TWSE網站歷史網頁。
+
+從來源SHA固定的 TradingDate 原始回應確認2016-01-01至2021-08-31有1,384候選交易日。規定六個跨年度pilot日期按原5秒行情解析13:30候選收盤；初步每run最多3個大盤交易日，需先通過pilot才可接續全區間。每個來源原JSON、QA、state均用與2017–2019個股不同的checkpoint、命名空間、14天GH Artifacts及獨立Drive永久備份。
+
+新自動流程在其他Repo Action閒置、GitHub Drive OAuth預先通過、來源基準 SHA驗證及共享FinMind token額度允許時，**每次最多7個個股API GET＋3個大盤API GET**。每天原資料流優先，保留70/60次供其他工作使用的舊來源配額安全機制，沒有對FinMind發出無token巨量匿名請求。為避免原始名冊/TradingDate GHA 14天到期，SHA驗證過的原始ZIP也保留在同一private repo cache，cache無效則STOP而不是自動重抓舊資料。正式市場濾網仍必須獨立官方全期驗收。
