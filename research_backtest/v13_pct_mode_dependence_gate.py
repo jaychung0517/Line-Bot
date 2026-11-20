@@ -31,6 +31,8 @@ FIELDS = frozenset((
     "after_drop_top5pct_gains_mean_net_pct", "after_drop_top10pct_gains_mean_net_pct",
     "min_year_completed_net_pct", "all4_year_means_positive",
     "min_annual_closed", "strict_eligible_for_exploratory_ranking",
+    "status_EXIT_SIMULATED", "status_NO_ENTRY", "status_INVALID_STRUCTURE",
+    "status_INELIGIBLE_TARGET", "status_RIGHT_CENSORED",
     "E3_legs_verified", "formal_PIT_or_OOS_accepted", "source_status",
 ))
 ANNUAL_FIELDS = frozenset((
@@ -119,7 +121,13 @@ def audit_exit_percent_matrix(matrix_csv: Path, annual_csv: Path) -> tuple[dict,
         c=_int(r["completed"],"completed")
         hidden=_int(r["censored_or_nonentry"],"censored_or_nonentry")
         if n!=c+hidden or c>n:
-            raise ValueError("Missing/unclosed event denominator mismatch")
+            raise ValueError("Missing/nontrade/unknown event denominator mismatch")
+        statuses={name:_int(r["status_"+name],"status_"+name) for name in (
+            "EXIT_SIMULATED","NO_ENTRY","INVALID_STRUCTURE",
+            "INELIGIBLE_TARGET","RIGHT_CENSORED")}
+        if sum(statuses.values())!=n or statuses["EXIT_SIMULATED"]!=c or (
+                sum(v for name,v in statuses.items() if name!="EXIT_SIMULATED")!=hidden):
+            raise ValueError("Explicit exit, ineligible, no-entry and censor status counts disagree")
         rate=_num(r["completion_pct"],"completion_pct")
         if abs(rate-100*c/n)>0.0001:
             raise ValueError("False completed-only coverage fraction")
@@ -180,7 +188,13 @@ def audit_exit_percent_matrix(matrix_csv: Path, annual_csv: Path) -> tuple[dict,
             "market_state":r["market_state"],"stockpos":r["stockpos"],
             "volume_band":r["volume_band"],"mode":mode,
             "signals":n,"completed":c,"completed_pct":rate,
-            "unclosed":hidden,"mean_net_pct_closed":mean,"median_net_pct_closed":p50,
+            "not_completed_including_nonentry":hidden,
+            "invalid_structure":statuses["INVALID_STRUCTURE"],
+            "no_entry":statuses["NO_ENTRY"],
+            "ineligible_target":statuses["INELIGIBLE_TARGET"],
+            "right_censored":statuses["RIGHT_CENSORED"],
+            "entered_modeled_trades":c+statuses["RIGHT_CENSORED"],
+            "mean_net_pct_closed":mean,"median_net_pct_closed":p50,
             "drop5pct_net_pct_closed":five,"drop10pct_net_pct_closed":ten,
             "year_min_net_pct_closed":year_min,"all4_years_positive":all4,
             "year_min_closed":minclosed,"eligible":eligible,
@@ -231,7 +245,7 @@ def audit_exit_percent_matrix(matrix_csv: Path, annual_csv: Path) -> tuple[dict,
         "independent_OOS_verified":False,
         "proven_stable_profitable_strategy":False,
         "return_metric":"OLD_MODELED_NET_PCT_CLOSED_ONLY_NO_R",
-        "warning":"Do not treat 2025pre as independent OOS or censored signals as zero percent",
+        "warning":"Differentiate NO_ENTRY/INELIGIBLE_TARGET from RIGHT_CENSORED; never treat 2025pre as independent OOS",
     }
     return report,priority
 
