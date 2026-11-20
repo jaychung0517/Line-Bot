@@ -9,8 +9,8 @@ on:
     paths:
       - '.github/workflows/tw_volume_v13_finmind_2017_2019_pilot.yml'
   schedule:
-    # Recheck once an hour at :43 UTC, yielding if any other repo Action is active.
-    # Only <=10 candidate sources per run, daily stock/index is higher priority.
+    # Hourly at :43 UTC, but yield when any other repo Actions runs.
+    # 7 stock + 3 market candidate requests MAX per hour; daily sources first.
     - cron: '43 * * * *'
 
 permissions:
@@ -131,130 +131,21 @@ jobs:
         run: |
           python -m pip install -q google-api-python-client google-auth-httplib2 google-auth-oauthlib
           python -m research_backtest.v13_drive_backup_preflight
-      - name: Query live shared FinMind Free quota before any historical GET
+      - name: Live FinMind shared token quota guard before ANY old-source GET
         id: quota
         if: steps.idle.outputs.permit == 'true'
         run: |
           set -euo pipefail
-          python - <<'PY' > historical_quota_decision.txt
+          python - <<'PY' >> "$GITHUB_OUTPUT"
           import os
           from research_backtest.v13_finmind_free_taiex_2021_2026_resumable_collector import get_quota_usage
           try:
-              q=get_quota_usage(os.environ.get("FINMIND_API_TOKEN",""))
-              used, limit=q["user_count"],q["api_request_limit"]
-              # Reserve 70 token-wide requests plus 10 bounded pilot GETs.
-              ready=(limit-used)>=80
+              q=get_quota_usage(os.getenv("FINMIND_API_TOKEN",""))
+              allow = q["api_request_limit"]-q["user_count"]>=80
           except Exception:
-              ready=False
-          print("permit=" + ("true" if ready else "false"))
+              allow = False
+          print("permit=" + ("true" if allow else "false"))
           PY
-          cat historical_quota_decision.txt >> "$GITHUB_OUTPUT"
-          if grep -q '^permit=false
-        if: steps.idle.outputs.permit == 'true'
-        run: |
-          set -euo pipefail
-          args=()
-          if [[ -s previous_2017_19.zip ]]; then
-            args+=(--previous-state-zip previous_2017_19.zip)
-          fi
-          python -m research_backtest.p0_finmind_free_historical_extension_2017_2019 \
-            --info-zip prior_finmind_info.zip --other-zip prior_finmind_other.zip \
-            --predecessor-state-zip predecessor_2020_22.zip \
-            --out private_2017_2019 --run-id "$GITHUB_RUN_ID" --max-calls 7 "${args[@]}"
-      - name: Independently replay all source SHA without provider GET
-        if: steps.idle.outputs.permit == 'true' && steps.quota.outputs.permit == 'true'
-        run: |
-          python -m research_backtest.p0_finmind_free_historical_extension_2017_2019 \
-            --out private_2017_2019 --verify
-      - name: Preserve original private response bytes before upload
-        if: steps.idle.outputs.permit == 'true' && steps.quota.outputs.permit == 'true' && always()
-        uses: actions/upload-artifact@v4
-        with:
-          name: tw-v13-finmind-free-2017-19-originals-${{ github.run_id }}
-          path: private_2017_2019/batch/
-          retention-days: 14
-          if-no-files-found: ignore
-      - name: Preserve independent 2017-19 source checkpoint
-        if: steps.idle.outputs.permit == 'true' && steps.quota.outputs.permit == 'true' && always()
-        uses: actions/upload-artifact@v4
-        with:
-          name: tw-v13-finmind-free-2017-19-cumulative-state
-          path: private_2017_2019/state/
-          retention-days: 14
-          if-no-files-found: ignore
-      - name: Preserve source QA and explicit formal-acceptance blockers
-        if: steps.idle.outputs.permit == 'true' && steps.quota.outputs.permit == 'true' && always()
-        uses: actions/upload-artifact@v4
-        with:
-          name: tw-v13-finmind-free-2017-19-qa-${{ github.run_id }}
-          path: private_2017_2019/qa/
-          retention-days: 14
-          if-no-files-found: ignore
-      - name: Permanent owner-private original JSON, state and QA backup
-        if: steps.idle.outputs.permit == 'true' && steps.quota.outputs.permit == 'true' && success()
-        run: |
-          set -euo pipefail
-          for kind in batch state qa; do
-            python -m research_backtest.drive_backup \
-              --source-dir "private_2017_2019/$kind" \
-              --folder-id "$TW_VOLUME_GDRIVE_FOLDER_ID" \
-              --filename "TW-V13-FinMindFree-2017-19-$kind-$GITHUB_RUN_ID.zip" \
-              --run-id "$GITHUB_RUN_ID"
-          done
-      - name: At most 3 independent earlier-price-index candidate source days
-        if: steps.idle.outputs.permit == 'true' && steps.quota.outputs.permit == 'true'
-        run: |
-          set -euo pipefail
-          args=()
-          if [[ -s previous_2016_21_index.zip ]]; then
-            args+=(--previous-state-zip previous_2016_21_index.zip)
-          fi
-          python -m research_backtest.v13_finmind_free_taiex_2016_2021_source_pilot \
-            --calendar-zip prior_finmind_other.zip \
-            --out private_2016_2021_index --run-id "$GITHUB_RUN_ID" --max-calls 3 "${args[@]}"
-      - name: Independently replay 2016-21 TAIEX source original JSON SHA
-        if: steps.idle.outputs.permit == 'true' && steps.quota.outputs.permit == 'true'
-        run: |
-          python -m research_backtest.v13_finmind_free_taiex_2016_2021_source_pilot \
-            --out private_2016_2021_index --verify
-      - name: Preserve private older-index original 5s provider responses
-        if: steps.idle.outputs.permit == 'true' && steps.quota.outputs.permit == 'true' && always()
-        uses: actions/upload-artifact@v4
-        with:
-          name: tw-v13-finmind-free-2016-21-index-originals-${{ github.run_id }}
-          path: private_2016_2021_index/batch/
-          retention-days: 14
-          if-no-files-found: ignore
-      - name: Preserve independent older-index source checkpoint
-        if: steps.idle.outputs.permit == 'true' && steps.quota.outputs.permit == 'true' && always()
-        uses: actions/upload-artifact@v4
-        with:
-          name: tw-v13-finmind-free-2016-21-index-cumulative-state
-          path: private_2016_2021_index/state/
-          retention-days: 14
-          if-no-files-found: ignore
-      - name: Preserve older-index candidate-source QA
-        if: steps.idle.outputs.permit == 'true' && steps.quota.outputs.permit == 'true' && always()
-        uses: actions/upload-artifact@v4
-        with:
-          name: tw-v13-finmind-free-2016-21-index-qa-${{ github.run_id }}
-          path: private_2016_2021_index/qa/
-          retention-days: 14
-          if-no-files-found: ignore
-      - name: Permanently archive older-index original JSON, isolated checkpoint and QA
-        if: steps.idle.outputs.permit == 'true' && steps.quota.outputs.permit == 'true' && success()
-        run: |
-          set -euo pipefail
-          for kind in batch state qa; do
-            python -m research_backtest.drive_backup \
-              --source-dir "private_2016_2021_index/$kind" \
-              --folder-id "$TW_VOLUME_GDRIVE_FOLDER_ID" \
-              --filename "TW-V13-FinMindFree-2016-21-TAIEX-$kind-$GITHUB_RUN_ID.zip" \
-              --run-id "$GITHUB_RUN_ID"
-          done
- historical_quota_decision.txt; then
-            echo "Shared FinMind quota unavailable/low; skip source pilot, retry next hour"
-          fi
       - name: At most 7 NEW bounded 2017-2019 stock requests per run
         if: steps.idle.outputs.permit == 'true' && steps.quota.outputs.permit == 'true'
         run: |
@@ -268,12 +159,12 @@ jobs:
             --predecessor-state-zip predecessor_2020_22.zip \
             --out private_2017_2019 --run-id "$GITHUB_RUN_ID" --max-calls 7 "${args[@]}"
       - name: Independently replay all source SHA without provider GET
-        if: steps.idle.outputs.permit == 'true'
+        if: steps.idle.outputs.permit == 'true' && steps.quota.outputs.permit == 'true'
         run: |
           python -m research_backtest.p0_finmind_free_historical_extension_2017_2019 \
             --out private_2017_2019 --verify
       - name: Preserve original private response bytes before upload
-        if: steps.idle.outputs.permit == 'true' && always()
+        if: steps.idle.outputs.permit == 'true' && steps.quota.outputs.permit == 'true' && always()
         uses: actions/upload-artifact@v4
         with:
           name: tw-v13-finmind-free-2017-19-originals-${{ github.run_id }}
@@ -281,7 +172,7 @@ jobs:
           retention-days: 14
           if-no-files-found: ignore
       - name: Preserve independent 2017-19 source checkpoint
-        if: steps.idle.outputs.permit == 'true' && always()
+        if: steps.idle.outputs.permit == 'true' && steps.quota.outputs.permit == 'true' && always()
         uses: actions/upload-artifact@v4
         with:
           name: tw-v13-finmind-free-2017-19-cumulative-state
@@ -289,7 +180,7 @@ jobs:
           retention-days: 14
           if-no-files-found: ignore
       - name: Preserve source QA and explicit formal-acceptance blockers
-        if: steps.idle.outputs.permit == 'true' && always()
+        if: steps.idle.outputs.permit == 'true' && steps.quota.outputs.permit == 'true' && always()
         uses: actions/upload-artifact@v4
         with:
           name: tw-v13-finmind-free-2017-19-qa-${{ github.run_id }}
@@ -297,7 +188,7 @@ jobs:
           retention-days: 14
           if-no-files-found: ignore
       - name: Permanent owner-private original JSON, state and QA backup
-        if: steps.idle.outputs.permit == 'true' && success()
+        if: steps.idle.outputs.permit == 'true' && steps.quota.outputs.permit == 'true' && success()
         run: |
           set -euo pipefail
           for kind in batch state qa; do
@@ -308,7 +199,7 @@ jobs:
               --run-id "$GITHUB_RUN_ID"
           done
       - name: At most 3 independent earlier-price-index candidate source days
-        if: steps.idle.outputs.permit == 'true'
+        if: steps.idle.outputs.permit == 'true' && steps.quota.outputs.permit == 'true'
         run: |
           set -euo pipefail
           args=()
@@ -319,12 +210,12 @@ jobs:
             --calendar-zip prior_finmind_other.zip \
             --out private_2016_2021_index --run-id "$GITHUB_RUN_ID" --max-calls 3 "${args[@]}"
       - name: Independently replay 2016-21 TAIEX source original JSON SHA
-        if: steps.idle.outputs.permit == 'true'
+        if: steps.idle.outputs.permit == 'true' && steps.quota.outputs.permit == 'true'
         run: |
           python -m research_backtest.v13_finmind_free_taiex_2016_2021_source_pilot \
             --out private_2016_2021_index --verify
       - name: Preserve private older-index original 5s provider responses
-        if: steps.idle.outputs.permit == 'true' && always()
+        if: steps.idle.outputs.permit == 'true' && steps.quota.outputs.permit == 'true' && always()
         uses: actions/upload-artifact@v4
         with:
           name: tw-v13-finmind-free-2016-21-index-originals-${{ github.run_id }}
@@ -332,7 +223,7 @@ jobs:
           retention-days: 14
           if-no-files-found: ignore
       - name: Preserve independent older-index source checkpoint
-        if: steps.idle.outputs.permit == 'true' && always()
+        if: steps.idle.outputs.permit == 'true' && steps.quota.outputs.permit == 'true' && always()
         uses: actions/upload-artifact@v4
         with:
           name: tw-v13-finmind-free-2016-21-index-cumulative-state
@@ -340,7 +231,7 @@ jobs:
           retention-days: 14
           if-no-files-found: ignore
       - name: Preserve older-index candidate-source QA
-        if: steps.idle.outputs.permit == 'true' && always()
+        if: steps.idle.outputs.permit == 'true' && steps.quota.outputs.permit == 'true' && always()
         uses: actions/upload-artifact@v4
         with:
           name: tw-v13-finmind-free-2016-21-index-qa-${{ github.run_id }}
@@ -348,7 +239,7 @@ jobs:
           retention-days: 14
           if-no-files-found: ignore
       - name: Permanently archive older-index original JSON, isolated checkpoint and QA
-        if: steps.idle.outputs.permit == 'true' && success()
+        if: steps.idle.outputs.permit == 'true' && steps.quota.outputs.permit == 'true' && success()
         run: |
           set -euo pipefail
           for kind in batch state qa; do
