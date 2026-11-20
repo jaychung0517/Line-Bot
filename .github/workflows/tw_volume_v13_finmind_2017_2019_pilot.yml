@@ -90,9 +90,16 @@ jobs:
           prior="$(gh api "repos/$GITHUB_REPOSITORY/actions/artifacts?name=tw-v13-finmind-free-2016-21-index-cumulative-state&per_page=100" --jq '[.artifacts[] | select(.expired == false)] | sort_by(.created_at) | last | .id // empty')"
           if [[ -n "$prior" ]]; then
             gh api "repos/$GITHUB_REPOSITORY/actions/artifacts/$prior/zip" > previous_2016_21_index.zip
-          elif [[ -s previous_2017_19.zip ]]; then
-            echo "STOP: index checkpoint missing while older stock state exists; recover index Drive archive first (do not silently redownload)" >&2
-            exit 1
+          else
+            # A new source window can legitimately have zero attempts even if the
+            # older stock pilot already started; never assume a stock state implies index data.
+            # But if any index originals were previously archived, missing state
+            # must STOP rather than silently refetch the pilot.
+            seen="$(gh api "repos/$GITHUB_REPOSITORY/actions/artifacts?per_page=100" --jq '[.artifacts[] | select(.name | startswith("tw-v13-finmind-free-2016-21-index-originals-"))] | length')"
+            if [[ "$seen" != "0" ]]; then
+              echo "STOP: older-index originals exist but checkpoint absent; recover state from private Drive" >&2
+              exit 1
+            fi
           fi
       - name: OAuth folder preflight before new FinMind requests
         if: steps.idle.outputs.permit == 'true'
