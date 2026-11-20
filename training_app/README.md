@@ -118,3 +118,7 @@ V1.2 介面已完成使用者桌機驗收，正式上線的網站可供桌機、
 **只發布第一階段成功組**；Google Drive 中另外封存的失敗／匿名驗收 ZIP 不會被這次 Apps Script 上傳。先練習幾天，1R～2R 案例與第二階段另經使用者明確確認才加入。現有 UI 透過 `TRAINER_RELEASE_PHASE` 預設 `stage1`，如將來明確同意可設 `all` 開放原有四模式，但不可把已曝光歷史題當成新樣本外。
 
 請使用 [第一階段 320 題繁體中文操作教學](STAGE1_SUCCESS_320_README_ZH.md)；Apps Script 僅需新增獨立 `NextRound.gs`（現有 `Code.gs` 不動）。使用者 Google Apps Script 與 Supabase Private Storage 的金鑰與資料均不放進 GitHub。
+
+## 第一階段｜手動開始隨機 200 題（2026-11-20）
+
+新增「開始新一輪｜隨機 X 題」與「更新題庫」兩個按鈕。X = min(200, Supabase 已發布的成功 TRAIN 題數)；即使原本 6 題已全部看完，也能重新開始，不清除 PostgreSQL 舊版練習紀錄。每輪隨機排序、優先未看過題目，完成狀態跨裝置保存。只有在新的 320 題真正同步到 Supabase 後，才會提供 200 題抽樣，而不是從 Google Drive ZIP 直接跳過 SHA/QA 限制。完整操作教學：[MANUAL_RANDOM_200_ZH.md](MANUAL_RANDOM_200_ZH.md)。

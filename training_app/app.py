@@ -6,6 +6,7 @@ from pathlib import Path
 import streamlit as st
 from logic import case_financials, is_success, load_gallery, pools, stable_order
 from storage import RecordStore
+from rounds import latest_round, start_round, mark_viewed, case_key, pool_fingerprint, STAGE1
 from private_storage_source import BUCKET_NAME, load_private_catalog, fetch_private_image
 
 st.set_page_config(page_title="K 線決策訓練", page_icon="📈", layout="wide",
@@ -197,35 +198,106 @@ all_pools = pools(rows)
 pool = all_pools[mode]
 validation = mode.startswith("實戰驗收")
 scored_mode = validation or mode.startswith("第三階段")
-pool_keys = {(r["dataset_sha"], r["chart_id"]) for r in pool}
-try:
-    with db() as conn:
-        if scored_mode:
-            records = conn.execute(
-                """SELECT dataset_sha, chart_id, choice, success, median_r FROM decisions
-                WHERE reviewer=? AND mode=?""", (reviewer, mode),
-            ).fetchall()
-        else:
-            records = conn.execute(
-                """SELECT dataset_sha, chart_id FROM practice_views
-                WHERE reviewer=? AND mode=?""", (reviewer, mode),
-            ).fetchall()
-except Exception:
-    st.error("無法讀取訓練紀錄資料庫，請確認 PostgreSQL 連線和權限。")
-    st.stop()
+stage1_round = (mode == STAGE1)
+round_state = None
 
-completed = {(r[0], r[1]): r for r in records if (r[0], r[1]) in pool_keys}
-# Use the set of published cases as identity; new batches don't invalidate
-# results for older packs, and the unchanged pilot SHA keeps old records.
+if stage1_round:
+    # A round is an explicit, resumable set of at most 200 cards.
+    # Old first-version practice_views are read-only historical evidence.
+    try:
+        with db() as conn:
+            round_state = latest_round(conn, reviewer, mode)
+            legacy_seen = int(conn.execute(
+                """SELECT COUNT(*) FROM practice_views WHERE reviewer=? AND mode=?""",
+                (reviewer, mode),
+            ).fetchone()[0])
+    except Exception:
+        st.error("無法讀取歷史訓練輪次，請確認 PostgreSQL 連線。")
+        st.stop()
+
+    st.caption(
+        f"目前已發布成功題：{len(pool)} 題 · 舊版完成紀錄：{legacy_seen} 題"
+        "（保留不刪除）"
+    )
+    start_col, refresh_col = st.columns([2.3, 1], gap="small")
+    with start_col:
+        if st.button(
+            f"開始新一輪｜隨機 {min(200, len(pool))} 題",
+            type="primary",
+            disabled=not pool,
+            use_container_width=True,
+        ):
+            try:
+                with db() as conn:
+                    start_round(conn, reviewer, mode, pool)
+            except Exception:
+                st.error("無法建立新一輪；舊輪次與歷史紀錄均未清除。")
+                st.stop()
+            st.session_state["reveal_id"] = None
+            st.rerun()
+    with refresh_col:
+        if st.button("更新題庫", use_container_width=True):
+            if storage_active:
+                storage_catalog.clear()
+            st.session_state["reveal_id"] = None
+            st.rerun()
+
+    if not pool:
+        st.info("尚無可用成功訓練案例，請先確認私有圖庫。")
+        st.stop()
+    if len(pool) < 200:
+        st.info(
+            f"目前私有圖庫只有 {len(pool)} 題成功訓練案例。"
+            "新增 320 題需先經 Apps Script 驗證並同步到 Supabase；"
+            "「開始新一輪」只能從已發布的題庫中選題。"
+        )
+    if round_state is None:
+        st.info("按「開始新一輪」後，系統才會隨機產生這一輪的題目。")
+        st.stop()
+    if round_state["pool_sha256"] != pool_fingerprint(pool):
+        st.info("圖庫內容已有更新。你可以完成目前輪次，或按「開始新一輪」改抽最新題庫。")
+    by_key = {case_key(r): r for r in pool}
+    missing = [item for item in round_state["items"]
+               if (item["dataset_sha"], item["chart_id"]) not in by_key]
+    if missing:
+        st.error("目前圖庫缺少本輪已指派的案例。請更新題庫或恢復來源，不會跳過未完成題目。")
+        st.stop()
+    ordered = [by_key[(item["dataset_sha"], item["chart_id"])]
+               for item in round_state["items"]]
+    pool_keys = {case_key(r) for r in ordered}
+    completed = {
+        (item["dataset_sha"], item["chart_id"]): item
+        for item in round_state["items"] if item["viewed_utc"]
+    }
+else:
+    pool_keys = {(r["dataset_sha"], r["chart_id"]) for r in pool}
+    try:
+        with db() as conn:
+            if scored_mode:
+                records = conn.execute(
+                    """SELECT dataset_sha, chart_id, choice, success, median_r FROM decisions
+                    WHERE reviewer=? AND mode=?""", (reviewer, mode),
+                ).fetchall()
+            else:
+                records = conn.execute(
+                    """SELECT dataset_sha, chart_id FROM practice_views
+                    WHERE reviewer=? AND mode=?""", (reviewer, mode),
+                ).fetchall()
+    except Exception:
+        st.error("無法讀取訓練紀錄資料庫，請確認 PostgreSQL 連線和權限。")
+        st.stop()
+    completed = {(r[0], r[1]): r for r in records if (r[0], r[1]) in pool_keys}
+    ordered = stable_order(pool, mode)
+
+# A catalog update does not erase active rounds or reset old practice records.
 import hashlib
 pool_hash = hashlib.sha256(
     repr(sorted(pool_keys)).encode("utf-8")).hexdigest()
-identity = (reviewer, mode, pool_hash)
+identity = (reviewer, mode, round_state["round_no"] if stage1_round else pool_hash)
 if st.session_state.get("active_identity") != identity:
     st.session_state["active_identity"] = identity
     st.session_state["reveal_id"] = None
 
-ordered = stable_order(pool, mode)
 revealed_key = st.session_state.get("reveal_id")
 if revealed_key and revealed_key in pool_keys and (
         revealed_key in completed if scored_mode else revealed_key not in completed):
@@ -236,11 +308,15 @@ else:
                    if (r["dataset_sha"], r["chart_id"]) not in completed), None)
     showing_reveal = False
 
-st.progress(len(completed) / max(len(pool), 1),
-            text=f"{'驗收' if validation else '進階練習' if scored_mode else '學習'} {len(completed)}/{len(pool)} 題 · {source_name}")
+progress_label = (
+    f"第 {round_state['round_no']} 輪學習" if stage1_round else
+    "驗收" if validation else "進階練習" if scored_mode else "學習"
+)
+st.progress(len(completed) / max(len(ordered), 1),
+            text=f"{progress_label} {len(completed)}/{len(ordered)} 題 · {source_name}")
 
 if active is None:
-    st.success("本模式的案例已全部完成。" if pool else "本模式目前沒有已驗收的訓練題。")
+    st.success("本輪已全部完成！按「開始新一輪」即可重新隨機抽題。" if stage1_round else "本模式的案例已全部完成。" if pool else "本模式目前沒有已驗收的訓練題。")
 else:
     cid = active["chart_id"]
     active_key = (active["dataset_sha"], cid)
@@ -293,13 +369,17 @@ else:
         if st.button("下一題", type="primary", use_container_width=True):
             if not scored_mode:
                 with db() as conn:
-                    conn.execute(
-                        """INSERT INTO practice_views
-                        (reviewer,dataset_sha,mode,chart_id,viewed_utc)
-                        VALUES(?,?,?,?,?) ON CONFLICT DO NOTHING""",
-                        (reviewer, active["dataset_sha"], mode, cid,
-                         datetime.now(timezone.utc).isoformat()),
-                    )
+                    if stage1_round:
+                        mark_viewed(conn, reviewer, round_state["round_no"],
+                                    active["dataset_sha"], cid, mode)
+                    else:
+                        conn.execute(
+                            """INSERT INTO practice_views
+                            (reviewer,dataset_sha,mode,chart_id,viewed_utc)
+                            VALUES(?,?,?,?,?) ON CONFLICT DO NOTHING""",
+                            (reviewer, active["dataset_sha"], mode, cid,
+                             datetime.now(timezone.utc).isoformat()),
+                        )
             st.session_state["reveal_id"] = None
             st.rerun()
 
