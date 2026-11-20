@@ -5,7 +5,7 @@ from pathlib import Path
 
 import streamlit as st
 from logic import case_financials, is_success, load_gallery, pools, stable_order
-from storage import RecordStore
+from storage import RecordStore, training_db_error_label
 from rounds import latest_round, start_round, mark_viewed, case_key, pool_fingerprint, STAGE1
 from private_storage_source import BUCKET_NAME, load_private_catalog, fetch_private_image
 
@@ -204,15 +204,29 @@ round_state = None
 if stage1_round:
     # A round is an explicit, resumable set of at most 200 cards.
     # Old first-version practice_views are read-only historical evidence.
+    legacy_seen = None
     try:
         with db() as conn:
-            round_state = latest_round(conn, reviewer, mode)
+            # Read old data before checking the new tables: a missing migration
+            # must NEVER be mistaken for losing the existing 6/6 history.
             legacy_seen = int(conn.execute(
                 """SELECT COUNT(*) FROM practice_views WHERE reviewer=? AND mode=?""",
                 (reviewer, mode),
             ).fetchone()[0])
-    except Exception:
-        st.error("無法讀取歷史訓練輪次，請確認 PostgreSQL 連線。")
+            round_state = latest_round(conn, reviewer, mode)
+    except Exception as exc:
+        st.error("無法載入新訓練輪次：" + training_db_error_label(exc))
+        if legacy_seen is not None:
+            st.info(f"原本舊版完成紀錄仍可讀取：{legacy_seen} 題。")
+        st.info(
+            "新版新增兩張 PostgreSQL 輪次資料表，需要先在 Supabase SQL Editor "
+            "執行一次安全建表語句（不刪除原有練習紀錄）。"
+        )
+        st.markdown(
+            "[開啟輪次資料表修復說明]"
+            "(https://github.com/jaychung0517/Line-Bot/blob/main/"
+            "training_app/ROUND_SCHEMA_REPAIR_ZH.md)"
+        )
         st.stop()
 
     st.caption(
@@ -230,8 +244,9 @@ if stage1_round:
             try:
                 with db() as conn:
                     start_round(conn, reviewer, mode, pool)
-            except Exception:
-                st.error("無法建立新一輪；舊輪次與歷史紀錄均未清除。")
+            except Exception as exc:
+                st.error("無法建立新一輪：" + training_db_error_label(exc))
+                st.caption("舊輪次與原有學習紀錄沒有被清除。")
                 st.stop()
             st.session_state["reveal_id"] = None
             st.rerun()
