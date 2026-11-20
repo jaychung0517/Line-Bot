@@ -20,6 +20,9 @@ def event(day, code, *, pct=None, status="EXIT_SIMULATED", above=True,
         row[f] = a
     for f in m.CANDIDATE_SPECS["B"]["features"]:
         row[f] = b
+    # Both candidate families share this flag. Do not overwrite A=True
+    # when populating B=False in a synthetic mixed-family test.
+    row["pre_low_base_120"] = a or b
     return row
 
 
