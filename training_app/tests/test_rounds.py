@@ -3,10 +3,12 @@ import random
 import sys
 import tempfile
 import unittest
+from unittest import mock
+import types
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
-from storage import RecordStore
+from storage import RecordStore, training_db_error_label
 from rounds import STAGE1, case_key, latest_round, start_round, mark_viewed
 
 
@@ -130,6 +132,38 @@ class TrainingRoundsTests(unittest.TestCase):
         with self.connect() as con:
             with self.assertRaises(ValueError):
                 start_round(con, "local", STAGE1, rows)
+
+
+
+class SafePostgresMigrationTests(unittest.TestCase):
+    def test_postgres_connection_does_not_create_tables_or_indexes_on_rerun(self):
+        queries = []
+        class FakeConn:
+            def execute(self, sql, params=()):
+                queries.append(sql)
+                return self
+            def commit(self):
+                pass
+            def rollback(self):
+                pass
+            def close(self):
+                pass
+        fake_module = types.SimpleNamespace(
+            connect=lambda url, connect_timeout=8: FakeConn()
+        )
+        with mock.patch.dict(sys.modules, {"psycopg": fake_module}):
+            with RecordStore("/tmp/not-used.db", "postgresql://fake-user:password@db.invalid/db") as con:
+                self.assertEqual(con.database_url.startswith("postgresql://"), True)
+        self.assertEqual(queries, [])
+
+    def test_safe_sqlstate_diagnostics_do_not_show_credentials(self):
+        class FakePgError(Exception):
+            sqlstate = "42P01"
+        self.assertIn("42P01", training_db_error_label(FakePgError("password secret 123")))
+        self.assertNotIn("secret", training_db_error_label(FakePgError("password secret 123")))
+        class ForbiddenError(Exception):
+            sqlstate = "42501"
+        self.assertIn("42501", training_db_error_label(ForbiddenError("password secret")))
 
 
 if __name__ == "__main__":
