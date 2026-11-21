@@ -45,7 +45,7 @@ END = date(2022, 12, 31)
 def _day(value: str) -> date | None:
     if not value:
         return None
-    if not re.fullmatch(r"\\d{4}-\\d{2}-\\d{2}", value):
+    if not re.fullmatch(r"\d{4}-\d{2}-\d{2}", value):
         raise ValueError("Issuer listing date is not an ISO date")
     return date.fromisoformat(value)
 
@@ -59,7 +59,7 @@ def _source_identity(record: dict | None) -> tuple[str, str, str]:
     name = record.get("company_name", "")
     reg = record.get("company_registration_id", "")
     listed = record.get("listed_date_observed", "")
-    if not name or (reg and (not re.fullmatch(r"\\d{8}", reg) or reg == "00000000")):
+    if not name or (reg and (not re.fullmatch(r"\d{8}", reg) or reg == "00000000")):
         raise ValueError("Invalid current official issuer identity")
     _day(listed)
     return name, reg, listed
@@ -69,7 +69,7 @@ def reconcile(reviews: list[dict], twse: dict, tpex: dict, *,
               expected_counts: dict | None = EXPECTED_COUNTS) -> tuple[dict, list[dict]]:
     codes = [r.get("code") for r in reviews]
     if (codes != sorted(set(codes))
-            or any(not isinstance(c, str) or not re.fullmatch(r"\\d{4}", c) for c in codes)):
+            or any(not isinstance(c, str) or not re.fullmatch(r"\d{4}", c) for c in codes)):
         raise ValueError("Input 2020-22 review census has missing/duplicate/invalid codes")
     categories = Counter(r.get("triage") for r in reviews)
     if expected_counts is not None and (
@@ -184,7 +184,7 @@ def run(old_zip: Path, newer_zip: Path, twse_dir: Path, tpex_dir: Path,
     report["private_csv_sha256"] = sha256(payload).hexdigest()
     report["private_csv_bytes"] = len(payload)
     (out / "official_current_identity_review_summary.json").write_text(
-        json.dumps(report, ensure_ascii=False, indent=2, sort_keys=True) + "\\n",
+        json.dumps(report, ensure_ascii=False, indent=2, sort_keys=True) + "\n",
         encoding="utf-8",
     )
     return report
