@@ -43,19 +43,27 @@ SCHEMA = (
 class RecordStore:
     """Context-managed DB handle compatible with sqlite3 and psycopg3."""
 
-    def __init__(self, sqlite_path, database_url=""):
+    def __init__(self, sqlite_path, database_url="", pool=None):
         self.sqlite_path = Path(sqlite_path)
         self.database_url = database_url or ""
+        self.pool = pool
+        self._pool_context = None
         self.conn = None
 
     def __enter__(self):
         if self.database_url:
             if not self.database_url.startswith(("postgresql://", "postgres://")):
                 raise ValueError("TRAINER_DATABASE_URL 必須是 PostgreSQL 連線字串")
-            import psycopg
-            # SSL should be supplied in the service connection string, as
-            # issued by the database provider. Do not log or display DSN.
-            self.conn = psycopg.connect(self.database_url, connect_timeout=8)
+            # The pool is optional for tests or rollback; a pooled connection
+            # preserves TLS handshakes across Streamlit fragment interactions.
+            # Never expose a connection/session object to the browser.
+            if self.pool is not None:
+                self._pool_context = self.pool.connection()
+                self.conn = self._pool_context.__enter__()
+            else:
+                import psycopg
+                # SSL comes from the provider's private connection string.
+                self.conn = psycopg.connect(self.database_url, connect_timeout=8)
         else:
             self.sqlite_path.parent.mkdir(parents=True, exist_ok=True)
             self.conn = sqlite3.connect(self.sqlite_path, timeout=20)
@@ -85,15 +93,21 @@ class RecordStore:
 
     def __exit__(self, exc_type, exc, tb):
         try:
-            if self.conn is not None:
-                if exc_type is None:
-                    self.conn.commit()
-                else:
-                    self.conn.rollback()
+            if self._pool_context is not None:
+                # psycopg_pool's context commits/rolls back and RETURNS the
+                # connection to the pool; never close a borrowed connection.
+                self._pool_context.__exit__(exc_type, exc, tb)
+            elif self.conn is not None:
+                try:
+                    if exc_type is None:
+                        self.conn.commit()
+                    else:
+                        self.conn.rollback()
+                finally:
+                    self.conn.close()
         finally:
-            if self.conn is not None:
-                self.conn.close()
-                self.conn = None
+            self._pool_context = None
+            self.conn = None
         return False
 
 
