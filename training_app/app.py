@@ -21,8 +21,41 @@ MODES = ["第一階段｜成功組", "第二階段｜失敗組", "第三階段�
          "實戰驗收｜匿名混合"]
 
 
+@st.cache_resource(show_spinner=False)
+def postgres_connection_pool(db_url):
+    # Small shared pool: keep Supabase TCP/TLS sessions for fragment reruns.
+    # min_size=0 avoids persistent connections when the free app is idle.
+    from psycopg_pool import ConnectionPool
+    return ConnectionPool(
+        conninfo=db_url, min_size=0, max_size=3, timeout=8,
+        kwargs={"connect_timeout": 8},
+    )
+
+
 def db():
-    return RecordStore(STORE, str(secret("TRAINER_DATABASE_URL", "")))
+    url = str(secret("TRAINER_DATABASE_URL", ""))
+    pool_enabled = str(secret("TRAINER_DB_POOL_ENABLED", "true")).lower() not in (
+        "0", "false", "off", "no")
+    pool = postgres_connection_pool(url) if url and pool_enabled else None
+    return RecordStore(STORE, url, pool=pool)
+
+
+def set_reveal_for_stage1(key):
+    # Widget callbacks run before a fragment redraw, eliminating a second rerun.
+    st.session_state["reveal_id"] = key
+
+
+def complete_stage1_question(reviewer, mode, round_no, key):
+    # Use the database as the source of truth so refreshing another device
+    # immediately sees the same completed items.
+    try:
+        with db() as conn:
+            mark_viewed(conn, reviewer, round_no, key[0], key[1], mode)
+    except Exception as exc:
+        st.session_state["round_action_error"] = training_db_error_label(exc)
+        return
+    st.session_state.pop("round_action_error", None)
+    st.session_state["reveal_id"] = None
 
 
 @st.cache_data(show_spinner=False)
@@ -213,222 +246,238 @@ pool = all_pools[mode]
 validation = mode.startswith("實戰驗收")
 scored_mode = validation or mode.startswith("第三階段")
 stage1_round = (mode == STAGE1)
-round_state = None
+@st.fragment
+def render_training():
+    # User clicks inside this region do NOT rerun the catalog loader/header.
+    round_state = None
 
-if stage1_round:
-    # A round is an explicit, resumable set of at most 200 cards.
-    # Old first-version practice_views are read-only historical evidence.
-    legacy_seen = None
-    try:
-        with db() as conn:
-            # Read old data before checking the new tables: a missing migration
-            # must NEVER be mistaken for losing the existing 6/6 history.
-            legacy_seen = int(conn.execute(
-                """SELECT COUNT(*) FROM practice_views WHERE reviewer=? AND mode=?""",
-                (reviewer, mode),
-            ).fetchone()[0])
-            round_state = latest_round(conn, reviewer, mode)
-    except Exception as exc:
-        st.error("無法載入新訓練輪次：" + training_db_error_label(exc))
-        if legacy_seen is not None:
-            st.info(f"原本舊版完成紀錄仍可讀取：{legacy_seen} 題。")
-        st.info(
-            "新版新增兩張 PostgreSQL 輪次資料表，需要先在 Supabase SQL Editor "
-            "執行一次安全建表語句（不刪除原有練習紀錄）。"
-        )
-        st.markdown(
-            "[開啟輪次資料表修復說明]"
-            "(https://github.com/jaychung0517/Line-Bot/blob/main/"
-            "training_app/ROUND_SCHEMA_REPAIR_ZH.md)"
-        )
-        st.stop()
+    if stage1_round:
+        # A round is an explicit, resumable set of at most 200 cards.
+        # Old first-version practice_views are read-only historical evidence.
+        legacy_seen = None
+        round_db_t0 = perf_counter()
+        try:
+            with db() as conn:
+                # Read old data before checking the new tables: a missing migration
+                # must NEVER be mistaken for losing the existing 6/6 history.
+                legacy_seen = int(conn.execute(
+                    """SELECT COUNT(*) FROM practice_views WHERE reviewer=? AND mode=?""",
+                    (reviewer, mode),
+                ).fetchone()[0])
+                round_state = latest_round(conn, reviewer, mode)
+            round_db_ms = (perf_counter() - round_db_t0) * 1000
+        except Exception as exc:
+            st.error("無法載入新訓練輪次：" + training_db_error_label(exc))
+            if legacy_seen is not None:
+                st.info(f"原本舊版完成紀錄仍可讀取：{legacy_seen} 題。")
+            st.info(
+                "新版新增兩張 PostgreSQL 輪次資料表，需要先在 Supabase SQL Editor "
+                "執行一次安全建表語句（不刪除原有練習紀錄）。"
+            )
+            st.markdown(
+                "[開啟輪次資料表修復說明]"
+                "(https://github.com/jaychung0517/Line-Bot/blob/main/"
+                "training_app/ROUND_SCHEMA_REPAIR_ZH.md)"
+            )
+            st.stop()
 
-    st.caption(
-        f"目前已發布成功題：{len(pool)} 題 · 舊版完成紀錄：{legacy_seen} 題"
-        "（保留不刪除）"
-    )
-    start_col, refresh_col = st.columns([2.3, 1], gap="small")
-    with start_col:
-        if st.button(
-            f"開始新一輪｜隨機 {min(200, len(pool))} 題",
-            type="primary",
-            disabled=not pool,
-            use_container_width=True,
-        ):
-            try:
-                with db() as conn:
-                    start_round(conn, reviewer, mode, pool)
-            except Exception as exc:
-                st.error("無法建立新一輪：" + training_db_error_label(exc))
-                st.caption("舊輪次與原有學習紀錄沒有被清除。")
-                st.stop()
-            st.session_state["reveal_id"] = None
-            st.rerun()
-    with refresh_col:
-        if st.button("更新題庫", use_container_width=True):
-            if storage_active:
-                storage_catalog.clear()
-            st.session_state["reveal_id"] = None
-            st.rerun()
-
-    if not pool:
-        st.info("尚無可用成功訓練案例，請先確認私有圖庫。")
-        st.stop()
-    if len(pool) < 200:
-        st.info(
-            f"目前私有圖庫只有 {len(pool)} 題成功訓練案例。"
-            "新增 320 題需先經 Apps Script 驗證並同步到 Supabase；"
-            "「開始新一輪」只能從已發布的題庫中選題。"
-        )
-    if round_state is None:
-        st.info("按「開始新一輪」後，系統才會隨機產生這一輪的題目。")
-        st.stop()
-    if round_state["pool_sha256"] != pool_fingerprint(pool):
-        st.info("圖庫內容已有更新。你可以完成目前輪次，或按「開始新一輪」改抽最新題庫。")
-    by_key = {case_key(r): r for r in pool}
-    missing = [item for item in round_state["items"]
-               if (item["dataset_sha"], item["chart_id"]) not in by_key]
-    if missing:
-        st.error("目前圖庫缺少本輪已指派的案例。請更新題庫或恢復來源，不會跳過未完成題目。")
-        st.stop()
-    ordered = [by_key[(item["dataset_sha"], item["chart_id"])]
-               for item in round_state["items"]]
-    pool_keys = {case_key(r) for r in ordered}
-    completed = {
-        (item["dataset_sha"], item["chart_id"]): item
-        for item in round_state["items"] if item["viewed_utc"]
-    }
-else:
-    pool_keys = {(r["dataset_sha"], r["chart_id"]) for r in pool}
-    try:
-        with db() as conn:
-            if scored_mode:
-                records = conn.execute(
-                    """SELECT dataset_sha, chart_id, choice, success, median_r FROM decisions
-                    WHERE reviewer=? AND mode=?""", (reviewer, mode),
-                ).fetchall()
-            else:
-                records = conn.execute(
-                    """SELECT dataset_sha, chart_id FROM practice_views
-                    WHERE reviewer=? AND mode=?""", (reviewer, mode),
-                ).fetchall()
-    except Exception:
-        st.error("無法讀取訓練紀錄資料庫，請確認 PostgreSQL 連線和權限。")
-        st.stop()
-    completed = {(r[0], r[1]): r for r in records if (r[0], r[1]) in pool_keys}
-    ordered = stable_order(pool, mode)
-
-# A catalog update does not erase active rounds or reset old practice records.
-import hashlib
-pool_hash = hashlib.sha256(
-    repr(sorted(pool_keys)).encode("utf-8")).hexdigest()
-identity = (reviewer, mode, round_state["round_no"] if stage1_round else pool_hash)
-if st.session_state.get("active_identity") != identity:
-    st.session_state["active_identity"] = identity
-    st.session_state["reveal_id"] = None
-
-revealed_key = st.session_state.get("reveal_id")
-if revealed_key and revealed_key in pool_keys and (
-        revealed_key in completed if scored_mode else revealed_key not in completed):
-    active = next(r for r in ordered if (r["dataset_sha"], r["chart_id"]) == revealed_key)
-    showing_reveal = True
-else:
-    active = next((r for r in ordered
-                   if (r["dataset_sha"], r["chart_id"]) not in completed), None)
-    showing_reveal = False
-
-progress_label = (
-    f"第 {round_state['round_no']} 輪學習" if stage1_round else
-    "驗收" if validation else "進階練習" if scored_mode else "學習"
-)
-st.progress(len(completed) / max(len(ordered), 1),
-            text=f"{progress_label} {len(completed)}/{len(ordered)} 題 · {source_name}")
-
-if active is None:
-    st.success("本輪已全部完成！按「開始新一輪」即可重新隨機抽題。" if stage1_round else "本模式的案例已全部完成。" if pool else "本模式目前沒有已驗收的訓練題。")
-else:
-    cid = active["chart_id"]
-    active_key = (active["dataset_sha"], cid)
-    label = "複盤" if showing_reveal else "盲看"
-    st.markdown(
-        f'<div class="case-head"><span>匿名案例 {cid} · {label}</span>'
-        f'<span style="font-weight:400;color:#8a919d">{("決策驗收" if validation else "進階決策練習" if scored_mode else "自由觀察")}</span></div>',
-        unsafe_allow_html=True,
-    )
-    view = "reveal" if showing_reveal else "blind"
-    image_t0 = perf_counter()
-    image_cache_hit = False
-    try:
-        if storage_active:
-            image_bytes, image_cache_hit = storage_image(
-                storage_url, storage_key, storage_bucket,
-                active[f"{view}_image"], active[f"{view}_sha256"])
-        else:
-            image_bytes = images[(cid, view)]
-    except Exception:
-        st.error("圖片下載或 SHA256 驗證失敗，已停止顯示該圖。")
-        st.stop()
-    image_fetch_ms = (perf_counter() - image_t0) * 1000
-    st.image(image_bytes, use_container_width=True)
-
-    # Allow instant cache hits after the learner explicitly clicks reveal/next.
-    # Only preload on the server: the pending reveal PNG is NEVER passed to
-    # st.image, session_state, a download button or browser before reveal.
-    prefetch_enabled = str(secret("TRAINER_PREFETCH_ENABLED", "true")).lower() not in (
-        "0", "false", "off", "no")
-    if storage_active and stage1_round and prefetch_enabled:
-        if not showing_reveal:
-            prefetch_image(storage_url, storage_key, storage_bucket, active, "reveal")
-        # At most one next blind image; NEVER preload all 200 cases.
-        active_pos = next(
-            i for i, row in enumerate(ordered)
-            if (row["dataset_sha"], row["chart_id"]) == active_key)
-        following = next(
-            (row for row in ordered[active_pos + 1:]
-             if (row["dataset_sha"], row["chart_id"]) not in completed), None)
-        if following is not None:
-            prefetch_image(storage_url, storage_key, storage_bucket, following, "blind")
-    if str(secret("TRAINER_PERF_DIAGNOSTICS", "false")).lower() in ("1", "true", "on"):
         st.caption(
-            f"圖片伺服器端取得：{image_fetch_ms:.0f} ms"
-            + ("（已快取）" if image_cache_hit else "（未命中快取）")
-            + "；此數值不包含網頁重新執行與裝置顯示時間。")
-    if not showing_reveal:
-        if scored_mode:
-            a, b = st.columns(2, gap="small")
-            answer = None
-            with a:
-                if st.button("買入", type="primary", use_container_width=True):
-                    answer = "BUY"
-            with b:
-                if st.button("不買", use_container_width=True):
-                    answer = "SKIP"
-            if answer is not None:
-                with db() as conn:
-                    conn.execute(
-                        """INSERT INTO decisions
-                           (reviewer,dataset_sha,mode,chart_id,choice,success,median_r,answered_utc)
-                           VALUES(?,?,?,?,?,?,?,?) ON CONFLICT DO NOTHING""",
-                        (reviewer, active["dataset_sha"], mode, cid, answer,
-                         int(is_success(active)), float(active["median_net_R_8mode"]),
-                         datetime.now(timezone.utc).isoformat()),
-                    )
-                st.session_state["reveal_id"] = active_key
+            f"目前已發布成功題：{len(pool)} 題 · 舊版完成紀錄：{legacy_seen} 題"
+            "（保留不刪除）"
+        )
+        start_col, refresh_col = st.columns([2.3, 1], gap="small")
+        with start_col:
+            if st.button(
+                f"開始新一輪｜隨機 {min(200, len(pool))} 題",
+                type="primary",
+                disabled=not pool,
+                use_container_width=True,
+            ):
+                try:
+                    with db() as conn:
+                        start_round(conn, reviewer, mode, pool)
+                except Exception as exc:
+                    st.error("無法建立新一輪：" + training_db_error_label(exc))
+                    st.caption("舊輪次與原有學習紀錄沒有被清除。")
+                    st.stop()
+                st.session_state["reveal_id"] = None
                 st.rerun()
-        else:
-            if st.button("揭露複盤圖", type="primary", use_container_width=True):
-                st.session_state["reveal_id"] = active_key
+        with refresh_col:
+            if st.button("更新題庫", use_container_width=True):
+                if storage_active:
+                    storage_catalog.clear()
+                st.session_state["reveal_id"] = None
                 st.rerun()
+
+        if str(secret("TRAINER_PERF_DIAGNOSTICS", "false")).lower() in ("1", "true", "on"):
+            st.caption(f"PostgreSQL 輪次資料讀取：{round_db_ms:.0f} ms（連線池可關閉測試）")
+        if st.session_state.get("round_action_error"):
+            st.error("下一題儲存失敗：" + st.session_state["round_action_error"])
+        if not pool:
+            st.info("尚無可用成功訓練案例，請先確認私有圖庫。")
+            st.stop()
+        if len(pool) < 200:
+            st.info(
+                f"目前私有圖庫只有 {len(pool)} 題成功訓練案例。"
+                "新增 320 題需先經 Apps Script 驗證並同步到 Supabase；"
+                "「開始新一輪」只能從已發布的題庫中選題。"
+            )
+        if round_state is None:
+            st.info("按「開始新一輪」後，系統才會隨機產生這一輪的題目。")
+            st.stop()
+        if round_state["pool_sha256"] != pool_fingerprint(pool):
+            st.info("圖庫內容已有更新。你可以完成目前輪次，或按「開始新一輪」改抽最新題庫。")
+        by_key = {case_key(r): r for r in pool}
+        missing = [item for item in round_state["items"]
+                   if (item["dataset_sha"], item["chart_id"]) not in by_key]
+        if missing:
+            st.error("目前圖庫缺少本輪已指派的案例。請更新題庫或恢復來源，不會跳過未完成題目。")
+            st.stop()
+        ordered = [by_key[(item["dataset_sha"], item["chart_id"])]
+                   for item in round_state["items"]]
+        pool_keys = {case_key(r) for r in ordered}
+        completed = {
+            (item["dataset_sha"], item["chart_id"]): item
+            for item in round_state["items"] if item["viewed_utc"]
+        }
     else:
-        # Keep the action immediately below the chart in BOTH blind/reveal views.
-        # The revealed outcome/caption must not push "下一題" lower than "揭露複盤圖".
-        if st.button("下一題", type="primary", use_container_width=True):
-            if not scored_mode:
-                with db() as conn:
-                    if stage1_round:
-                        mark_viewed(conn, reviewer, round_state["round_no"],
-                                    active["dataset_sha"], cid, mode)
-                    else:
+        pool_keys = {(r["dataset_sha"], r["chart_id"]) for r in pool}
+        try:
+            with db() as conn:
+                if scored_mode:
+                    records = conn.execute(
+                        """SELECT dataset_sha, chart_id, choice, success, median_r FROM decisions
+                        WHERE reviewer=? AND mode=?""", (reviewer, mode),
+                    ).fetchall()
+                else:
+                    records = conn.execute(
+                        """SELECT dataset_sha, chart_id FROM practice_views
+                        WHERE reviewer=? AND mode=?""", (reviewer, mode),
+                    ).fetchall()
+        except Exception:
+            st.error("無法讀取訓練紀錄資料庫，請確認 PostgreSQL 連線和權限。")
+            st.stop()
+        completed = {(r[0], r[1]): r for r in records if (r[0], r[1]) in pool_keys}
+        ordered = stable_order(pool, mode)
+
+    # A catalog update does not erase active rounds or reset old practice records.
+    import hashlib
+    pool_hash = hashlib.sha256(
+        repr(sorted(pool_keys)).encode("utf-8")).hexdigest()
+    identity = (reviewer, mode, round_state["round_no"] if stage1_round else pool_hash)
+    if st.session_state.get("active_identity") != identity:
+        st.session_state["active_identity"] = identity
+        st.session_state["reveal_id"] = None
+
+    revealed_key = st.session_state.get("reveal_id")
+    if revealed_key and revealed_key in pool_keys and (
+            revealed_key in completed if scored_mode else revealed_key not in completed):
+        active = next(r for r in ordered if (r["dataset_sha"], r["chart_id"]) == revealed_key)
+        showing_reveal = True
+    else:
+        active = next((r for r in ordered
+                       if (r["dataset_sha"], r["chart_id"]) not in completed), None)
+        showing_reveal = False
+
+    progress_label = (
+        f"第 {round_state['round_no']} 輪學習" if stage1_round else
+        "驗收" if validation else "進階練習" if scored_mode else "學習"
+    )
+    st.progress(len(completed) / max(len(ordered), 1),
+                text=f"{progress_label} {len(completed)}/{len(ordered)} 題 · {source_name}")
+
+    if active is None:
+        st.success("本輪已全部完成！按「開始新一輪」即可重新隨機抽題。" if stage1_round else "本模式的案例已全部完成。" if pool else "本模式目前沒有已驗收的訓練題。")
+    else:
+        cid = active["chart_id"]
+        active_key = (active["dataset_sha"], cid)
+        label = "複盤" if showing_reveal else "盲看"
+        st.markdown(
+            f'<div class="case-head"><span>匿名案例 {cid} · {label}</span>'
+            f'<span style="font-weight:400;color:#8a919d">{("決策驗收" if validation else "進階決策練習" if scored_mode else "自由觀察")}</span></div>',
+            unsafe_allow_html=True,
+        )
+        view = "reveal" if showing_reveal else "blind"
+        image_t0 = perf_counter()
+        image_cache_hit = False
+        try:
+            if storage_active:
+                image_bytes, image_cache_hit = storage_image(
+                    storage_url, storage_key, storage_bucket,
+                    active[f"{view}_image"], active[f"{view}_sha256"])
+            else:
+                image_bytes = images[(cid, view)]
+        except Exception:
+            st.error("圖片下載或 SHA256 驗證失敗，已停止顯示該圖。")
+            st.stop()
+        image_fetch_ms = (perf_counter() - image_t0) * 1000
+        st.image(image_bytes, use_container_width=True)
+
+        # Allow instant cache hits after the learner explicitly clicks reveal/next.
+        # Only preload on the server: the pending reveal PNG is NEVER passed to
+        # st.image, session_state, a download button or browser before reveal.
+        prefetch_enabled = str(secret("TRAINER_PREFETCH_ENABLED", "true")).lower() not in (
+            "0", "false", "off", "no")
+        if storage_active and stage1_round and prefetch_enabled:
+            if not showing_reveal:
+                prefetch_image(storage_url, storage_key, storage_bucket, active, "reveal")
+            # At most one next blind image; NEVER preload all 200 cases.
+            active_pos = next(
+                i for i, row in enumerate(ordered)
+                if (row["dataset_sha"], row["chart_id"]) == active_key)
+            following = next(
+                (row for row in ordered[active_pos + 1:]
+                 if (row["dataset_sha"], row["chart_id"]) not in completed), None)
+            if following is not None:
+                prefetch_image(storage_url, storage_key, storage_bucket, following, "blind")
+        if str(secret("TRAINER_PERF_DIAGNOSTICS", "false")).lower() in ("1", "true", "on"):
+            st.caption(
+                f"圖片伺服器端取得：{image_fetch_ms:.0f} ms"
+                + ("（已快取）" if image_cache_hit else "（未命中快取）")
+                + "；此數值不包含網頁重新執行與裝置顯示時間。")
+        if not showing_reveal:
+            if scored_mode:
+                a, b = st.columns(2, gap="small")
+                answer = None
+                with a:
+                    if st.button("買入", type="primary", use_container_width=True):
+                        answer = "BUY"
+                with b:
+                    if st.button("不買", use_container_width=True):
+                        answer = "SKIP"
+                if answer is not None:
+                    with db() as conn:
+                        conn.execute(
+                            """INSERT INTO decisions
+                               (reviewer,dataset_sha,mode,chart_id,choice,success,median_r,answered_utc)
+                               VALUES(?,?,?,?,?,?,?,?) ON CONFLICT DO NOTHING""",
+                            (reviewer, active["dataset_sha"], mode, cid, answer,
+                             int(is_success(active)), float(active["median_net_R_8mode"]),
+                             datetime.now(timezone.utc).isoformat()),
+                        )
+                    st.session_state["reveal_id"] = active_key
+                    st.rerun()
+            else:
+                if stage1_round:
+                    st.button(
+                        "揭露複盤圖", type="primary", use_container_width=True,
+                        on_click=set_reveal_for_stage1, args=(active_key,),
+                    )
+                elif st.button("揭露複盤圖", type="primary", use_container_width=True):
+                    st.session_state["reveal_id"] = active_key
+                    st.rerun()
+        else:
+            # Keep the action immediately below the chart in BOTH blind/reveal views.
+            # The revealed outcome/caption must not push "下一題" lower than "揭露複盤圖".
+            if stage1_round:
+                st.button(
+                    "下一題", type="primary", use_container_width=True,
+                    on_click=complete_stage1_question,
+                    args=(reviewer, mode, round_state["round_no"], active_key),
+                )
+            elif st.button("下一題", type="primary", use_container_width=True):
+                if not scored_mode:
+                    with db() as conn:
                         conn.execute(
                             """INSERT INTO practice_views
                             (reviewer,dataset_sha,mode,chart_id,viewed_utc)
@@ -436,57 +485,59 @@ else:
                             (reviewer, active["dataset_sha"], mode, cid,
                              datetime.now(timezone.utc).isoformat()),
                         )
-            st.session_state["reveal_id"] = None
-            st.rerun()
+                st.session_state["reveal_id"] = None
+                st.rerun()
 
-        # Details follow the action. The reveal image already contains outcome
-        # annotations, and this text no longer shifts the primary button.
-        fin = case_financials(active, fixed_capital)
-        known_pct = (f"{fin['pct']:+.2f}%" if fin["pct"] is not None else "待主線同步")
-        known_cash = (f"NT$ {fin['cash']:+,.0f}" if fin["cash"] is not None else "待主線同步")
-        choice_text = f"你的判斷：{'買入' if completed[active_key][2]=='BUY' else '不買'} · " if scored_mode else ""
+            # Details follow the action. The reveal image already contains outcome
+            # annotations, and this text no longer shifts the primary button.
+            fin = case_financials(active, fixed_capital)
+            known_pct = (f"{fin['pct']:+.2f}%" if fin["pct"] is not None else "待主線同步")
+            known_cash = (f"NT$ {fin['cash']:+,.0f}" if fin["cash"] is not None else "待主線同步")
+            choice_text = f"你的判斷：{'買入' if completed[active_key][2]=='BUY' else '不買'} · " if scored_mode else ""
+            st.markdown(
+                f'<div class="result-bar">{choice_text}研究分類：'
+                f'{"成功" if is_success(active) else "失敗"} · 八模式淨 R 中位數：'
+                f'{float(fin["r"]):+.2f}R · 淨報酬率：{known_pct} · '
+                f'固定 NT${fixed_capital:,.0f} 損益：{known_cash}</div>',
+                unsafe_allow_html=True,
+            )
+            if fin["cash_kind"] and "估算" in fin["cash_kind"]:
+                st.caption(fin["cash_kind"])
+            st.caption(f"股票 {active['code']}／訊號日 {active['T']} · EXPLORATORY_ONLY；僅作案例教學。")
+
+    if scored_mode:
+        buys = [r for r in completed.values() if r[2] == "BUY"]
+        wins = sum(r[3] == 1 for r in buys)
+        win_rate = f"{wins/len(buys):.1%}" if buys else "樣本不足"
+        buy_rate = f"{len(buys)/len(completed):.1%}" if completed else "樣本不足"
+        avg_r = f"{sum(r[4] for r in buys)/len(buys):+.2f}R" if buys else "樣本不足"
+        buy_rows = {(r["dataset_sha"], r["chart_id"]): r for r in pool}
+        returns = [case_financials(buy_rows[(b[0], b[1])], fixed_capital) for b in buys]
+        percent_complete = bool(returns) and all(f["pct"] is not None for f in returns)
+        cash_complete = bool(returns) and all(f["cash"] is not None for f in returns)
+        avg_percent = (f"{sum(f['pct'] for f in returns)/len(returns):+.2f}%"
+                       if percent_complete else "待主線同步")
+        cash_total = (f"NT$ {sum(f['cash'] for f in returns):+,.0f}"
+                      if cash_complete else "待主線同步")
+        cash_caption = ("等比例估算，非可成交的正式淨損益"
+                        if cash_complete and any("估算" in (f["cash_kind"] or "") for f in returns)
+                        else "須採同一策略與成本口徑")
         st.markdown(
-            f'<div class="result-bar">{choice_text}研究分類：'
-            f'{"成功" if is_success(active) else "失敗"} · 八模式淨 R 中位數：'
-            f'{float(fin["r"]):+.2f}R · 淨報酬率：{known_pct} · '
-            f'固定 NT${fixed_capital:,.0f} 損益：{known_cash}</div>',
-            unsafe_allow_html=True,
+            '<div class="metric-grid">'
+            f'<div class="metric-cell"><div class="key">已選買入</div><div class="val">{len(buys)}</div></div>'
+            f'<div class="metric-cell"><div class="key">買入成功率</div><div class="val">{win_rate}</div></div>'
+            f'<div class="metric-cell"><div class="key">買入比例</div><div class="val">{buy_rate}</div></div>'
+            f'<div class="metric-cell"><div class="key">八模式 R 中位數平均</div><div class="val">{avg_r}</div></div>'
+            f'<div class="metric-cell"><div class="key">買入平均淨報酬率</div><div class="val">{avg_percent}</div></div>'
+            f'<div class="metric-cell"><div class="key">買入固定本金損益合計</div><div class="val">{cash_total}</div></div>'
+            '</div>', unsafe_allow_html=True,
         )
-        if fin["cash_kind"] and "估算" in fin["cash_kind"]:
-            st.caption(fin["cash_kind"])
-        st.caption(f"股票 {active['code']}／訊號日 {active['T']} · EXPLORATORY_ONLY；僅作案例教學。")
-
-if scored_mode:
-    buys = [r for r in completed.values() if r[2] == "BUY"]
-    wins = sum(r[3] == 1 for r in buys)
-    win_rate = f"{wins/len(buys):.1%}" if buys else "樣本不足"
-    buy_rate = f"{len(buys)/len(completed):.1%}" if completed else "樣本不足"
-    avg_r = f"{sum(r[4] for r in buys)/len(buys):+.2f}R" if buys else "樣本不足"
-    buy_rows = {(r["dataset_sha"], r["chart_id"]): r for r in pool}
-    returns = [case_financials(buy_rows[(b[0], b[1])], fixed_capital) for b in buys]
-    percent_complete = bool(returns) and all(f["pct"] is not None for f in returns)
-    cash_complete = bool(returns) and all(f["cash"] is not None for f in returns)
-    avg_percent = (f"{sum(f['pct'] for f in returns)/len(returns):+.2f}%"
-                   if percent_complete else "待主線同步")
-    cash_total = (f"NT$ {sum(f['cash'] for f in returns):+,.0f}"
-                  if cash_complete else "待主線同步")
-    cash_caption = ("等比例估算，非可成交的正式淨損益"
-                    if cash_complete and any("估算" in (f["cash_kind"] or "") for f in returns)
-                    else "須採同一策略與成本口徑")
-    st.markdown(
-        '<div class="metric-grid">'
-        f'<div class="metric-cell"><div class="key">已選買入</div><div class="val">{len(buys)}</div></div>'
-        f'<div class="metric-cell"><div class="key">買入成功率</div><div class="val">{win_rate}</div></div>'
-        f'<div class="metric-cell"><div class="key">買入比例</div><div class="val">{buy_rate}</div></div>'
-        f'<div class="metric-cell"><div class="key">八模式 R 中位數平均</div><div class="val">{avg_r}</div></div>'
-        f'<div class="metric-cell"><div class="key">買入平均淨報酬率</div><div class="val">{avg_percent}</div></div>'
-        f'<div class="metric-cell"><div class="key">買入固定本金損益合計</div><div class="val">{cash_total}</div></div>'
-        '</div>', unsafe_allow_html=True,
-    )
-    st.caption(f"{'實戰驗收首版僅 4 題，不能推論樣本外能力。' if validation else '第三階段屬混合訓練，分數不計入實戰驗收。'}%／元資料：{cash_caption}；需主線提供同一出場策略、成本與成交條件。")
-else:
-    st.caption("成功組／失敗組只需揭露複盤，不要求交易判斷。進階組混合所有訓練案例並獨立記錄練習成績；驗收保留集不參與訓練。")
+        st.caption(f"{'實戰驗收首版僅 4 題，不能推論樣本外能力。' if validation else '第三階段屬混合訓練，分數不計入實戰驗收。'}%／元資料：{cash_caption}；需主線提供同一出場策略、成本與成交條件。")
+    else:
+        st.caption("成功組／失敗組只需揭露複盤，不要求交易判斷。進階組混合所有訓練案例並獨立記錄練習成績；驗收保留集不參與訓練。")
 
 
-if not secret("TRAINER_DATABASE_URL", ""):
-    st.caption("目前使用 SQLite；雲端部署重啟可能遺失紀錄。正式跨裝置使用請設定持久化 PostgreSQL。")
+    if not secret("TRAINER_DATABASE_URL", ""):
+        st.caption("目前使用 SQLite；雲端部署重啟可能遺失紀錄。正式跨裝置使用請設定持久化 PostgreSQL。")
+
+render_training()
