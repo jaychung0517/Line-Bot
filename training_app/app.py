@@ -1,5 +1,6 @@
 """Compact, private K-line chart practice and separate blind validation."""
 import os
+from time import perf_counter
 from datetime import datetime, timezone
 from pathlib import Path
 
@@ -7,7 +8,8 @@ import streamlit as st
 from logic import case_financials, is_success, load_gallery, pools, stable_order
 from storage import RecordStore, training_db_error_label
 from rounds import latest_round, start_round, mark_viewed, case_key, pool_fingerprint, STAGE1
-from private_storage_source import BUCKET_NAME, load_private_catalog, fetch_private_image
+from private_storage_source import BUCKET_NAME, load_private_catalog
+from image_prefetch import PrivateImagePrefetcher
 
 st.set_page_config(page_title="K 線決策訓練", page_icon="📈", layout="wide",
                    initial_sidebar_state="collapsed")
@@ -39,9 +41,21 @@ def storage_catalog(url, key, bucket):
     return load_private_catalog(url, key, bucket)
 
 
-@st.cache_data(show_spinner=False, ttl=3600, max_entries=100)
+@st.cache_resource(show_spinner=False)
+def private_image_prefetcher():
+    # One bounded, thread-safe in-memory cache shared across Streamlit reruns.
+    # Background workers only call the verified private Storage fetcher.
+    return PrivateImagePrefetcher()
+
+
 def storage_image(url, key, bucket, image_path, image_sha):
-    return fetch_private_image(url, key, bucket, image_path, image_sha)
+    return private_image_prefetcher().get(url, key, bucket, image_path, image_sha)
+
+
+def prefetch_image(url, key, bucket, row, view):
+    # This never emits Streamlit elements or sends bytes to the browser.
+    return private_image_prefetcher().prefetch(
+        url, key, bucket, row[f"{view}_image"], row[f"{view}_sha256"])
 
 
 def secret(name, default=""):
@@ -342,16 +356,43 @@ else:
         unsafe_allow_html=True,
     )
     view = "reveal" if showing_reveal else "blind"
+    image_t0 = perf_counter()
+    image_cache_hit = False
     try:
-        image_bytes = (
-            storage_image(storage_url, storage_key, storage_bucket,
-                          active[f"{view}_image"], active[f"{view}_sha256"])
-            if storage_active else images[(cid, view)]
-        )
+        if storage_active:
+            image_bytes, image_cache_hit = storage_image(
+                storage_url, storage_key, storage_bucket,
+                active[f"{view}_image"], active[f"{view}_sha256"])
+        else:
+            image_bytes = images[(cid, view)]
     except Exception:
         st.error("圖片下載或 SHA256 驗證失敗，已停止顯示該圖。")
         st.stop()
+    image_fetch_ms = (perf_counter() - image_t0) * 1000
     st.image(image_bytes, use_container_width=True)
+
+    # Allow instant cache hits after the learner explicitly clicks reveal/next.
+    # Only preload on the server: the pending reveal PNG is NEVER passed to
+    # st.image, session_state, a download button or browser before reveal.
+    prefetch_enabled = str(secret("TRAINER_PREFETCH_ENABLED", "true")).lower() not in (
+        "0", "false", "off", "no")
+    if storage_active and stage1_round and prefetch_enabled:
+        if not showing_reveal:
+            prefetch_image(storage_url, storage_key, storage_bucket, active, "reveal")
+        # At most one next blind image; NEVER preload all 200 cases.
+        active_pos = next(
+            i for i, row in enumerate(ordered)
+            if (row["dataset_sha"], row["chart_id"]) == active_key)
+        following = next(
+            (row for row in ordered[active_pos + 1:]
+             if (row["dataset_sha"], row["chart_id"]) not in completed), None)
+        if following is not None:
+            prefetch_image(storage_url, storage_key, storage_bucket, following, "blind")
+    if str(secret("TRAINER_PERF_DIAGNOSTICS", "false")).lower() in ("1", "true", "on"):
+        st.caption(
+            f"圖片伺服器端取得：{image_fetch_ms:.0f} ms"
+            + ("（已快取）" if image_cache_hit else "（未命中快取）")
+            + "；此數值不包含網頁重新執行與裝置顯示時間。")
     if not showing_reveal:
         if scored_mode:
             a, b = st.columns(2, gap="small")
