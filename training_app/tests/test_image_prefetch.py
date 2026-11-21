@@ -40,6 +40,10 @@ class PrivatePrefetchTests(unittest.TestCase):
         try:
             self.assertTrue(pre.prefetch(*args()))
             self.assertTrue(finished.wait(2))
+            # Wait for the worker to fully finish before checking the cache.
+            # This avoids an artificial test race on the final return.
+            worker = next(iter(pre._futures.values()))
+            self.assertEqual(worker.result(timeout=2), PNG)
             # Prefetch exposes a boolean only; the caller hasn't received PNG.
             image, hit = pre.get(*args())
             self.assertEqual(image, PNG)
