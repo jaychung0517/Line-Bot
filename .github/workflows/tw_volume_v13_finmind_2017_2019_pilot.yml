@@ -1,7 +1,7 @@
 name: TW V1.3 FinMind Free 2017-19 Stock and 2016-21 TAIEX Historic Pilot (private)
 # Candidate SOURCE only: never call this a complete issuer-PIT or market strategy.
 # Original 2020-22 archive is SHA-verified before any 2017-19 GET.
-# At most 10 combined GETs/run (7 stock + 3 TAIEX); daily stock+spot first.
+# At most 20 combined GETs/run (17 stock + 3 TAIEX); daily stock+spot first.
 on:
   workflow_dispatch:
   push:
@@ -11,7 +11,7 @@ on:
   schedule:
     # Hourly at :53 UTC. Refresh cron registration after observed missed runs;
     # GitHub schedules are best-effort; keep repo-idle/FinMind budget gates.
-    # 7 stock + 3 market candidate requests MAX per hour; daily sources first.
+    # 17 stock + 3 market candidate requests MAX per hour; daily sources first.
     - cron: '53 * * * *'
 
 permissions:
@@ -142,12 +142,12 @@ jobs:
           from research_backtest.v13_finmind_free_taiex_2021_2026_resumable_collector import get_quota_usage
           try:
               q=get_quota_usage(os.getenv("FINMIND_API_TOKEN",""))
-              allow = q["api_request_limit"]-q["user_count"]>=80
+              allow = q["api_request_limit"]-q["user_count"]>=100
           except Exception:
               allow = False
           print("permit=" + ("true" if allow else "false"))
           PY
-      - name: At most 7 NEW bounded 2017-2019 stock requests per run
+      - name: At most 17 NEW bounded 2017-2019 stock requests per run
         if: steps.idle.outputs.permit == 'true' && steps.quota.outputs.permit == 'true'
         run: |
           set -euo pipefail
@@ -158,7 +158,7 @@ jobs:
           python -m research_backtest.p0_finmind_free_historical_extension_2017_2019 \
             --info-zip prior_finmind_info.zip --other-zip prior_finmind_other.zip \
             --predecessor-state-zip predecessor_2020_22.zip \
-            --out private_2017_2019 --run-id "$GITHUB_RUN_ID" --max-calls 7 "${args[@]}"
+            --out private_2017_2019 --run-id "$GITHUB_RUN_ID" --max-calls 17 "${args[@]}"
       - name: Independently replay all source SHA without provider GET
         if: steps.idle.outputs.permit == 'true' && steps.quota.outputs.permit == 'true'
         run: |

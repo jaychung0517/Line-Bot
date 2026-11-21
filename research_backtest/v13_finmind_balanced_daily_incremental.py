@@ -355,6 +355,13 @@ def collect(out:Path,run_id:str,previous:Path|None=None,stock_base:Path|None=Non
     stock_full=[d for d in days if d in state["stock_days"] and
                 not state["stock_days"][d]["review"] and
                 len(state["stock_days"][d]["completed"])==len(state["codes"])]
+    # Report the actual reason BEFORE serializing QA.  A capped run with
+    # hundreds of new requests was previously (mis)reported as
+    # "NO_ELIGIBLE_NEW_TWSE_WEEKDAY_OR_FULLY_COLLECTED", misleading owners
+    # into thinking the collector stalled or exhausted its source universe.
+    if calls and reason=="NO_ELIGIBLE_NEW_TWSE_WEEKDAY_OR_FULLY_COLLECTED":
+        reason=("BATCH_CALL_CAP_REACHED_WITH_PENDING_SOURCE"
+                if calls>=max_calls else "NEW_SOURCE_CANDIDATES_ARCHIVED")
     # Calendar-align by *same day*, not wall clock of file creation.
     qa={"schema":SCHEMA,"run_id":run_id,"asof_utc":now.isoformat(),
         "candidate_weekdays_after_baseline":len(days),
@@ -376,8 +383,6 @@ def collect(out:Path,run_id:str,previous:Path|None=None,stock_base:Path|None=Non
         "ordinary_stock_issuer_day_PIT_accepted":False,
         "formal_E0_E4_market_filter_allowed":False,
         "all_originals_need_permanent_private_backup":True}
-    if calls and reason=="NO_ELIGIBLE_NEW_TWSE_WEEKDAY_OR_FULLY_COLLECTED":
-        reason="NEW_SOURCE_CANDIDATES_ARCHIVED"
     state["batch_history"].append({"run_id":run_id,"when":now.isoformat(),
                                    "requests":calls,"state_sha_before_manifest":None})
     state["batch_history"]=state["batch_history"][-400:]
