@@ -61,6 +61,7 @@ def test_first_run_proves_both_historical_baselines_then_one_market_two_stock(tm
     assert qa["spot_1330_candidate_days"]==1
     assert qa["stock_code_source_replies"]==2
     assert qa["source_requests_by_type"]=={"stock":2,"spot":1}
+    assert qa["stop_reason"]=="BATCH_CALL_CAP_REACHED_WITH_PENDING_SOURCE"
     assert qa["formal_E0_E4_market_filter_allowed"] is False
     assert m.verify(tmp_path/"out")["new_source_requests"]==3
     prior=state_zip(tmp_path,"prior",json.loads((tmp_path/"out/state/state.json").read_text()))
