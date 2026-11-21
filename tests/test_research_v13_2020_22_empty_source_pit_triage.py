@@ -114,7 +114,7 @@ def test_does_not_hide_source_schema_anomalies_or_fake_formal_pit(tmp_path):
     wrong=state()
     wrong["completed"]["1234"]["source_observed"]["source_rows"]=1
     old=archive(tmp_path/"old.zip",wrong)
-    newer=archive(tmp_path/"new.zip",state(True))
+    new=archive(tmp_path/"new.zip",state(True))
     with pytest.raises(ValueError,match="strictly zero-row"):
         m.triage(old,new,roster_count=4)
     wrong=state()
