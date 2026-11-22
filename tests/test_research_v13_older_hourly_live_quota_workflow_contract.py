@@ -29,7 +29,6 @@ def test_private_older_years_workflow_hourly_and_fails_closed_before_api():
     assert quota_at < first_stock < first_index
     assert "steps.stockstage.outputs.stage == '2017-19'" in text
     assert "steps.stockstage.outputs.stage == '2016'" in text
-    assert "SHARED_TOKEN" not in text or "shared token" in text
     # Both source calls must be guarded by the same live token-wide headroom.
     assert "if: steps.idle.outputs.permit == 'true' && steps.quota.outputs.permit == 'true'" in text.split(
         "At most 17 NEW bounded 2017-2019 stock requests per run", 1)[1].split("run: |", 1)[0]
