@@ -31,9 +31,9 @@ def test_private_older_years_workflow_hourly_and_fails_closed_before_api():
     assert "steps.stockstage.outputs.stage == '2016'" in text
     # Both source calls must be guarded by the same live token-wide headroom.
     assert "if: steps.idle.outputs.permit == 'true' && steps.quota.outputs.permit == 'true'" in text.split(
-        "At most 17 NEW bounded 2017-2019 stock requests per run", 1)[1].split("run: |", 1)[0]
+        "At most 15 NEW bounded 2017-2019 stock requests per run", 1)[1].split("run: |", 1)[0]
     assert "if: steps.idle.outputs.permit == 'true' && steps.quota.outputs.permit == 'true'" in text.split(
-        "At most 3 independent earlier-price-index candidate source days", 1)[1].split("run: |", 1)[0]
+        "At most 5 independent earlier-price-index candidate source days", 1)[1].split("run: |", 1)[0]
 
 
 def test_main_daily_workflow_schedule_is_not_changed_by_historic_pilot():
