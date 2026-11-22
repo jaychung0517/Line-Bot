@@ -1,7 +1,7 @@
 name: TW V1.3 FinMind Free 2017-19 Stock and 2016-21 TAIEX Historic Pilot (private)
 # Candidate SOURCE only: never call this a complete issuer-PIT or market strategy.
 # Original 2020-22 archive is SHA-verified before any 2017-19 GET.
-# At most 20 combined GETs/run (17 stock + 3 TAIEX); daily stock+spot first.
+# At most 20 combined GETs/run (15 stock + 5 TAIEX); daily stock+spot first.
 on:
   workflow_dispatch:
   push:
@@ -11,7 +11,7 @@ on:
   schedule:
     # Hourly at :53 UTC. Refresh cron registration after observed missed runs;
     # GitHub schedules are best-effort; keep repo-idle/FinMind budget gates.
-    # 17 stock + 3 market candidate requests MAX per hour; daily sources first.
+    # 15 stock + 5 market candidate requests MAX per hour; daily sources first.
     - cron: '53 * * * *'
 
 permissions:
@@ -41,7 +41,7 @@ jobs:
       - name: No-network 2017-19 source provenance and money-first ranking tests
         run: |
           python -m pip install -q pytest
-          python -m pytest -q tests/test_research_p0_finmind_free_historical_extension_2017_2019.py tests/test_research_v13_net_money_primary_ranking_gate.py tests/test_research_v13_finmind_free_taiex_2016_2021_source_pilot.py
+          python -m pytest -q tests/test_research_p0_finmind_free_historical_extension_2017_2019.py tests/test_research_v13_net_money_primary_ranking_gate.py tests/test_research_v13_finmind_free_taiex_2016_2021_source_pilot.py tests/test_research_v13_finmind_free_stock_2016_source_extension.py tests/test_research_v13_older_hourly_live_quota_workflow_contract.py
       - name: Yield to all other active repo Actions; daily stock and TAIEX first
         id: idle
         run: |
@@ -127,6 +127,41 @@ jobs:
               exit 1
             fi
           fi
+      - name: Choose source-only stock window; 2016 only after 2017-19 fully attempted
+        id: stockstage
+        if: steps.idle.outputs.permit == 'true'
+        run: |
+          set -euo pipefail
+          python - <<'PY' >> "$GITHUB_OUTPUT"
+          from pathlib import Path
+          from research_backtest.p0_finmind_free_historical_extension_2017_2019 import (
+              _load_single_state_archive, verify_prior_new_window)
+          from research_backtest.v13_finmind_free_stock_2016_source_extension import prove_2017_19_complete
+          p = Path("previous_2017_19.zip")
+          stage = "2017-19"
+          if p.is_file():
+              verify_prior_new_window(p)
+              state = _load_single_state_archive(p, can_have_backup_manifest=False)
+              if len(state.get("completed", {})) == len(state.get("codes", [])):
+                  prove_2017_19_complete(p)
+                  stage = "2016"
+          print("stage=" + stage)
+          PY
+      - name: Restore isolated 2016 stock source checkpoint after stage switch
+        if: steps.idle.outputs.permit == 'true' && steps.stockstage.outputs.stage == '2016'
+        run: |
+          set -euo pipefail
+          prior="$(gh api "repos/$GITHUB_REPOSITORY/actions/artifacts?name=tw-v13-finmind-free-2016-stock-cumulative-state&per_page=100" --jq '[.artifacts[] | select(.expired == false)] | sort_by(.created_at) | last | .id // empty')"
+          if [[ -n "$prior" ]]; then
+            gh api "repos/$GITHUB_REPOSITORY/actions/artifacts/$prior/zip" > previous_2016_stock.zip
+            test -s previous_2016_stock.zip
+          else
+            seen="$(gh api "repos/$GITHUB_REPOSITORY/actions/artifacts?per_page=100" --jq '[.artifacts[] | select(.name | startswith("tw-v13-finmind-free-2016-stock-originals-"))] | length')"
+            if [[ "$seen" != "0" ]]; then
+              echo "STOP: 2016 stock source originals exist but checkpoint missing; recover from private Drive; do not refetch" >&2
+              exit 1
+            fi
+          fi
       - name: OAuth folder preflight before new FinMind requests
         if: steps.idle.outputs.permit == 'true'
         run: |
@@ -147,8 +182,8 @@ jobs:
               allow = False
           print("permit=" + ("true" if allow else "false"))
           PY
-      - name: At most 17 NEW bounded 2017-2019 stock requests per run
-        if: steps.idle.outputs.permit == 'true' && steps.quota.outputs.permit == 'true'
+      - name: At most 15 NEW bounded 2017-2019 stock requests per run
+        if: steps.idle.outputs.permit == 'true' && steps.quota.outputs.permit == 'true' && steps.stockstage.outputs.stage == '2017-19'
         run: |
           set -euo pipefail
           args=()
@@ -158,14 +193,14 @@ jobs:
           python -m research_backtest.p0_finmind_free_historical_extension_2017_2019 \
             --info-zip prior_finmind_info.zip --other-zip prior_finmind_other.zip \
             --predecessor-state-zip predecessor_2020_22.zip \
-            --out private_2017_2019 --run-id "$GITHUB_RUN_ID" --max-calls 17 "${args[@]}"
+            --out private_2017_2019 --run-id "$GITHUB_RUN_ID" --max-calls 15 "${args[@]}"
       - name: Independently replay all source SHA without provider GET
-        if: steps.idle.outputs.permit == 'true' && steps.quota.outputs.permit == 'true'
+        if: steps.idle.outputs.permit == 'true' && steps.quota.outputs.permit == 'true' && steps.stockstage.outputs.stage == '2017-19'
         run: |
           python -m research_backtest.p0_finmind_free_historical_extension_2017_2019 \
             --out private_2017_2019 --verify
       - name: Preserve original private response bytes before upload
-        if: steps.idle.outputs.permit == 'true' && steps.quota.outputs.permit == 'true' && always()
+        if: steps.idle.outputs.permit == 'true' && steps.quota.outputs.permit == 'true' && steps.stockstage.outputs.stage == '2017-19' && always()
         uses: actions/upload-artifact@v4
         with:
           name: tw-v13-finmind-free-2017-19-originals-${{ github.run_id }}
@@ -173,7 +208,7 @@ jobs:
           retention-days: 14
           if-no-files-found: ignore
       - name: Preserve independent 2017-19 source checkpoint
-        if: steps.idle.outputs.permit == 'true' && steps.quota.outputs.permit == 'true' && always()
+        if: steps.idle.outputs.permit == 'true' && steps.quota.outputs.permit == 'true' && steps.stockstage.outputs.stage == '2017-19' && always()
         uses: actions/upload-artifact@v4
         with:
           name: tw-v13-finmind-free-2017-19-cumulative-state
@@ -181,7 +216,7 @@ jobs:
           retention-days: 14
           if-no-files-found: ignore
       - name: Preserve source QA and explicit formal-acceptance blockers
-        if: steps.idle.outputs.permit == 'true' && steps.quota.outputs.permit == 'true' && always()
+        if: steps.idle.outputs.permit == 'true' && steps.quota.outputs.permit == 'true' && steps.stockstage.outputs.stage == '2017-19' && always()
         uses: actions/upload-artifact@v4
         with:
           name: tw-v13-finmind-free-2017-19-qa-${{ github.run_id }}
@@ -189,7 +224,7 @@ jobs:
           retention-days: 14
           if-no-files-found: ignore
       - name: Permanent owner-private original JSON, state and QA backup
-        if: steps.idle.outputs.permit == 'true' && steps.quota.outputs.permit == 'true' && success()
+        if: steps.idle.outputs.permit == 'true' && steps.quota.outputs.permit == 'true' && steps.stockstage.outputs.stage == '2017-19' && success()
         run: |
           set -euo pipefail
           for kind in batch state qa; do
@@ -199,7 +234,59 @@ jobs:
               --filename "TW-V13-FinMindFree-2017-19-$kind-$GITHUB_RUN_ID.zip" \
               --run-id "$GITHUB_RUN_ID"
           done
-      - name: At most 3 independent earlier-price-index candidate source days
+      - name: At most 15 NEW bounded 2016 stock source requests after 2017-19 completion
+        if: steps.idle.outputs.permit == 'true' && steps.quota.outputs.permit == 'true' && steps.stockstage.outputs.stage == '2016'
+        run: |
+          set -euo pipefail
+          args=()
+          if [[ -s previous_2016_stock.zip ]]; then
+            args+=(--previous-state-zip previous_2016_stock.zip)
+          fi
+          python -m research_backtest.v13_finmind_free_stock_2016_source_extension \
+            --info-zip prior_finmind_info.zip --other-zip prior_finmind_other.zip \
+            --predecessor-state-zip previous_2017_19.zip \
+            --out private_2016_stock --run-id "$GITHUB_RUN_ID" --max-calls 15 "${args[@]}"
+      - name: Independently verify 2016 original stock response SHA without GET
+        if: steps.idle.outputs.permit == 'true' && steps.quota.outputs.permit == 'true' && steps.stockstage.outputs.stage == '2016'
+        run: |
+          python -m research_backtest.v13_finmind_free_stock_2016_source_extension \
+            --out private_2016_stock --verify
+      - name: Preserve isolated 2016 stock original responses
+        if: steps.idle.outputs.permit == 'true' && steps.quota.outputs.permit == 'true' && steps.stockstage.outputs.stage == '2016' && always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: tw-v13-finmind-free-2016-stock-originals-${{ github.run_id }}
+          path: private_2016_stock/batch/
+          retention-days: 14
+          if-no-files-found: ignore
+      - name: Preserve isolated 2016 stock cumulative source state
+        if: steps.idle.outputs.permit == 'true' && steps.quota.outputs.permit == 'true' && steps.stockstage.outputs.stage == '2016' && always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: tw-v13-finmind-free-2016-stock-cumulative-state
+          path: private_2016_stock/state/
+          retention-days: 14
+          if-no-files-found: ignore
+      - name: Preserve 2016 stock source QA
+        if: steps.idle.outputs.permit == 'true' && steps.quota.outputs.permit == 'true' && steps.stockstage.outputs.stage == '2016' && always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: tw-v13-finmind-free-2016-stock-qa-${{ github.run_id }}
+          path: private_2016_stock/qa/
+          retention-days: 14
+          if-no-files-found: ignore
+      - name: Permanently back up 2016 original stock responses and state to private Drive
+        if: steps.idle.outputs.permit == 'true' && steps.quota.outputs.permit == 'true' && steps.stockstage.outputs.stage == '2016' && success()
+        run: |
+          set -euo pipefail
+          for kind in batch state qa; do
+            python -m research_backtest.drive_backup \
+              --source-dir "private_2016_stock/$kind" \
+              --folder-id "$TW_VOLUME_GDRIVE_FOLDER_ID" \
+              --filename "TW-V13-FinMindFree-2016-STOCK-$kind-$GITHUB_RUN_ID.zip" \
+              --run-id "$GITHUB_RUN_ID"
+          done
+      - name: At most 5 independent earlier-price-index candidate source days
         if: steps.idle.outputs.permit == 'true' && steps.quota.outputs.permit == 'true'
         run: |
           set -euo pipefail
@@ -209,7 +296,7 @@ jobs:
           fi
           python -m research_backtest.v13_finmind_free_taiex_2016_2021_source_pilot \
             --calendar-zip prior_finmind_other.zip \
-            --out private_2016_2021_index --run-id "$GITHUB_RUN_ID" --max-calls 3 "${args[@]}"
+            --out private_2016_2021_index --run-id "$GITHUB_RUN_ID" --max-calls 5 "${args[@]}"
       - name: Independently replay 2016-21 TAIEX source original JSON SHA
         if: steps.idle.outputs.permit == 'true' && steps.quota.outputs.permit == 'true'
         run: |
