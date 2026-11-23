@@ -13,27 +13,27 @@ def test_private_older_years_workflow_hourly_and_fails_closed_before_api():
     assert 'id: quota' in text
     assert 'from research_backtest.v13_finmind_free_taiex_2021_2026_resumable_collector import get_quota_usage' in text
     assert 'q["api_request_limit"]-q["user_count"]>=100' in text
-    assert "--max-calls 15" in text
-    assert "--max-calls 5" in text
+    assert "--max-calls 375" in text
+    assert "--max-calls 125" in text
     assert "TW_VOLUME_GDRIVE_FOLDER_ID" in text
     assert "v13_drive_backup_preflight" in text
     assert "Choose source-only stock window" in text
     assert "prove_2017_19_complete(p)" in text
     assert "--predecessor-state-zip previous_2017_19.zip" in text
     assert "tw-v13-finmind-free-2016-stock-cumulative-state" in text
-    assert "--max-calls 15" in text and "--max-calls 5" in text
+    assert "--max-calls 375" in text and "--max-calls 125" in text
     assert "tw-v13-finmind-free-2016-stock-originals-" in text
     quota_at = text.index("Live FinMind shared token quota guard before ANY old-source GET")
-    first_stock = text.index("At most 15 NEW bounded 2017-2019 stock requests per run")
-    first_index = text.index("At most 5 independent earlier-price-index candidate source days")
+    first_stock = text.index("At most 375 NEW bounded 2017-2019 stock requests per run")
+    first_index = text.index("At most 125 independent earlier-price-index candidate source days")
     assert quota_at < first_stock < first_index
     assert "steps.stockstage.outputs.stage == '2017-19'" in text
     assert "steps.stockstage.outputs.stage == '2016'" in text
     # Both source calls must be guarded by the same live token-wide headroom.
     assert "if: steps.idle.outputs.permit == 'true' && steps.quota.outputs.permit == 'true'" in text.split(
-        "At most 15 NEW bounded 2017-2019 stock requests per run", 1)[1].split("run: |", 1)[0]
+        "At most 375 NEW bounded 2017-2019 stock requests per run", 1)[1].split("run: |", 1)[0]
     assert "if: steps.idle.outputs.permit == 'true' && steps.quota.outputs.permit == 'true'" in text.split(
-        "At most 5 independent earlier-price-index candidate source days", 1)[1].split("run: |", 1)[0]
+        "At most 125 independent earlier-price-index candidate source days", 1)[1].split("run: |", 1)[0]
 
 
 def test_main_daily_workflow_schedule_is_not_changed_by_historic_pilot():
