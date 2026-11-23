@@ -3,7 +3,7 @@
 This fills dates BEFORE the existing 2021-09–2026-11 FinMind 5s
 checkpoint, not overlapping or modifying it. Source dataset:
 TaiwanVariousIndicators5Seconds (Free). Does not scrape TWSE pages.
-Each run <=5 candidate trading dates and shared token quota is
+Each run <=125 candidate trading dates and shared token quota is
 checked live by the previously-tested collector before every block.
 This is NOT official TAIEX full-history source acceptance.
 """
@@ -22,19 +22,20 @@ PILOT_DATES = (
     "2016-01-04", "2017-01-03", "2018-01-02",
     "2019-01-02", "2020-01-02", "2021-01-04",
 )
-MAX_PILOT_GETS_PER_RUN = 5
+MAX_PILOT_GETS_PER_RUN = 125
 
 
 @contextmanager
 def isolated_earlier_index_window():
     saved = {name: getattr(base, name) for name in (
-        "SCHEMA", "START", "END", "PILOT_DATES", "MAX_CALLS")}
+        "SCHEMA", "START", "END", "PILOT_DATES", "MAX_CALLS", "QUOTA_SAFETY_BUFFER")}
     try:
         base.SCHEMA = SCHEMA
         base.START = START
         base.END = END
         base.PILOT_DATES = PILOT_DATES
         base.MAX_CALLS = MAX_PILOT_GETS_PER_RUN
+        base.QUOTA_SAFETY_BUFFER = 100
         yield
     finally:
         for k, v in saved.items():
@@ -44,7 +45,7 @@ def isolated_earlier_index_window():
 def collect(calendar_zip: Path, prior_zip: Path | None, out: Path, run_id: str,
             *, max_calls: int = MAX_PILOT_GETS_PER_RUN, **injected):
     if not isinstance(max_calls, int) or not 1 <= max_calls <= MAX_PILOT_GETS_PER_RUN:
-        raise ValueError("Market candidate pilot max 5 GETs per run")
+        raise ValueError("Market candidate pilot max 125 GETs per run")
     with isolated_earlier_index_window():
         days = base.calendar_from_verified_zip(calendar_zip)
         state = base.prior_state(prior_zip, days)
@@ -81,7 +82,7 @@ def main() -> None:
     parser.add_argument("--previous-state-zip", type=Path)
     parser.add_argument("--out", type=Path, required=True)
     parser.add_argument("--run-id", default="")
-    parser.add_argument("--max-calls", type=int, default=5)
+    parser.add_argument("--max-calls", type=int, default=125)
     parser.add_argument("--verify", action="store_true")
     args = parser.parse_args()
     if args.verify:
