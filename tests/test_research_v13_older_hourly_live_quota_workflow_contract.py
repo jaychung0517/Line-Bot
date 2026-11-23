@@ -17,6 +17,9 @@ def test_private_older_years_workflow_hourly_and_fails_closed_before_api():
     assert "--max-calls 125" in text
     assert "TW_VOLUME_GDRIVE_FOLDER_ID" in text
     assert "v13_drive_backup_preflight" in text
+    assert "protected upcoming daily FinMind sync" in text
+    assert "for h in (11, 13, 15, 17, 19)" in text
+    assert "timedelta(minutes=65)" in text
     assert "Choose source-only stock window" in text
     assert "prove_2017_19_complete(p)" in text
     assert "--predecessor-state-zip previous_2017_19.zip" in text
