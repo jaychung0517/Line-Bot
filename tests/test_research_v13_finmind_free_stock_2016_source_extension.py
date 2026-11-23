@@ -72,8 +72,8 @@ def test_2016_stage_never_overuses_shared_token_or_anon(tmp_path, monkeypatch):
     def no_api(*args, **kwargs):
         raise AssertionError("invalid budgets must not reach collector")
     monkeypatch.setattr(base, "collect", no_api)
-    for bad in (0, 16, 20, 510, True):
-        with pytest.raises(ValueError, match="max 15"):
+    for bad in (0, 376, 510, True):
+        with pytest.raises(ValueError, match="max 375"):
             m.collect(tmp_path / "i", tmp_path / "o", path, tmp_path / "out",
                       "1234567", token="registered", max_calls=bad)
     with pytest.raises(ValueError, match="Registered FinMind token"):
