@@ -1,0 +1,29 @@
+news_id,published_date,year,theme_id,source,headline,source_url,evidence_type,industry_detail,stock_membership_verified,performance_validated
+N001,2016-04-06,2016,VR_AR,中央社 CNA,鈺創成功搶進臉書VR供應鏈,https://www.cna.com.tw/news/afe/201604060087.aspx,reported_theme,VR 裝置與晶片供應鏈,false,false
+N002,2016-08-17,2016,VR_AR,中央社 CNA,英特爾VR題材利多 宏達電攻上百元,https://www.cna.com.tw/news/afe/201608170088.aspx,market_interest,VR/AR 生態系,false,false
+N003,2017-08-14,2017,MEMORY,中央社 CNA,記憶體供應吃緊看漲 族群股價強勢,https://www.cna.com.tw/news/afe/201708140038.aspx,market_interest,記憶體報價與供應,false,false
+N004,2017-11-16,2017,COMPONENTS_UPCYCLE,中央社 CNA,台股力守季線 漲價概念股夯,https://www.cna.com.tw/news/afe/201711160170.aspx,market_interest,被動元件、MOSFET、再生晶圓供應鏈,false,false
+N005,2018-01-03,2018,PASSIVE_COMPONENTS,中央社 CNA,被動元件缺料漲價蠢動 族群股價強勢,https://www.cna.com.tw/news/afe/201801030089.aspx,market_interest,被動元件、MLCC,false,false
+N006,2018-08-27,2018,PASSIVE_COMPONENTS,中央社 CNA,MLCC晶片電阻供應緊俏 被動元件族群漲聲響起,https://www.cna.com.tw/news/afe/201808270040.aspx,market_interest,MLCC、晶片電阻,false,false
+N007,2019-01-02,2019,5G_PCB,中央社 CNA,5G商機發動 欣興先豐聯茂股價亮麗,https://www.cna.com.tw/news/afe/201901020152.aspx,market_interest,5G、PCB、高頻材料,false,false
+N008,2019-08-31,2019,5G_PCB,中央社 CNA,五大券商票選9月明星產業 5G居冠,https://www.cna.com.tw/news/afe/201908310065.aspx,industry_outlook,5G、網通、PCB、散熱,false,false
+N009,2020-02-24,2020,EPIDEMIC_BIOTECH,中央社 CNA,日韓疫情燒恐慌情緒蔓延 防疫股逆勢強漲,https://www.cna.com.tw/news/afe/202002240053.aspx,market_interest,防疫生技、醫療器材,false,false
+N010,2020-03-22,2020,STAY_AT_HOME,中央社 CNA,防疫帶動宅經濟 電信手機業一網打盡,https://www.cna.com.tw/news/afe/202003220020.aspx,reported_theme,遠距、居家娛樂、宅經濟,false,false
+N011,2021-05-20,2021,CONTAINER_SHIPPING,中央社 CNA,航海王再起 貨櫃三雄成交值占大盤近3成,https://www.cna.com.tw/news/afe/202105200196.aspx,market_interest,貨櫃航運與運價,false,false
+N012,2021-11-20,2021,METAVERSE_EV,中央社 CNA,台股挑戰萬八前融資餘額增 不排除直攻高點,https://www.cna.com.tw/news/afe/202111200038.aspx,industry_outlook,元宇宙、電動車、第三代半導體,false,false
+N013,2022-01-26,2022,EV_SUPPLY_CHAIN,中央社 CNA,台股跌26.72點封關收黑 牛年上漲1872點,https://www.cna.com.tw/news/afe/202201260202.aspx,industry_outlook,電動車與半導體供應鏈,false,false
+N014,2022-06-21,2022,EV_SUPPLY_CHAIN,中央社 CNA,類股齊揚 台股大漲361點收最高15728點,https://www.cna.com.tw/news/afe/202206215003.aspx,market_interest,電動車、汽車零組件,false,false
+N015,2022-12-03,2022,DEFENSE_DRONES,中央社 CNA,台灣軍工產業具發展潛力 狂飆股宜檢視財報表現,https://www.cna.com.tw/news/afe/202212030024.aspx,market_interest,軍工、無人機、防衛,false,false
+N016,2023-05-25,2023,AI_COOLING,中央社 CNA,AI產業熱潮帶動投資顯學 散熱族群接續創新天價,https://www.cna.com.tw/news/afe/202305250122.aspx,market_interest,AI 伺服器散熱,false,false
+N017,2023-07-12,2023,AI_SERVERS,中央社 CNA,AI伺服器概念股飆漲 緯創技嘉漲停廣達創23年高價,https://www.cna.com.tw/news/afe/202307120184.aspx,market_interest,AI 伺服器、代工及機構,false,false
+N018,2024-03-18,2024,AI_COOLING,中央社 CNA,台股上漲197點 站上19800點突破短期均線反壓,https://www.cna.com.tw/news/afe/202403180149.aspx,market_interest,AI 液冷散熱,false,false
+N019,2024-07-04,2024,POWER_GRID,中央社 CNA,華城股價首次站上千元 帶動重電族群勁揚,https://www.cna.com.tw/news/afe/202407040093.aspx,market_interest,重電、電網、變壓器,false,false
+N020,2024-11-09,2024,AI_COOLING,中央社 CNA,輝達GB200量產預備 法人：散熱族群可望搶先受惠,https://www.cna.com.tw/news/afe/202411090027.aspx,industry_outlook,GB200 伺服器液冷散熱,false,false
+N021,2025-08-25,2025,ROBOTICS,中央社 CNA,輝達將推機器人新大腦 資金卡位族群股價齊揚,https://www.cna.com.tw/news/afe/202508250169.aspx,market_interest,機器人、智能自動化,false,false
+N022,2025-09-18,2025,AI_POWER_COOLING,中央社 CNA,傳輝達下世代AI平台導入均熱方案 散熱電源股價發燙,https://www.cna.com.tw/news/afe/202509180130.aspx,market_interest,AI 散熱、電源管理,false,false
+N023,2025-10-20,2025,CPO_OPTICAL,中央社 CNA,台積電鴻海領漲 台股盤中攻上新高27768點,https://www.cna.com.tw/news/afe/202510200063.aspx,market_interest,CPO、矽光子、光通訊,false,false
+N024,2026-03-16,2026,MEMORY,中央社 CNA,台積電收低記憶體等族群強漲 台股均線糾結下跌57點,https://www.cna.com.tw/news/afe/202603160153.aspx,market_interest,記憶體、HBM 衍生需求,false,false
+N025,2026-05-12,2026,CPO_OPTICAL,中央社 CNA,光通訊族群點火 大立光盤中飆漲停,https://www.cna.com.tw/news/afe/202605120105.aspx,market_interest,CPO、矽光子、光通訊,false,false
+N026,2026-06-25,2026,MEMORY,中央社 CNA,專家：AI帶動記憶體進入超級週期 台灣成關鍵少數,https://www.cna.com.tw/news/afe/202606250217.aspx,industry_outlook,HBM、DDR5、記憶體供需,false,false
+N027,2026-08-20,2026,CPO_OPTICAL,中央社 CNA,台股震盪逾700點收漲214點 記憶體、CPO族群強勢,https://www.cna.com.tw/news/afe/202608200144.aspx,market_interest,CPO、光通訊,false,false
+N028,2026-11-20,2026,AI_PCB_CORRECTION,中央社 CNA,PCB載板散熱淪多頭重災區 台光電、欣興湧賣壓跌停,https://www.cna.com.tw/news/afe/202611200276.aspx,negative_correction,AI PCB、ABF 載板及散熱回檔風險,false,false
