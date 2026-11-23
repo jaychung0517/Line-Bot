@@ -1,7 +1,7 @@
 name: TW V1.3 FinMind Free 2017-19 Stock and 2016-21 TAIEX Historic Pilot (private)
 # Candidate SOURCE only: never call this a complete issuer-PIT or market strategy.
 # Original 2020-22 archive is SHA-verified before any 2017-19 GET.
-# At most 20 combined GETs/run (15 stock + 5 TAIEX); daily stock+spot first.
+# At most 500 combined GETs/run (375 stock + 125 TAIEX); leave 100-token headroom.
 on:
   workflow_dispatch:
   push:
@@ -11,7 +11,7 @@ on:
   schedule:
     # Hourly at :53 UTC. Refresh cron registration after observed missed runs;
     # GitHub schedules are best-effort; keep repo-idle/FinMind budget gates.
-    # 15 stock + 5 market candidate requests MAX per hour; daily sources first.
+    # Bounded 375 stock + 125 index candidate GETs MAX; live recheck each 20.
     - cron: '53 * * * *'
 
 permissions:
@@ -25,7 +25,7 @@ concurrency:
 jobs:
   source-pilot:
     runs-on: ubuntu-latest
-    timeout-minutes: 30
+    timeout-minutes: 60
     env:
       GH_TOKEN: ${{ github.token }}
       FINMIND_API_TOKEN: ${{ secrets.FINMIND_API_TOKEN }}
@@ -182,7 +182,7 @@ jobs:
               allow = False
           print("permit=" + ("true" if allow else "false"))
           PY
-      - name: At most 15 NEW bounded 2017-2019 stock requests per run
+      - name: At most 375 NEW bounded 2017-2019 stock requests per run
         if: steps.idle.outputs.permit == 'true' && steps.quota.outputs.permit == 'true' && steps.stockstage.outputs.stage == '2017-19'
         run: |
           set -euo pipefail
@@ -193,7 +193,7 @@ jobs:
           python -m research_backtest.p0_finmind_free_historical_extension_2017_2019 \
             --info-zip prior_finmind_info.zip --other-zip prior_finmind_other.zip \
             --predecessor-state-zip predecessor_2020_22.zip \
-            --out private_2017_2019 --run-id "$GITHUB_RUN_ID" --max-calls 15 "${args[@]}"
+            --out private_2017_2019 --run-id "$GITHUB_RUN_ID" --max-calls 375 "${args[@]}"
       - name: Independently replay all source SHA without provider GET
         if: steps.idle.outputs.permit == 'true' && steps.quota.outputs.permit == 'true' && steps.stockstage.outputs.stage == '2017-19'
         run: |
@@ -234,7 +234,7 @@ jobs:
               --filename "TW-V13-FinMindFree-2017-19-$kind-$GITHUB_RUN_ID.zip" \
               --run-id "$GITHUB_RUN_ID"
           done
-      - name: At most 15 NEW bounded 2016 stock source requests after 2017-19 completion
+      - name: At most 375 NEW bounded 2016 stock source requests after 2017-19 completion
         if: steps.idle.outputs.permit == 'true' && steps.quota.outputs.permit == 'true' && steps.stockstage.outputs.stage == '2016'
         run: |
           set -euo pipefail
@@ -245,7 +245,7 @@ jobs:
           python -m research_backtest.v13_finmind_free_stock_2016_source_extension \
             --info-zip prior_finmind_info.zip --other-zip prior_finmind_other.zip \
             --predecessor-state-zip previous_2017_19.zip \
-            --out private_2016_stock --run-id "$GITHUB_RUN_ID" --max-calls 15 "${args[@]}"
+            --out private_2016_stock --run-id "$GITHUB_RUN_ID" --max-calls 375 "${args[@]}"
       - name: Independently verify 2016 original stock response SHA without GET
         if: steps.idle.outputs.permit == 'true' && steps.quota.outputs.permit == 'true' && steps.stockstage.outputs.stage == '2016'
         run: |
@@ -286,7 +286,7 @@ jobs:
               --filename "TW-V13-FinMindFree-2016-STOCK-$kind-$GITHUB_RUN_ID.zip" \
               --run-id "$GITHUB_RUN_ID"
           done
-      - name: At most 5 independent earlier-price-index candidate source days
+      - name: At most 125 independent earlier-price-index candidate source days
         if: steps.idle.outputs.permit == 'true' && steps.quota.outputs.permit == 'true'
         run: |
           set -euo pipefail
@@ -296,7 +296,7 @@ jobs:
           fi
           python -m research_backtest.v13_finmind_free_taiex_2016_2021_source_pilot \
             --calendar-zip prior_finmind_other.zip \
-            --out private_2016_2021_index --run-id "$GITHUB_RUN_ID" --max-calls 5 "${args[@]}"
+            --out private_2016_2021_index --run-id "$GITHUB_RUN_ID" --max-calls 125 "${args[@]}"
       - name: Independently replay 2016-21 TAIEX source original JSON SHA
         if: steps.idle.outputs.permit == 'true' && steps.quota.outputs.permit == 'true'
         run: |
