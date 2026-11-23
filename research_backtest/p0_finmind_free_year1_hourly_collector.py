@@ -29,6 +29,10 @@ START = "2023-01-01"
 YEAR1_START = "2025-11-13"
 END = "2026-11-13"
 MAX_AUTH_REQUESTS_PER_ROLLING_HOUR = 570
+# The older-history workflow alone injects a live shared-token quota reader.
+# Other (original) collectors keep unchanged behavior and no new API calls.
+HISTORIC_QUOTA_RECHECK_EVERY = 20
+HISTORIC_SHARED_TOKEN_RESERVED_CALLS = 100
 MAX_ANON_REQUESTS_PER_ROLLING_HOUR = 260
 MAX_SINGLE_BODY_BYTES = 5_000_000
 SOURCE_FIELDS = frozenset(("date","stock_id","open","max","min","close",
@@ -254,9 +258,15 @@ def save_csv(state:dict, folder:Path) -> None:
 
 def collect(info_zip:Path, other_zip:Path, prior_state_zip:Path|None,
             output:Path, run_id:str, token:str, max_calls:int|None=None,
-            downloader=get_source, sleeper=time.sleep, clock=time.time) -> dict:
+            downloader=get_source, sleeper=time.sleep, clock=time.time,
+            quota_reader=None, quota_recheck_every:int=HISTORIC_QUOTA_RECHECK_EVERY,
+            quota_reserve:int=HISTORIC_SHARED_TOKEN_RESERVED_CALLS) -> dict:
     if output.exists():
         raise FileExistsError("Refuse to overwrite a prior raw source batch")
+    if type(quota_recheck_every) is not int or not 1 <= quota_recheck_every <= 50:
+        raise ValueError("Invalid historic shared-token quota recheck size")
+    if type(quota_reserve) is not int or not 60 <= quota_reserve <= 200:
+        raise ValueError("Historic shared-token quota must preserve safety reserve")
     codes,provenance=seeds(info_zip,other_zip)
     state=(restore_state(prior_state_zip,codes,provenance)
            if prior_state_zip else new_state(codes,provenance))
@@ -271,6 +281,7 @@ def collect(info_zip:Path, other_zip:Path, prior_state_zip:Path|None,
     (output/"state").mkdir(parents=True)
     (output/"qa").mkdir(parents=True)
     attempts=0
+    quota_checks=0
     admitted=0
     price_rows=0
     stop_reason="BATCH_BUDGET_REACHED"
@@ -287,6 +298,23 @@ def collect(info_zip:Path, other_zip:Path, prior_state_zip:Path|None,
         if len(recent)>=cap:
             stop_reason="ROLLING_3600_SECOND_BUDGET_REACHED"
             break
+        # This optional history-only guard checks the ACCOUNT-WIDE count,
+        # not merely our own previous-request timestamps. Fail closed on
+        # broken quota API; never silently fall back to 600 anonymous GETs.
+        if quota_reader is not None and attempts % quota_recheck_every == 0:
+            try:
+                usage=quota_reader(token)
+                quota_checks+=1
+                used,limit=usage["user_count"],usage["api_request_limit"]
+                next_block=min(quota_recheck_every,cap-attempts)
+                if (type(used) is not int or type(limit) is not int or
+                        not 0 <= used <= limit or not 300 <= limit <= 20000 or
+                        used+next_block > limit-quota_reserve):
+                    stop_reason="SHARED_FINMIND_TOKEN_QUOTA_RESERVED_STOP"
+                    break
+            except (RuntimeError,ValueError,KeyError,TypeError,OverflowError,OSError):
+                stop_reason="SHARED_FINMIND_TOKEN_QUOTA_CHECK_FAILED_STOP"
+                break
         if latest_request_at is not None:
             gap=now-latest_request_at
             if gap<1.1:
@@ -343,6 +371,8 @@ def collect(info_zip:Path, other_zip:Path, prior_state_zip:Path|None,
         "schema": SCHEMA, "run_id":run_id,"start_date": START,"end_date": END,
         "authenticated_token_present":bool(token),
         "budget_per_rolling_3600_sec":cap,
+        "shared_token_quota_checks":quota_checks,
+        "shared_token_reserve_calls":quota_reserve if quota_reader is not None else None,
         "actual_request_attempts_this_run":attempts,
         "new_stock_source_files_sha_replayed":len(batch),
         "new_stock_original_price_rows":price_rows,
