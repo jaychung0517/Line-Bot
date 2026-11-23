@@ -52,7 +52,27 @@ jobs:
             echo "permit=false" >> "$GITHUB_OUTPUT"
             echo "Safe yield: $busy other repo Actions active, zero provider GETs"
           else
-            echo "permit=true" >> "$GITHUB_OUTPUT"
+            # A 500-GET historic batch may take longer than the original 20.
+            # Yield before the daily balanced workflow's UTC :07 slots
+            # (11,13,15,17,19 on Mon-Sat), including delayed GitHub cron.
+            if python - <<'PY'
+          from datetime import datetime, timezone, timedelta
+          now = datetime.now(timezone.utc)
+          blocked = False
+          for h in (11, 13, 15, 17, 19):
+              next_daily = now.replace(hour=h, minute=7, second=0, microsecond=0)
+              # Cron day-of-week: 1-6 = Monday-Saturday (Python Monday=0).
+              if next_daily.weekday() <= 5 and now <= next_daily < now + timedelta(minutes=65):
+                  blocked = True
+                  break
+          raise SystemExit(0 if blocked else 1)
+          PY
+            then
+              echo "permit=false" >> "$GITHUB_OUTPUT"
+              echo "Safe yield: protected upcoming daily FinMind sync; no historic GETs"
+            else
+              echo "permit=true" >> "$GITHUB_OUTPUT"
+            fi
           fi
       - name: Restore immutable non-secret source seeds from private Actions cache
         id: seedcache
