@@ -56,15 +56,16 @@ def make_pdf(manifest:Path,out:Path)->dict:
     from reportlab.pdfbase.cidfonts import UnicodeCIDFont
     from reportlab.platypus import SimpleDocTemplate,Paragraph,Spacer,Table,TableStyle
     from xml.sax.saxutils import escape
+    # Uniform high-contrast text: titles, section headers, body and source URLs.
     pdfmetrics.registerFont(UnicodeCIDFont("MSung-Light"))
     title=ParagraphStyle("Title",fontName="MSung-Light",fontSize=17,leading=25,
-                         spaceAfter=12,textColor=colors.HexColor("#1B3B52"))
+                         spaceAfter=12,textColor=colors.black)
     heading=ParagraphStyle("Head",fontName="MSung-Light",fontSize=12,leading=18,
                            spaceBefore=10,spaceAfter=6,
-                           textColor=colors.HexColor("#21556B"))
+                           textColor=colors.black)
     body=ParagraphStyle("Body",fontName="MSung-Light",fontSize=9.6,leading=15,
-                        spaceAfter=7)
-    small=ParagraphStyle("Small",fontName="MSung-Light",fontSize=8.8,leading=13)
+                        spaceAfter=7,textColor=colors.black)
+    small=ParagraphStyle("Small",fontName="MSung-Light",fontSize=8.8,leading=13,textColor=colors.black)
     doc=SimpleDocTemplate(str(out),pagesize=A4,
                           leftMargin=17*mm,rightMargin=17*mm,
                           topMargin=19*mm,bottomMargin=18*mm,
