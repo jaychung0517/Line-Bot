@@ -55,3 +55,29 @@ def test_pdf_is_a_real_pdf_and_content_hash_replayable(tmp_path):
     assert out.stat().st_size>1000
     assert result["sha256"]==p.hashlib.sha256(out.read_bytes()).hexdigest()
     assert result["upload_to_drive_verified"] is False
+
+
+
+def test_all_report_text_styles_are_black_not_blue():
+    """Guard owner preference even when ReportLab is optional on CI."""
+    import inspect
+    src=inspect.getsource(p.make_pdf)
+    assert src.count("textColor=colors.black") == 4
+    assert "#1B3B52" not in src and "#21556B" not in src
+
+
+@pytest.mark.skipif(importlib.util.find_spec("reportlab") is None or
+                    importlib.util.find_spec("fitz") is None,
+                    reason="Optional PDF coloring integration requires ReportLab + PyMuPDF")
+def test_pdf_every_visible_text_span_is_true_black(tmp_path):
+    import fitz
+    q=tmp_path/"manifest.json"
+    q.write_text(json.dumps(payload(),ensure_ascii=False),encoding="utf-8")
+    pdf=tmp_path/"report_black.pdf"
+    p.make_pdf(q,pdf)
+    doc=fitz.open(pdf)
+    colors={span["color"]
+            for page in doc for block in page.get_text("dict")["blocks"]
+            for line in block.get("lines", [])
+            for span in line["spans"] if span["text"].strip()}
+    assert colors=={0}
