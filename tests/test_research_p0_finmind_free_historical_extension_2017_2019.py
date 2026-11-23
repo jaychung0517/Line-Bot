@@ -88,8 +88,8 @@ def test_hard_max_request_budget_and_registered_token_before_get(tmp_path, monke
         calls.append(1)
         raise AssertionError("provider API must not be called")
     monkeypatch.setattr(base, "collect", no_provider)
-    for budget in (0, 21, 510):
-        with pytest.raises(ValueError, match="20 GETs"):
+    for budget in (0, 376, 510):
+        with pytest.raises(ValueError, match="375 GETs"):
             m.collect(Path("info"),Path("other"),pred,tmp_path/"out","123",max_calls=budget,token="registered")
     with pytest.raises(ValueError, match="Registered FinMind token"):
         m.collect(Path("info"),Path("other"),pred,tmp_path/"out","123",max_calls=10,token="")
