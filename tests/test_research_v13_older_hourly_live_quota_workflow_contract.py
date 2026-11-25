@@ -26,12 +26,16 @@ def test_private_older_years_workflow_hourly_and_fails_closed_before_api():
     assert "tw-v13-finmind-free-2016-stock-cumulative-state" in text
     assert "--max-calls 375" in text and "--max-calls 125" in text
     assert "tw-v13-finmind-free-2016-stock-originals-" in text
+    pending_at = text.index("Decide remaining historical source work")
     quota_at = text.index("Live FinMind shared token quota guard before ANY old-source GET")
     first_stock = text.index("At most 375 NEW bounded 2017-2019 stock requests per run")
     first_index = text.index("At most 125 independent earlier-price-index candidate source days")
-    assert quota_at < first_stock < first_index
+    assert pending_at < quota_at < first_stock < first_index
+    assert "steps.pending.outputs.stock == 'true' || steps.pending.outputs.index == 'true'" in text[pending_at:quota_at]
     assert "steps.stockstage.outputs.stage == '2017-19'" in text
     assert "steps.stockstage.outputs.stage == '2016'" in text
+    assert "steps.pending.outputs.stock == 'true'" in text[first_stock:first_index]
+    assert "steps.pending.outputs.index == 'true'" in text[first_index:]
     # Both source calls must be guarded by the same live token-wide headroom.
     assert "if: steps.idle.outputs.permit == 'true' && steps.quota.outputs.permit == 'true'" in text.split(
         "At most 375 NEW bounded 2017-2019 stock requests per run", 1)[1].split("run: |", 1)[0]
