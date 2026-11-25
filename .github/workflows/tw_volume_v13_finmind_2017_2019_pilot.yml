@@ -41,7 +41,7 @@ jobs:
       - name: No-network 2017-19 source provenance and money-first ranking tests
         run: |
           python -m pip install -q pytest
-          python -m pytest -q tests/test_research_p0_finmind_free_historical_extension_2017_2019.py tests/test_research_v13_net_money_primary_ranking_gate.py tests/test_research_v13_finmind_free_taiex_2016_2021_source_pilot.py tests/test_research_v13_finmind_free_stock_2016_source_extension.py tests/test_research_v13_older_hourly_live_quota_workflow_contract.py
+          python -m pytest -q tests/test_research_p0_finmind_free_historical_extension_2017_2019.py tests/test_research_v13_net_money_primary_ranking_gate.py tests/test_research_v13_finmind_free_taiex_2016_2021_source_pilot.py tests/test_research_v13_finmind_free_stock_2016_source_extension.py tests/test_research_v13_older_hourly_live_quota_workflow_contract.py tests/test_research_v13_historical_collection_gate.py
       - name: Yield to all other active repo Actions; daily stock and TAIEX first
         id: idle
         run: |
@@ -113,12 +113,8 @@ jobs:
           if [[ -n "$prior" ]]; then
             gh api "repos/$GITHUB_REPOSITORY/actions/artifacts/$prior/zip" > previous_2017_19.zip
           else
-            # Never silently restart if checkpoint expired: manual Drive recovery required.
-            old="$(gh api "repos/$GITHUB_REPOSITORY/actions/workflows/tw_volume_v13_finmind_2017_2019_pilot.yml/runs?per_page=30" --jq '[.workflow_runs[] | select(.id != env.GITHUB_RUN_ID and .conclusion == "success")] | length' 2>/dev/null || echo 0)"
-            if [[ "$old" != "0" ]]; then
-              echo "STOP: prior 2017-19 state expired; recover from Drive, no duplicate GETs" >&2
-              exit 1
-            fi
+            echo "STOP: 2017-19 checkpoint unavailable; recover from private Drive; zero provider GETs" >&2
+            exit 1
           fi
       - name: Save SHA-proven seed calendar/roster/2020-22 evidence into private cache
         if: steps.idle.outputs.permit == 'true' && steps.seedcache.outputs.cache-hit != 'true'
@@ -137,15 +133,8 @@ jobs:
           if [[ -n "$prior" ]]; then
             gh api "repos/$GITHUB_REPOSITORY/actions/artifacts/$prior/zip" > previous_2016_21_index.zip
           else
-            # A new source window can legitimately have zero attempts even if the
-            # older stock pilot already started; never assume a stock state implies index data.
-            # But if any index originals were previously archived, missing state
-            # must STOP rather than silently refetch the pilot.
-            seen="$(gh api "repos/$GITHUB_REPOSITORY/actions/artifacts?per_page=100" --jq '[.artifacts[] | select(.name | startswith("tw-v13-finmind-free-2016-21-index-originals-"))] | length')"
-            if [[ "$seen" != "0" ]]; then
-              echo "STOP: older-index originals exist but checkpoint absent; recover state from private Drive" >&2
-              exit 1
-            fi
+            echo "STOP: 2016-21 index checkpoint unavailable; recover from private Drive; zero provider GETs" >&2
+            exit 1
           fi
       - name: Choose source-only stock window; 2016 only after 2017-19 fully attempted
         id: stockstage
@@ -162,7 +151,7 @@ jobs:
           if p.is_file():
               verify_prior_new_window(p)
               state = _load_single_state_archive(p, can_have_backup_manifest=False)
-              if len(state.get("completed", {})) == len(state.get("codes", [])):
+              if state["completed"].keys() == set(state["codes"]):
                   prove_2017_19_complete(p)
                   stage = "2016"
           print("stage=" + stage)
@@ -176,20 +165,27 @@ jobs:
             gh api "repos/$GITHUB_REPOSITORY/actions/artifacts/$prior/zip" > previous_2016_stock.zip
             test -s previous_2016_stock.zip
           else
-            seen="$(gh api "repos/$GITHUB_REPOSITORY/actions/artifacts?per_page=100" --jq '[.artifacts[] | select(.name | startswith("tw-v13-finmind-free-2016-stock-originals-"))] | length')"
-            if [[ "$seen" != "0" ]]; then
+            seen="$(gh api --paginate "repos/$GITHUB_REPOSITORY/actions/artifacts?per_page=100" --jq '.artifacts[] | select(.name | startswith("tw-v13-finmind-free-2016-stock-originals-")) | .id')"
+            if [[ -n "$seen" ]]; then
               echo "STOP: 2016 stock source originals exist but checkpoint missing; recover from private Drive; do not refetch" >&2
               exit 1
             fi
           fi
-      - name: OAuth folder preflight before new FinMind requests
+      - name: Decide remaining historical source work before quota or provider requests
+        id: pending
         if: steps.idle.outputs.permit == 'true'
+        run: |
+          set -euo pipefail
+          python -m research_backtest.v13_historical_collection_gate "${{ steps.stockstage.outputs.stage }}" >> "$GITHUB_OUTPUT" 2> historical_phase.json
+          cat historical_phase.json | tee -a "$GITHUB_STEP_SUMMARY"
+      - name: OAuth folder preflight before new FinMind requests
+        if: steps.idle.outputs.permit == 'true' && (steps.pending.outputs.stock == 'true' || steps.pending.outputs.index == 'true')
         run: |
           python -m pip install -q google-api-python-client google-auth-httplib2 google-auth-oauthlib
           python -m research_backtest.v13_drive_backup_preflight
       - name: Live FinMind shared token quota guard before ANY old-source GET
         id: quota
-        if: steps.idle.outputs.permit == 'true'
+        if: steps.idle.outputs.permit == 'true' && (steps.pending.outputs.stock == 'true' || steps.pending.outputs.index == 'true')
         run: |
           set -euo pipefail
           python - <<'PY' >> "$GITHUB_OUTPUT"
@@ -203,7 +199,7 @@ jobs:
           print("permit=" + ("true" if allow else "false"))
           PY
       - name: At most 375 NEW bounded 2017-2019 stock requests per run
-        if: steps.idle.outputs.permit == 'true' && steps.quota.outputs.permit == 'true' && steps.stockstage.outputs.stage == '2017-19'
+        if: steps.idle.outputs.permit == 'true' && steps.quota.outputs.permit == 'true' && steps.pending.outputs.stock == 'true' && steps.stockstage.outputs.stage == '2017-19'
         run: |
           set -euo pipefail
           args=()
@@ -215,12 +211,12 @@ jobs:
             --predecessor-state-zip predecessor_2020_22.zip \
             --out private_2017_2019 --run-id "$GITHUB_RUN_ID" --max-calls 375 "${args[@]}"
       - name: Independently replay all source SHA without provider GET
-        if: steps.idle.outputs.permit == 'true' && steps.quota.outputs.permit == 'true' && steps.stockstage.outputs.stage == '2017-19'
+        if: steps.idle.outputs.permit == 'true' && steps.quota.outputs.permit == 'true' && steps.pending.outputs.stock == 'true' && steps.stockstage.outputs.stage == '2017-19'
         run: |
           python -m research_backtest.p0_finmind_free_historical_extension_2017_2019 \
             --out private_2017_2019 --verify
       - name: Preserve original private response bytes before upload
-        if: steps.idle.outputs.permit == 'true' && steps.quota.outputs.permit == 'true' && steps.stockstage.outputs.stage == '2017-19' && always()
+        if: steps.idle.outputs.permit == 'true' && steps.quota.outputs.permit == 'true' && steps.pending.outputs.stock == 'true' && steps.stockstage.outputs.stage == '2017-19' && always()
         uses: actions/upload-artifact@v4
         with:
           name: tw-v13-finmind-free-2017-19-originals-${{ github.run_id }}
@@ -228,7 +224,7 @@ jobs:
           retention-days: 14
           if-no-files-found: ignore
       - name: Preserve independent 2017-19 source checkpoint
-        if: steps.idle.outputs.permit == 'true' && steps.quota.outputs.permit == 'true' && steps.stockstage.outputs.stage == '2017-19' && always()
+        if: steps.idle.outputs.permit == 'true' && steps.quota.outputs.permit == 'true' && steps.pending.outputs.stock == 'true' && steps.stockstage.outputs.stage == '2017-19' && always()
         uses: actions/upload-artifact@v4
         with:
           name: tw-v13-finmind-free-2017-19-cumulative-state
@@ -236,7 +232,7 @@ jobs:
           retention-days: 14
           if-no-files-found: ignore
       - name: Preserve source QA and explicit formal-acceptance blockers
-        if: steps.idle.outputs.permit == 'true' && steps.quota.outputs.permit == 'true' && steps.stockstage.outputs.stage == '2017-19' && always()
+        if: steps.idle.outputs.permit == 'true' && steps.quota.outputs.permit == 'true' && steps.pending.outputs.stock == 'true' && steps.stockstage.outputs.stage == '2017-19' && always()
         uses: actions/upload-artifact@v4
         with:
           name: tw-v13-finmind-free-2017-19-qa-${{ github.run_id }}
@@ -244,7 +240,7 @@ jobs:
           retention-days: 14
           if-no-files-found: ignore
       - name: Permanent owner-private original JSON, state and QA backup
-        if: steps.idle.outputs.permit == 'true' && steps.quota.outputs.permit == 'true' && steps.stockstage.outputs.stage == '2017-19' && success()
+        if: steps.idle.outputs.permit == 'true' && steps.quota.outputs.permit == 'true' && steps.pending.outputs.stock == 'true' && steps.stockstage.outputs.stage == '2017-19' && success()
         run: |
           set -euo pipefail
           for kind in batch state qa; do
@@ -255,7 +251,7 @@ jobs:
               --run-id "$GITHUB_RUN_ID"
           done
       - name: At most 375 NEW bounded 2016 stock source requests after 2017-19 completion
-        if: steps.idle.outputs.permit == 'true' && steps.quota.outputs.permit == 'true' && steps.stockstage.outputs.stage == '2016'
+        if: steps.idle.outputs.permit == 'true' && steps.quota.outputs.permit == 'true' && steps.pending.outputs.stock == 'true' && steps.stockstage.outputs.stage == '2016'
         run: |
           set -euo pipefail
           args=()
@@ -267,12 +263,12 @@ jobs:
             --predecessor-state-zip previous_2017_19.zip \
             --out private_2016_stock --run-id "$GITHUB_RUN_ID" --max-calls 375 "${args[@]}"
       - name: Independently verify 2016 original stock response SHA without GET
-        if: steps.idle.outputs.permit == 'true' && steps.quota.outputs.permit == 'true' && steps.stockstage.outputs.stage == '2016'
+        if: steps.idle.outputs.permit == 'true' && steps.quota.outputs.permit == 'true' && steps.pending.outputs.stock == 'true' && steps.stockstage.outputs.stage == '2016'
         run: |
           python -m research_backtest.v13_finmind_free_stock_2016_source_extension \
             --out private_2016_stock --verify
       - name: Preserve isolated 2016 stock original responses
-        if: steps.idle.outputs.permit == 'true' && steps.quota.outputs.permit == 'true' && steps.stockstage.outputs.stage == '2016' && always()
+        if: steps.idle.outputs.permit == 'true' && steps.quota.outputs.permit == 'true' && steps.pending.outputs.stock == 'true' && steps.stockstage.outputs.stage == '2016' && always()
         uses: actions/upload-artifact@v4
         with:
           name: tw-v13-finmind-free-2016-stock-originals-${{ github.run_id }}
@@ -280,7 +276,7 @@ jobs:
           retention-days: 14
           if-no-files-found: ignore
       - name: Preserve isolated 2016 stock cumulative source state
-        if: steps.idle.outputs.permit == 'true' && steps.quota.outputs.permit == 'true' && steps.stockstage.outputs.stage == '2016' && always()
+        if: steps.idle.outputs.permit == 'true' && steps.quota.outputs.permit == 'true' && steps.pending.outputs.stock == 'true' && steps.stockstage.outputs.stage == '2016' && always()
         uses: actions/upload-artifact@v4
         with:
           name: tw-v13-finmind-free-2016-stock-cumulative-state
@@ -288,7 +284,7 @@ jobs:
           retention-days: 14
           if-no-files-found: ignore
       - name: Preserve 2016 stock source QA
-        if: steps.idle.outputs.permit == 'true' && steps.quota.outputs.permit == 'true' && steps.stockstage.outputs.stage == '2016' && always()
+        if: steps.idle.outputs.permit == 'true' && steps.quota.outputs.permit == 'true' && steps.pending.outputs.stock == 'true' && steps.stockstage.outputs.stage == '2016' && always()
         uses: actions/upload-artifact@v4
         with:
           name: tw-v13-finmind-free-2016-stock-qa-${{ github.run_id }}
@@ -296,7 +292,7 @@ jobs:
           retention-days: 14
           if-no-files-found: ignore
       - name: Permanently back up 2016 original stock responses and state to private Drive
-        if: steps.idle.outputs.permit == 'true' && steps.quota.outputs.permit == 'true' && steps.stockstage.outputs.stage == '2016' && success()
+        if: steps.idle.outputs.permit == 'true' && steps.quota.outputs.permit == 'true' && steps.pending.outputs.stock == 'true' && steps.stockstage.outputs.stage == '2016' && success()
         run: |
           set -euo pipefail
           for kind in batch state qa; do
@@ -307,7 +303,7 @@ jobs:
               --run-id "$GITHUB_RUN_ID"
           done
       - name: At most 125 independent earlier-price-index candidate source days
-        if: steps.idle.outputs.permit == 'true' && steps.quota.outputs.permit == 'true'
+        if: steps.idle.outputs.permit == 'true' && steps.quota.outputs.permit == 'true' && steps.pending.outputs.index == 'true'
         run: |
           set -euo pipefail
           args=()
@@ -318,12 +314,12 @@ jobs:
             --calendar-zip prior_finmind_other.zip \
             --out private_2016_2021_index --run-id "$GITHUB_RUN_ID" --max-calls 125 "${args[@]}"
       - name: Independently replay 2016-21 TAIEX source original JSON SHA
-        if: steps.idle.outputs.permit == 'true' && steps.quota.outputs.permit == 'true'
+        if: steps.idle.outputs.permit == 'true' && steps.quota.outputs.permit == 'true' && steps.pending.outputs.index == 'true'
         run: |
           python -m research_backtest.v13_finmind_free_taiex_2016_2021_source_pilot \
             --out private_2016_2021_index --verify
       - name: Preserve private older-index original 5s provider responses
-        if: steps.idle.outputs.permit == 'true' && steps.quota.outputs.permit == 'true' && always()
+        if: steps.idle.outputs.permit == 'true' && steps.quota.outputs.permit == 'true' && steps.pending.outputs.index == 'true' && always()
         uses: actions/upload-artifact@v4
         with:
           name: tw-v13-finmind-free-2016-21-index-originals-${{ github.run_id }}
@@ -331,7 +327,7 @@ jobs:
           retention-days: 14
           if-no-files-found: ignore
       - name: Preserve independent older-index source checkpoint
-        if: steps.idle.outputs.permit == 'true' && steps.quota.outputs.permit == 'true' && always()
+        if: steps.idle.outputs.permit == 'true' && steps.quota.outputs.permit == 'true' && steps.pending.outputs.index == 'true' && always()
         uses: actions/upload-artifact@v4
         with:
           name: tw-v13-finmind-free-2016-21-index-cumulative-state
@@ -339,7 +335,7 @@ jobs:
           retention-days: 14
           if-no-files-found: ignore
       - name: Preserve older-index candidate-source QA
-        if: steps.idle.outputs.permit == 'true' && steps.quota.outputs.permit == 'true' && always()
+        if: steps.idle.outputs.permit == 'true' && steps.quota.outputs.permit == 'true' && steps.pending.outputs.index == 'true' && always()
         uses: actions/upload-artifact@v4
         with:
           name: tw-v13-finmind-free-2016-21-index-qa-${{ github.run_id }}
@@ -347,7 +343,7 @@ jobs:
           retention-days: 14
           if-no-files-found: ignore
       - name: Permanently archive older-index original JSON, isolated checkpoint and QA
-        if: steps.idle.outputs.permit == 'true' && steps.quota.outputs.permit == 'true' && success()
+        if: steps.idle.outputs.permit == 'true' && steps.quota.outputs.permit == 'true' && steps.pending.outputs.index == 'true' && success()
         run: |
           set -euo pipefail
           for kind in batch state qa; do
