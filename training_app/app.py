@@ -441,6 +441,17 @@ def render_training():
                 st.session_state["reveal_id"] = None
                 st.rerun()
 
+        # Favorites are read independently so a missing migration can NEVER
+        # abort the existing round/training database transaction.
+        favorite_items = {}
+        favorites_ready = False
+        try:
+            with db() as conn:
+                favorite_items = list_favorites(conn, reviewer)
+            favorites_ready = True
+        except Exception:
+            # No table yet: normal training must continue exactly as before.
+            pass
         if str(secret("TRAINER_PERF_DIAGNOSTICS", "false")).lower() in ("1", "true", "on"):
             st.caption(f"PostgreSQL 輪次資料讀取：{round_db_ms:.0f} ms（連線池可關閉測試）")
         if st.session_state.get("round_action_error"):
@@ -453,6 +464,25 @@ def render_training():
                 f"目前私有圖庫只有 {len(pool)} 題成功訓練案例。"
                 "新增 320 題需先經 Apps Script 驗證並同步到 Supabase；"
                 "「開始新一輪」只能從已發布的題庫中選題。"
+            )
+        if favorites_ready:
+            st.radio(
+                "學習檢視", ("本輪訓練", "我的最愛"),
+                key="stage1_favorite_view", horizontal=True,
+            )
+            st.caption(f"★ 已收藏成功案例：{len(visible_favorites(pool, favorite_items))} 題")
+            if st.session_state.get("favorite_action_error"):
+                st.error("我的最愛操作失敗：" + st.session_state["favorite_action_error"])
+            if st.session_state.pop("favorite_action_saved", False):
+                st.caption("辨識特徵已保存到私人 PostgreSQL。")
+            if st.session_state["stage1_favorite_view"] == "我的最愛":
+                render_favorite_study(favorite_items, pool, reviewer)
+                return
+        else:
+            st.caption(
+                "「我的最愛」尚未啟用。請先在 Supabase SQL Editor 執行 "
+                "training_app/sql/favorites_schema_migration.sql；"
+                "原本 326 題訓練不受影響。"
             )
         if round_state is None:
             st.info("按「開始新一輪」後，系統才會隨機產生這一輪的題目。")
@@ -591,10 +621,62 @@ def render_training():
                     st.rerun()
             else:
                 if stage1_round:
-                    st.button(
-                        "揭露複盤圖", type="primary", use_container_width=True,
-                        on_click=set_reveal_for_stage1, args=(active_key,),
-                    )
+                    if favorites_ready:
+                        reveal_col, favorite_col = st.columns(
+                            [2.2, 1.4], gap="small")
+                        with reveal_col:
+                            st.button(
+                                "揭露複盤圖", type="primary",
+                                use_container_width=True,
+                                on_click=set_reveal_for_stage1, args=(active_key,),
+                            )
+                        with favorite_col:
+                            if active_key in favorite_items:
+                                st.button(
+                                    "★ 已收藏｜移除", use_container_width=True,
+                                    on_click=update_stage1_favorite,
+                                    args=(reviewer, active, False),
+                                )
+                            else:
+                                st.button(
+                                    "☆ 加入我的最愛", use_container_width=True,
+                                    on_click=update_stage1_favorite,
+                                    args=(reviewer, active, True),
+                                )
+                        if active_key in favorite_items:
+                            # Tag the recognizable shape while it is STILL
+                            # blind. No outcome, stock/date or R is in this UI.
+                            with st.expander("我的辨識特徵（可選，可多選）"):
+                                tags_key = (
+                                    f"favorite_tags_{reviewer}_"
+                                    f"{active['dataset_sha']}_{cid}"
+                                )
+                                note_key = (
+                                    f"favorite_note_{reviewer}_"
+                                    f"{active['dataset_sha']}_{cid}"
+                                )
+                                st.multiselect(
+                                    "盲看時辨識到的型態",
+                                    FAVORITE_TAGS,
+                                    default=favorite_items[active_key]["tags"],
+                                    key=tags_key,
+                                )
+                                st.text_input(
+                                    "我容易辨識的原因（最多180字）",
+                                    value=favorite_items[active_key]["note"],
+                                    max_chars=180,
+                                    key=note_key,
+                                )
+                                st.button(
+                                    "保存辨識特徵", use_container_width=True,
+                                    on_click=save_stage1_pattern_notes,
+                                    args=(reviewer, active, tags_key, note_key),
+                                )
+                    else:
+                        st.button(
+                            "揭露複盤圖", type="primary", use_container_width=True,
+                            on_click=set_reveal_for_stage1, args=(active_key,),
+                        )
                 elif st.button("揭露複盤圖", type="primary", use_container_width=True):
                     st.session_state["reveal_id"] = active_key
                     st.rerun()
