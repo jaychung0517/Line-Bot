@@ -12,7 +12,7 @@ from private_storage_source import BUCKET_NAME, load_private_catalog
 from image_prefetch import PrivateImagePrefetcher
 from favorites import (
     FAVORITE_TAGS, add_favorite, remove_favorite, save_favorite_features,
-    list_favorites, visible_favorites, favorite_tag_counts,
+    list_favorites, favorite_tag_options, visible_favorites, favorite_tag_counts,
     favorite_tag_pair_counts, export_private_favorites_csv,
 )
 
@@ -86,6 +86,12 @@ def save_stage1_pattern_notes(reviewer, row, tags_key, note_key):
                 st.session_state.get(tags_key, []),
                 st.session_state.get(note_key, ""),
             )
+            if saved:
+                # Called before the fragment redraw: reflect the promoted
+                # custom reason among selected tags without a second click.
+                latest = list_favorites(conn, reviewer)
+                st.session_state[tags_key] = list(
+                    latest[case_key(row)]["tags"])
         if not saved:
             st.session_state["favorite_action_error"] = (
                 "請先把這張盲看圖加入我的最愛。"
@@ -477,6 +483,7 @@ def render_training():
                 "「開始新一輪」只能從已發布的題庫中選題。"
             )
         if favorites_ready:
+            selectable_favorite_tags = favorite_tag_options(favorite_items, pool)
             st.radio(
                 "學習檢視", ("本輪訓練", "我的最愛"),
                 key="stage1_favorite_view", horizontal=True,
@@ -485,7 +492,7 @@ def render_training():
             if st.session_state.get("favorite_action_error"):
                 st.error("我的最愛操作失敗：" + st.session_state["favorite_action_error"])
             if st.session_state.pop("favorite_action_saved", False):
-                st.caption("辨識特徵已保存到私人 PostgreSQL。")
+                st.caption("辨識原因已保存；非空白原因也會自動成為可重複選用的自訂標籤。")
             if st.session_state["stage1_favorite_view"] == "我的最愛":
                 render_favorite_study(favorite_items, pool, reviewer)
                 return
@@ -667,16 +674,22 @@ def render_training():
                                     f"{active['dataset_sha']}_{cid}"
                                 )
                                 st.multiselect(
-                                    "盲看時辨識到的型態",
-                                    FAVORITE_TAGS,
+                                    "盲看時辨識到的型態（包含我的自訂標籤）",
+                                    selectable_favorite_tags,
                                     default=favorite_items[active_key]["tags"],
                                     key=tags_key,
                                 )
                                 st.text_input(
-                                    "我容易辨識的原因（最多180字）",
+                                    "我容易辨識的原因（會成為可重複選用的標籤，最多180字）",
                                     value=favorite_items[active_key]["note"],
                                     max_chars=180,
+                                    placeholder="例如：量縮三週後突破前高",
                                     key=note_key,
+                                )
+                                st.caption(
+                                    "按保存後，這段原因會自動加入標籤，"
+                                    "以後的成功案例可以直接選用；"
+                                    "建議用簡短、可量化的文字。"
                                 )
                                 st.button(
                                     "保存辨識特徵", use_container_width=True,
