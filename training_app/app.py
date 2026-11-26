@@ -13,7 +13,7 @@ from image_prefetch import PrivateImagePrefetcher
 from favorites import (
     FAVORITE_TAGS, add_favorite, remove_favorite, save_favorite_features,
     list_favorites, visible_favorites, favorite_tag_counts,
-    export_private_favorites_csv,
+    favorite_tag_pair_counts, export_private_favorites_csv,
 )
 
 st.set_page_config(page_title="K 線決策訓練", page_icon="📈", layout="wide",
@@ -174,7 +174,18 @@ def render_favorite_study(favorites, approved_pool, reviewer):
     with st.expander("最愛案例的辨識特徵統計（描述性，不代表績效優勢）"):
         counts = favorite_tag_counts(favorites, approved_pool)
         if counts:
-            st.table([{"盲看特徵": tag, "收藏案例數": count} for tag, count in counts])
+            st.table([
+                {"盲看特徵": tag, "案例數": count,
+                 "占收藏案例": f"{count / len(available):.0%}"}
+                for tag, count in counts
+            ])
+            common_pairs = favorite_tag_pair_counts(favorites, approved_pool)
+            if common_pairs:
+                st.caption("經常一起出現的盲看標籤（人工標註共現）")
+                st.table([
+                    {"型態組合": f"{a} ＋ {b}", "案例數": n}
+                    for (a, b), n in common_pairs[:8]
+                ])
         else:
             st.caption("目前尚無主觀特徵標籤。請在盲看圖時為收藏案例標註。")
         st.caption(
