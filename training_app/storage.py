@@ -37,6 +37,12 @@ SCHEMA = (
     )""",
     """CREATE INDEX IF NOT EXISTS training_rounds_items_lookup
        ON training_round_items(reviewer, mode, round_no)""",
+    """CREATE TABLE IF NOT EXISTS training_favorites (
+        reviewer TEXT NOT NULL, dataset_sha TEXT NOT NULL,
+        chart_id TEXT NOT NULL, tags_json TEXT NOT NULL DEFAULT '[]',
+        note TEXT NOT NULL DEFAULT '', marked_utc TEXT NOT NULL,
+        PRIMARY KEY (reviewer, dataset_sha, chart_id)
+    )""",
 )
 
 
