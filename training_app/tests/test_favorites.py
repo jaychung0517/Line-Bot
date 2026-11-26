@@ -11,7 +11,8 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 from favorites import (
     FAVORITE_TAGS, add_favorite, remove_favorite, list_favorites,
-    save_favorite_features, visible_favorites, favorite_tag_counts,
+    save_favorite_features, visible_favorites, favorite_tag_options,
+    normalize_reason_tag, favorite_tag_counts,
     favorite_tag_pair_counts, export_private_favorites_csv,
 )
 from rounds import STAGE1, case_key, start_round, mark_viewed, latest_round
@@ -92,12 +93,18 @@ class FavoriteTests(unittest.TestCase):
                 "低點連續墊高"))
         with self.db() as conn:
             favorites = list_favorites(conn, "local")
-        self.assertEqual(favorites[case_key(row)]["tags"],
-                         (FAVORITE_TAGS[0], FAVORITE_TAGS[4]))
-        self.assertEqual(favorite_tag_counts(favorites, [row]),
-                         [(FAVORITE_TAGS[0], 1), (FAVORITE_TAGS[4], 1)])
-        self.assertEqual(favorite_tag_pair_counts(favorites, [row]),
-                         [((FAVORITE_TAGS[0], FAVORITE_TAGS[4]), 1)])
+        self.assertEqual(
+            favorites[case_key(row)]["tags"],
+            (FAVORITE_TAGS[0], FAVORITE_TAGS[4], "低點連續墊高"))
+        self.assertEqual(
+            favorite_tag_counts(favorites, [row]),
+            [(FAVORITE_TAGS[0], 1), (FAVORITE_TAGS[4], 1),
+             ("低點連續墊高", 1)])
+        self.assertEqual(
+            favorite_tag_pair_counts(favorites, [row]),
+            [((FAVORITE_TAGS[0], FAVORITE_TAGS[4]), 1),
+             ((FAVORITE_TAGS[0], "低點連續墊高"), 1),
+             ((FAVORITE_TAGS[4], "低點連續墊高"), 1)])
         blob = export_private_favorites_csv(favorites, [row])
         result = list(csv.DictReader(io.StringIO(blob.decode("utf-8-sig"))))
         self.assertEqual(len(result), 1)
@@ -106,6 +113,91 @@ class FavoriteTests(unittest.TestCase):
         self.assertNotIn("2022-04-21", blob.decode("utf-8-sig"))
         self.assertNotIn("4.0", blob.decode("utf-8-sig"))
         self.assertNotIn("TRAINER_STORAGE_SECRET_KEY", blob.decode("utf-8-sig"))
+
+    def test_note_promoted_then_reused_on_another_success_case(self):
+        first = sample(chart_id="CH_0011")
+        second = sample(chart_id="CH_0012")
+        reason = "量縮三週後 突破前高"
+        with self.db() as conn:
+            add_favorite(conn, "local", first)
+            add_favorite(conn, "local", second)
+            self.assertTrue(save_favorite_features(
+                conn, "local", first, [FAVORITE_TAGS[1]],
+                " 量縮三週後  突破前高 "))
+        # New connection simulates switching iPad -> desktop.
+        with self.db() as conn:
+            favs = list_favorites(conn, "local")
+            available = favorite_tag_options(favs, [first, second])
+            self.assertEqual(available.count(reason), 1)
+            self.assertIn(reason, favs[case_key(first)]["tags"])
+            self.assertTrue(save_favorite_features(
+                conn, "local", second, [reason], ""))
+        with self.db() as conn:
+            favs = list_favorites(conn, "local")
+        self.assertIn(reason, favs[case_key(second)]["tags"])
+        self.assertEqual(
+            dict(favorite_tag_counts(favs, [first, second]))[reason], 2)
+        pairs = dict(favorite_tag_pair_counts(favs, [first, second]))
+        self.assertEqual(pairs[(FAVORITE_TAGS[1], reason)], 1)
+        self.assertEqual(favs[case_key(second)]["note"], "")
+
+    def test_custom_tag_scope_and_reject_unrecognized_labels(self):
+        first = sample(chart_id="CH_0031")
+        second = sample(chart_id="CH_0032")
+        with self.db() as conn:
+            add_favorite(conn, "reviewer-a", first)
+            add_favorite(conn, "reviewer-b", second)
+            save_favorite_features(
+                conn, "reviewer-a", first, [], "週線收斂後重新轉強")
+            with self.assertRaises(ValueError):
+                save_favorite_features(
+                    conn, "reviewer-b", second, ["週線收斂後重新轉強"], "")
+            fav_b = list_favorites(conn, "reviewer-b")
+        self.assertNotIn("週線收斂後重新轉強",
+                         favorite_tag_options(fav_b, [second]))
+
+    def test_tag_dedup_and_blind_only_options(self):
+        row = sample()
+        forbidden = sample(chart_id="CH_0098", split="VALIDATION")
+        with self.db() as conn:
+            add_favorite(conn, "local", row)
+            save_favorite_features(conn, "local", row, [], "  量縮  整理 ")
+            saved = list_favorites(conn, "local")
+            options = favorite_tag_options(saved, [row, forbidden])
+            self.assertIn("量縮 整理", options)
+            self.assertEqual(options.count("量縮 整理"), 1)
+            save_favorite_features(conn, "local", row, ["量縮 整理"], "量縮   整理")
+            saved = list_favorites(conn, "local")
+        self.assertEqual(saved[case_key(row)]["tags"], ("量縮 整理",))
+        self.assertNotIn(case_key(forbidden), saved)
+
+    def test_preexisting_notes_become_selectable_without_data_migration(self):
+        first = sample(chart_id="CH_0051")
+        other = sample(chart_id="CH_0052")
+        with self.db() as conn:
+            add_favorite(conn, "local", first)
+            add_favorite(conn, "local", other)
+            # Simulate older records saved before automatic tagging existed.
+            conn.execute(
+                "UPDATE training_favorites SET note=? WHERE reviewer=? AND chart_id=?",
+                ("低點不再破前低", "local", first["chart_id"]))
+            saved = list_favorites(conn, "local")
+        self.assertIn(
+            "低點不再破前低", favorite_tag_options(saved, [first, other]))
+
+    def test_long_note_preserved_and_csv_formulas_protected(self):
+        row = sample()
+        reason = "=SOMEFORMULA(" + "a" * 160 + ")"
+        self.assertLessEqual(len(reason), 180)
+        self.assertEqual(normalize_reason_tag("  量縮\t  放大 "), "量縮 放大")
+        with self.db() as conn:
+            add_favorite(conn, "local", row)
+            save_favorite_features(conn, "local", row, [], reason)
+            saved = list_favorites(conn, "local")
+        self.assertIn(reason, saved[case_key(row)]["tags"])
+        content = export_private_favorites_csv(saved, [row]).decode("utf-8-sig")
+        self.assertIn("'=SOMEFORMULA(", content)
+        self.assertNotIn("2330", content)
 
     def test_escaped_csv_formula_note(self):
         row = sample()
