@@ -8,6 +8,7 @@ import csv
 import io
 import json
 from collections import Counter
+from itertools import combinations
 from datetime import datetime, timezone
 
 from logic import case_class, study_split
@@ -130,6 +131,26 @@ def favorite_tag_counts(saved_favorites, eligible_rows):
     return [(label, counts[label]) for label in FAVORITE_TAGS if counts[label]]
 
 
+def favorite_tag_pair_counts(saved_favorites, eligible_rows):
+    """Descriptive overlap among user-identified *blind* patterns only."""
+    eligible_keys = {case_key(r) for r in eligible_rows
+                     if study_split(r) == "TRAIN" and case_class(r) == "success"}
+    counts = Counter()
+    for key, details in saved_favorites.items():
+        if key not in eligible_keys:
+            continue
+        ordered_tags = [tag for tag in FAVORITE_TAGS if tag in details["tags"]]
+        counts.update(combinations(ordered_tags, 2))
+    return sorted(counts.items(), key=lambda kv: (-kv[1], kv[0]))
+
+
+def _safe_csv_cell(value):
+    # Protect Excel/Sheets from formula injection in subjective user notes.
+    if value and value.lstrip().startswith(("=", "+", "-", "@")):
+        return "'" + value
+    return value
+
+
 def export_private_favorites_csv(saved_favorites, eligible_rows):
     """Anonymous export: no stock/date, spoiler, outcome, API key or PNG URL."""
     out = io.StringIO()
@@ -139,5 +160,5 @@ def export_private_favorites_csv(saved_favorites, eligible_rows):
         key = case_key(row)
         details = saved_favorites[key]
         w.writerow([key[0], key[1], "|".join(details["tags"]),
-                    details["note"], details["marked_utc"]])
+                    _safe_csv_cell(details["note"]), details["marked_utc"]])
     return out.getvalue().encode("utf-8-sig")
