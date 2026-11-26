@@ -10,6 +10,11 @@ from storage import RecordStore, training_db_error_label
 from rounds import latest_round, start_round, mark_viewed, case_key, pool_fingerprint, STAGE1
 from private_storage_source import BUCKET_NAME, load_private_catalog
 from image_prefetch import PrivateImagePrefetcher
+from favorites import (
+    FAVORITE_TAGS, add_favorite, remove_favorite, save_favorite_features,
+    list_favorites, visible_favorites, favorite_tag_counts,
+    favorite_tag_pair_counts, export_private_favorites_csv,
+)
 
 st.set_page_config(page_title="K 線決策訓練", page_icon="📈", layout="wide",
                    initial_sidebar_state="collapsed")
@@ -56,6 +61,144 @@ def complete_stage1_question(reviewer, mode, round_no, key):
         return
     st.session_state.pop("round_action_error", None)
     st.session_state["reveal_id"] = None
+
+
+def update_stage1_favorite(reviewer, row, add):
+    # The handler is only called from an approved success TRAIN blind chart.
+    # No progress/round tables are modified.
+    try:
+        with db() as conn:
+            if add:
+                add_favorite(conn, reviewer, row)
+            else:
+                remove_favorite(conn, reviewer, row)
+    except Exception as exc:
+        st.session_state["favorite_action_error"] = training_db_error_label(exc)
+        return
+    st.session_state.pop("favorite_action_error", None)
+
+
+def save_stage1_pattern_notes(reviewer, row, tags_key, note_key):
+    try:
+        with db() as conn:
+            saved = save_favorite_features(
+                conn, reviewer, row,
+                st.session_state.get(tags_key, []),
+                st.session_state.get(note_key, ""),
+            )
+        if not saved:
+            st.session_state["favorite_action_error"] = (
+                "請先把這張盲看圖加入我的最愛。"
+            )
+            return
+    except ValueError:
+        st.session_state["favorite_action_error"] = "辨識特徵或備註格式不正確。"
+        return
+    except Exception as exc:
+        st.session_state["favorite_action_error"] = training_db_error_label(exc)
+        return
+    st.session_state.pop("favorite_action_error", None)
+    st.session_state["favorite_action_saved"] = True
+
+
+def set_favorites_reveal(key):
+    st.session_state["favorites_revealed_key"] = key
+
+
+def next_favorite_card(count):
+    st.session_state["favorite_card_index"] = (
+        int(st.session_state.get("favorite_card_index", 0)) + 1
+    ) % max(count, 1)
+    st.session_state["favorites_revealed_key"] = None
+
+
+def render_favorite_study(favorites, approved_pool, reviewer):
+    """Private *independent* study; no training-round completion writes."""
+    available = visible_favorites(approved_pool, favorites)
+    st.caption(
+        f"我的最愛 {len(available)} 題（只收錄成功 TRAIN 案例）。"
+        "這裡的瀏覽不影響本輪 200 題進度。"
+    )
+    if not available:
+        st.info("尚無收藏。回到「本輪訓練」，看盲看圖時點 ☆ 加入我的最愛。")
+        return
+    current_owner = st.session_state.get("favorite_gallery_owner")
+    if current_owner != reviewer:
+        st.session_state["favorite_gallery_owner"] = reviewer
+        st.session_state["favorite_card_index"] = 0
+        st.session_state["favorites_revealed_key"] = None
+    index = int(st.session_state.get("favorite_card_index", 0)) % len(available)
+    row = available[index]
+    key = case_key(row)
+    showing = st.session_state.get("favorites_revealed_key") == key
+    view = "reveal" if showing else "blind"
+    st.markdown(f"**收藏 {index + 1}/{len(available)} · 匿名案例 {row['chart_id']} · {'複盤' if showing else '盲看'}**")
+    try:
+        if storage_active:
+            raw, _ = storage_image(
+                storage_url, storage_key, storage_bucket,
+                row[f"{view}_image"], row[f"{view}_sha256"],
+            )
+        else:
+            raw = images[(row["chart_id"], view)]
+    except Exception:
+        st.error("收藏圖片下載或 SHA256 驗證失敗，未顯示該圖。")
+        return
+    st.image(raw, use_container_width=True)
+    details = favorites[key]
+    if showing:
+        st.caption(
+            f"股票 {row['code']}／訊號日 {row['T']} · "
+            "EXPLORATORY_ONLY，僅供研究。"
+        )
+    if details["tags"]:
+        st.caption("盲看辨識特徵：" + "、".join(details["tags"]))
+    if details["note"]:
+        st.caption("當時觀察：" + details["note"])
+    a, b, c = st.columns([2, 1.2, 1.3], gap="small")
+    with a:
+        if showing:
+            st.button("返回盲看圖", on_click=lambda: set_favorites_reveal(None),
+                      use_container_width=True)
+        else:
+            st.button("揭露複盤圖", type="primary",
+                      on_click=set_favorites_reveal, args=(key,),
+                      use_container_width=True)
+    with b:
+        st.button("下一個收藏", on_click=next_favorite_card,
+                  args=(len(available),), use_container_width=True)
+    with c:
+        if not showing:
+            st.button("★ 移出最愛", on_click=update_stage1_favorite,
+                      args=(reviewer, row, False), use_container_width=True)
+    with st.expander("最愛案例的辨識特徵統計（描述性，不代表績效優勢）"):
+        counts = favorite_tag_counts(favorites, approved_pool)
+        if counts:
+            st.table([
+                {"盲看特徵": tag, "案例數": count,
+                 "占收藏案例": f"{count / len(available):.0%}"}
+                for tag, count in counts
+            ])
+            common_pairs = favorite_tag_pair_counts(favorites, approved_pool)
+            if common_pairs:
+                st.caption("經常一起出現的盲看標籤（人工標註共現）")
+                st.table([
+                    {"型態組合": f"{a} ＋ {b}", "案例數": n}
+                    for (a, b), n in common_pairs[:8]
+                ])
+        else:
+            st.caption("目前尚無主觀特徵標籤。請在盲看圖時為收藏案例標註。")
+        st.caption(
+            "只有成功案例，沒有與失敗組或全市場事件比較；"
+            "因此無法單靠收藏頻率證明選股訊號有效。"
+        )
+        st.download_button(
+            "匯出匿名收藏與辨識特徵 CSV",
+            data=export_private_favorites_csv(favorites, approved_pool),
+            file_name="stage1_success_favorites_anonymous.csv",
+            mime="text/csv",
+            use_container_width=True,
+        )
 
 
 @st.cache_data(show_spinner=False)
@@ -309,6 +452,17 @@ def render_training():
                 st.session_state["reveal_id"] = None
                 st.rerun()
 
+        # Favorites are read independently so a missing migration can NEVER
+        # abort the existing round/training database transaction.
+        favorite_items = {}
+        favorites_ready = False
+        try:
+            with db() as conn:
+                favorite_items = list_favorites(conn, reviewer)
+            favorites_ready = True
+        except Exception:
+            # No table yet: normal training must continue exactly as before.
+            pass
         if str(secret("TRAINER_PERF_DIAGNOSTICS", "false")).lower() in ("1", "true", "on"):
             st.caption(f"PostgreSQL 輪次資料讀取：{round_db_ms:.0f} ms（連線池可關閉測試）")
         if st.session_state.get("round_action_error"):
@@ -321,6 +475,25 @@ def render_training():
                 f"目前私有圖庫只有 {len(pool)} 題成功訓練案例。"
                 "新增 320 題需先經 Apps Script 驗證並同步到 Supabase；"
                 "「開始新一輪」只能從已發布的題庫中選題。"
+            )
+        if favorites_ready:
+            st.radio(
+                "學習檢視", ("本輪訓練", "我的最愛"),
+                key="stage1_favorite_view", horizontal=True,
+            )
+            st.caption(f"★ 已收藏成功案例：{len(visible_favorites(pool, favorite_items))} 題")
+            if st.session_state.get("favorite_action_error"):
+                st.error("我的最愛操作失敗：" + st.session_state["favorite_action_error"])
+            if st.session_state.pop("favorite_action_saved", False):
+                st.caption("辨識特徵已保存到私人 PostgreSQL。")
+            if st.session_state["stage1_favorite_view"] == "我的最愛":
+                render_favorite_study(favorite_items, pool, reviewer)
+                return
+        else:
+            st.caption(
+                "「我的最愛」尚未啟用。請先在 Supabase SQL Editor 執行 "
+                "training_app/sql/favorites_schema_migration.sql；"
+                "原本 326 題訓練不受影響。"
             )
         if round_state is None:
             st.info("按「開始新一輪」後，系統才會隨機產生這一輪的題目。")
@@ -459,10 +632,62 @@ def render_training():
                     st.rerun()
             else:
                 if stage1_round:
-                    st.button(
-                        "揭露複盤圖", type="primary", use_container_width=True,
-                        on_click=set_reveal_for_stage1, args=(active_key,),
-                    )
+                    if favorites_ready:
+                        reveal_col, favorite_col = st.columns(
+                            [2.2, 1.4], gap="small")
+                        with reveal_col:
+                            st.button(
+                                "揭露複盤圖", type="primary",
+                                use_container_width=True,
+                                on_click=set_reveal_for_stage1, args=(active_key,),
+                            )
+                        with favorite_col:
+                            if active_key in favorite_items:
+                                st.button(
+                                    "★ 已收藏｜移除", use_container_width=True,
+                                    on_click=update_stage1_favorite,
+                                    args=(reviewer, active, False),
+                                )
+                            else:
+                                st.button(
+                                    "☆ 加入我的最愛", use_container_width=True,
+                                    on_click=update_stage1_favorite,
+                                    args=(reviewer, active, True),
+                                )
+                        if active_key in favorite_items:
+                            # Tag the recognizable shape while it is STILL
+                            # blind. No outcome, stock/date or R is in this UI.
+                            with st.expander("我的辨識特徵（可選，可多選）"):
+                                tags_key = (
+                                    f"favorite_tags_{reviewer}_"
+                                    f"{active['dataset_sha']}_{cid}"
+                                )
+                                note_key = (
+                                    f"favorite_note_{reviewer}_"
+                                    f"{active['dataset_sha']}_{cid}"
+                                )
+                                st.multiselect(
+                                    "盲看時辨識到的型態",
+                                    FAVORITE_TAGS,
+                                    default=favorite_items[active_key]["tags"],
+                                    key=tags_key,
+                                )
+                                st.text_input(
+                                    "我容易辨識的原因（最多180字）",
+                                    value=favorite_items[active_key]["note"],
+                                    max_chars=180,
+                                    key=note_key,
+                                )
+                                st.button(
+                                    "保存辨識特徵", use_container_width=True,
+                                    on_click=save_stage1_pattern_notes,
+                                    args=(reviewer, active, tags_key, note_key),
+                                )
+                    else:
+                        st.button(
+                            "揭露複盤圖", type="primary", use_container_width=True,
+                            on_click=set_reveal_for_stage1, args=(active_key,),
+                        )
                 elif st.button("揭露複盤圖", type="primary", use_container_width=True):
                     st.session_state["reveal_id"] = active_key
                     st.rerun()
