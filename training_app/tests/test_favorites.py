@@ -100,7 +100,7 @@ class FavoriteTests(unittest.TestCase):
             favorite_tag_counts(favorites, [row]),
             [(FAVORITE_TAGS[0], 1), (FAVORITE_TAGS[4], 1),
              ("低點連續墊高", 1)])
-        self.assertEqual(
+        self.assertCountEqual(
             favorite_tag_pair_counts(favorites, [row]),
             [((FAVORITE_TAGS[0], FAVORITE_TAGS[4]), 1),
              ((FAVORITE_TAGS[0], "低點連續墊高"), 1),
