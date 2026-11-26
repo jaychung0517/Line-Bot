@@ -12,7 +12,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from favorites import (
     FAVORITE_TAGS, add_favorite, remove_favorite, list_favorites,
     save_favorite_features, visible_favorites, favorite_tag_counts,
-    export_private_favorites_csv,
+    favorite_tag_pair_counts, export_private_favorites_csv,
 )
 from rounds import STAGE1, case_key, start_round, mark_viewed, latest_round
 from storage import RecordStore
@@ -96,6 +96,8 @@ class FavoriteTests(unittest.TestCase):
                          (FAVORITE_TAGS[0], FAVORITE_TAGS[4]))
         self.assertEqual(favorite_tag_counts(favorites, [row]),
                          [(FAVORITE_TAGS[0], 1), (FAVORITE_TAGS[4], 1)])
+        self.assertEqual(favorite_tag_pair_counts(favorites, [row]),
+                         [((FAVORITE_TAGS[0], FAVORITE_TAGS[4]), 1)])
         blob = export_private_favorites_csv(favorites, [row])
         result = list(csv.DictReader(io.StringIO(blob.decode("utf-8-sig"))))
         self.assertEqual(len(result), 1)
@@ -104,6 +106,17 @@ class FavoriteTests(unittest.TestCase):
         self.assertNotIn("2022-04-21", blob.decode("utf-8-sig"))
         self.assertNotIn("4.0", blob.decode("utf-8-sig"))
         self.assertNotIn("TRAINER_STORAGE_SECRET_KEY", blob.decode("utf-8-sig"))
+
+    def test_escaped_csv_formula_note(self):
+        row = sample()
+        with self.db() as conn:
+            add_favorite(conn, "local", row)
+            save_favorite_features(conn, "local", row, [], "=HYPERLINK(\"evil\")")
+        with self.db() as conn:
+            values = list_favorites(conn, "local")
+        result = export_private_favorites_csv(values, [row]).decode("utf-8-sig")
+        self.assertIn("'=HYPERLINK", result)
+        self.assertNotIn("2330", result)
 
     def test_reject_invalid_tags_note_and_reviewer(self):
         row = sample()
