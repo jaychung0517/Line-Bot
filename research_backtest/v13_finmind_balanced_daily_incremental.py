@@ -343,16 +343,19 @@ def collect(out:Path,run_id:str,previous:Path|None=None,stock_base:Path|None=Non
             except (ValueError,RuntimeError):
                 state["index_pending"][d]={"last_checked_utc":now.isoformat(),
                                             "raw_sha256":digest(raw),"reason":"SOURCE_NOT_FULL_1330_CANDIDATE"}
-    market_count=len([d for d in days if d in state["spot"]])
-    stock_done=sum(len(v["completed"]) for v in state["stock_days"].values())
+    market_days = set(days) & state["spot"].keys()
+    market_count = len(market_days)
+    unknown_market_days = sorted(set(days) & state["index_pending"].keys())
+    stock_days = [state["stock_days"][day] for day in days if day in state["stock_days"]]
+    stock_done = sum(len(day_state["completed"]) for day_state in stock_days)
     stock_unpriced = sum(
         reply["status"] == UNPRICED_STOCK_REPLY
-        for day_state in state["stock_days"].values()
+        for day_state in stock_days
         for reply in day_state["completed"].values()
     )
     stock_zero_activity = sum(
         reply["status"] == ZERO_ACTIVITY_STOCK_REPLY
-        for day_state in state["stock_days"].values()
+        for day_state in stock_days
         for reply in day_state["completed"].values()
     )
     stock_full=[d for d in days if d in state["stock_days"] and
@@ -373,16 +376,16 @@ def collect(out:Path,run_id:str,previous:Path|None=None,stock_base:Path|None=Non
         "stock_source_fully_attempted_dates":stock_full,"stock_code_source_replies":stock_done,
         "stock_unpriced_source_replies":stock_unpriced,
         "stock_zero_activity_source_replies":stock_zero_activity,
-        "target_code_count":len(state["codes"]),"unpaired_market_days":sorted(set(state["spot"])-set(stock_full)),
+        "target_code_count":len(state["codes"]),"unpaired_market_days":sorted(market_days-set(stock_full)),
         "market_sessions_ahead_of_stock":max(0,market_count-len(stock_full)),
         "market_lead_limit":2,
-        "index_unknown_dates":sorted(state["index_pending"]),
+        "index_unknown_dates":unknown_market_days,
         "new_source_requests":calls,"source_requests_by_type":{
             "spot":sum(x["dataset"]==SPOT_SOURCE for x in entries),
             "stock":sum(x["dataset"]==STOCK_SOURCE for x in entries)},
         "quota_checks":checks,"last_known_shared_quota":usage,"stop_reason":reason,
         "source_date_alignment_complete":len(stock_full)==len(days)==market_count and
-                                           not state["index_pending"] and
+                                           not unknown_market_days and
                                            (through_date is None or last_eligible >= through_date),
         "official_full_history_index_PIT_accepted":False,
         "ordinary_stock_issuer_day_PIT_accepted":False,

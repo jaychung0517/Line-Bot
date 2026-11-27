@@ -2,17 +2,11 @@ name: TW V1.3 FinMind Free Balanced Daily Stock and TAIEX Source Sync
 
 # SINGLE source writer for BOTH data streams, with ONE token-wide rolling quota
 # guard. Do not re-enable the completed historic stock/index collectors' cron.
-# Keep the V1.3 research snapshot through 2026-11-27, then stop source GETs.
+# The research cutoff is Sunday 2026-11-15. The baseline covers the last
+# session (2026-11-13), so there is no scheduled incremental data to fetch.
 on:
   workflow_dispatch:
-  push:
-    branches: [main]
-    paths:
-      - '.github/workflows/tw_volume_v13_finmind_balanced_daily_sync.yml'
-      - 'research_backtest/v13_finmind_balanced_daily_incremental.py'
-      - 'tests/test_research_v13_finmind_balanced_daily_incremental.py'
-  schedule:
-    - cron: '7 11,13,15,17,19 * * 1-6'
+
 
 permissions:
   contents: read
@@ -92,7 +86,7 @@ jobs:
           fi
       # Verify permanent private archive authorization BEFORE requesting new market data.
       # A revoked refresh token must STOP here, never after 550 valuable FinMind GETs.
-      # Existing checkpoint and source artifacts are untouched; original schedule unchanged.
+      # Use the existing checkpoint and source archives if dispatched manually.
       - name: Preflight Google Drive OAuth and exact archive folder before FinMind GET
         run: |
           set -euo pipefail
@@ -112,7 +106,7 @@ jobs:
             args="--stock-baseline-zip verified_stock_2023_2026_state.zip --spot-baseline-zip verified_spot_2021_2026_state.zip"
           fi
           python -m research_backtest.v13_finmind_balanced_daily_incremental \
-            --out private_balanced_source --run-id "$GITHUB_RUN_ID" --max-calls 550 --through-date 2026-11-27 $args
+            --out private_balanced_source --run-id "$GITHUB_RUN_ID" --max-calls 550 --through-date 2026-11-15 $args
       - name: Original response SHA and same-session date replay (no API)
         run: |
           python -m research_backtest.v13_finmind_balanced_daily_incremental \
