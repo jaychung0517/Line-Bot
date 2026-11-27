@@ -209,17 +209,19 @@ def test_previous_unpriced_stock_reply_resumes_without_refetch(tmp_path, zero_ac
 def test_research_cutoff_prevents_fetching_later_days(tmp_path):
     stock_base, spot_base = baselines(tmp_path)
     now = datetime(2026, 11, 18, 12, tzinfo=timezone.utc)
-    out = tmp_path / "cutoff"
-    qa = m.collect(
-        out, "run-cutoff", stock_base=stock_base, spot_base=spot_base,
-        now=now, max_calls=10, token="test-secret", quota_reader=safe_quota,
-        getter=raw_quote, sleeper=lambda _: None, through_date=date(2026, 11, 16),
-    )
+    prior = None
+    for batch in range(4):
+        out = tmp_path / f"cutoff-{batch}"
+        qa = m.collect(
+            out, f"run-{batch}", previous=prior, stock_base=stock_base, spot_base=spot_base,
+            now=now, token="test-secret", quota_reader=safe_quota,
+            getter=raw_quote, sleeper=lambda _: None, through_date=date(2026, 11, 16),
+        )
+        prior = state_zip(tmp_path, f"state-{batch}", json.loads((out / "state/state.json").read_text()))
     assert qa["source_through_date"] == "2026-11-16"
+    assert qa["spot_1330_candidate_days"] == 1
     assert qa["stock_source_fully_attempted_dates"] == ["2026-11-16"]
     assert m.verify(out)["source_date_alignment_complete"]
-
-    prior = state_zip(tmp_path, "paused", json.loads((out / "state/state.json").read_text()))
 
     def no_request(*args):
         raise AssertionError("A completed snapshot must not request new source data")

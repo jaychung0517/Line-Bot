@@ -13,8 +13,8 @@ def test_market_window_nonoverlap_and_base_globals_restored():
         assert base.END == "2021-08-31"
         assert base.DATASET == "TaiwanVariousIndicators5Seconds"
         assert base.PILOT_DATES == m.PILOT_DATES
-        assert base.MAX_CALLS == 125
-        assert base.QUOTA_SAFETY_BUFFER == 100
+        assert base.MAX_CALLS == 137
+        assert base.QUOTA_SAFETY_BUFFER == 50
     assert before == {n: getattr(base, n) for n in before}
 
 
@@ -22,8 +22,8 @@ def test_2016_2021_pilot_cannot_overuse_shared_token(monkeypatch, tmp_path):
     def fail(*args, **kwargs):
         raise AssertionError("Source request should be blocked")
     monkeypatch.setattr(base, "collect", fail)
-    for invalid in (0, 126, 510):
-        with pytest.raises(ValueError, match="max 125"):
+    for invalid in (0, 138, 510):
+        with pytest.raises(ValueError, match="max 137"):
             m.collect(tmp_path/"calendar.zip", None, tmp_path/"out",
                       "1234567", max_calls=invalid)
 
