@@ -139,10 +139,10 @@ def test_index_cannot_outrun_backlogged_stocks_by_more_than_two_sessions(tmp_pat
     assert m.verify(tmp_path/"out")["spot_1330_candidate_days"]==2
 
 
-def test_70_request_buffer_halts_before_overusing_shared_free_account(tmp_path):
+def test_50_request_buffer_halts_before_overusing_shared_free_account(tmp_path):
     stock,spot=baselines(tmp_path)
     def used(token):
-        return {"user_count":530,"api_request_limit":600}
+        return {"user_count":550,"api_request_limit":600}
     def fail(*args):
         raise AssertionError("Quota guard must prevent any provider source GET")
     qa=m.collect(tmp_path/"out","1008",stock_base=stock,spot_base=spot,
@@ -204,3 +204,30 @@ def test_previous_unpriced_stock_reply_resumes_without_refetch(tmp_path, zero_ac
     assert qa["stock_zero_activity_source_replies"] == int(zero_activity)
     assert not qa["ordinary_stock_issuer_day_PIT_accepted"]
     assert m.verify(tmp_path / "out")["new_source_requests"] == 1
+
+
+def test_research_cutoff_prevents_fetching_later_days(tmp_path):
+    stock_base, spot_base = baselines(tmp_path)
+    now = datetime(2026, 11, 18, 12, tzinfo=timezone.utc)
+    out = tmp_path / "cutoff"
+    qa = m.collect(
+        out, "run-cutoff", stock_base=stock_base, spot_base=spot_base,
+        now=now, max_calls=10, token="test-secret", quota_reader=safe_quota,
+        getter=raw_quote, sleeper=lambda _: None, through_date=date(2026, 11, 16),
+    )
+    assert qa["source_through_date"] == "2026-11-16"
+    assert qa["stock_source_fully_attempted_dates"] == ["2026-11-16"]
+    assert m.verify(out)["source_date_alignment_complete"]
+
+    prior = state_zip(tmp_path, "paused", json.loads((out / "state/state.json").read_text()))
+
+    def no_request(*args):
+        raise AssertionError("A completed snapshot must not request new source data")
+
+    resumed = m.collect(
+        tmp_path / "paused-out", "run-paused", previous=prior, now=now,
+        token="test-secret", quota_reader=no_request, getter=no_request,
+        through_date=date(2026, 11, 16),
+    )
+    assert resumed["new_source_requests"] == 0
+    assert resumed["source_date_alignment_complete"]

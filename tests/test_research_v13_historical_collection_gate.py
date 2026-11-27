@@ -71,3 +71,11 @@ class HistoricalCollectionGateTests(unittest.TestCase):
         self.market["completed"]["2016-01-05"] = {"original_raw_sha256": "incorrect"}
         with self.assertRaisesRegex(ValueError, "provenance"):
             self.check()
+
+
+def test_550_request_budget_reassigns_index_share_after_checkpoint():
+    assert gate.source_batch_caps(True, True, 335) == (413, 137)
+    assert gate.source_batch_caps(True, True, 61) == (413, 61)
+    assert gate.source_batch_caps(True, False, 0) == (550, 0)
+    assert gate.source_batch_caps(False, True, 250) == (0, 137)
+    assert gate.source_batch_caps(False, False, 0) == (0, 0)

@@ -2,7 +2,7 @@ name: TW V1.3 FinMind Free Balanced Daily Stock and TAIEX Source Sync
 
 # SINGLE source writer for BOTH data streams, with ONE token-wide rolling quota
 # guard. Do not re-enable the completed historic stock/index collectors' cron.
-# Initial runs after 17:30 Asia/Taipei. Later UTC runs finish same TW market day.
+# Keep the V1.3 research snapshot through 2026-11-27, then stop source GETs.
 on:
   workflow_dispatch:
   push:
@@ -91,14 +91,14 @@ jobs:
             gh api "repos/$GITHUB_REPOSITORY/actions/artifacts/$spot/zip" > verified_spot_2021_2026_state.zip
           fi
       # Verify permanent private archive authorization BEFORE requesting new market data.
-      # A revoked refresh token must STOP here, never after 510 valuable FinMind GETs.
+      # A revoked refresh token must STOP here, never after 550 valuable FinMind GETs.
       # Existing checkpoint and source artifacts are untouched; original schedule unchanged.
       - name: Preflight Google Drive OAuth and exact archive folder before FinMind GET
         run: |
           set -euo pipefail
           python -m pip install -q google-api-python-client google-auth-httplib2 google-auth-oauthlib
           python -m research_backtest.v13_drive_backup_preflight
-      - name: One serial 510-request max shared-token slot (balanced, no duplicate dates)
+      - name: One serial 550-request max shared-token slot (balanced, no duplicate dates)
         run: |
           set -euo pipefail
           if [[ -z "$FINMIND_API_TOKEN" ]]; then
@@ -112,7 +112,7 @@ jobs:
             args="--stock-baseline-zip verified_stock_2023_2026_state.zip --spot-baseline-zip verified_spot_2021_2026_state.zip"
           fi
           python -m research_backtest.v13_finmind_balanced_daily_incremental \
-            --out private_balanced_source --run-id "$GITHUB_RUN_ID" --max-calls 510 $args
+            --out private_balanced_source --run-id "$GITHUB_RUN_ID" --max-calls 550 --through-date 2026-11-27 $args
       - name: Original response SHA and same-session date replay (no API)
         run: |
           python -m research_backtest.v13_finmind_balanced_daily_incremental \

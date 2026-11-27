@@ -19,7 +19,7 @@ from research_backtest import p0_finmind_free_historical_extension_2017_2019 as 
 SCHEMA = "P0_FINMIND_FREE_2016_STOCK_SOURCE_PRIVATE_V1"
 START = "2016-01-01"
 END = "2016-12-31"
-MAX_PER_RUN = 375
+MAX_PER_RUN = 550
 
 
 def prove_2017_19_complete(path: Path) -> dict:
@@ -87,7 +87,7 @@ def collect(info_zip: Path, other_zip: Path, predecessor_state_zip: Path,
             max_calls: int = MAX_PER_RUN, token: str | None = None,
             **injected) -> dict:
     if type(max_calls) is not int or not 1 <= max_calls <= MAX_PER_RUN:
-        raise ValueError("2016 stage max 375 stock GETs per run")
+        raise ValueError("2016 stage max 550 stock GETs per run")
     evidence = prove_2017_19_complete(predecessor_state_zip)
     validate_2016_resume(previous_state_zip)
     t = os.getenv("FINMIND_API_TOKEN", "") if token is None else token
@@ -97,6 +97,7 @@ def collect(info_zip: Path, other_zip: Path, predecessor_state_zip: Path,
     if "quota_reader" not in injected:
         from research_backtest.v13_finmind_free_taiex_2021_2026_resumable_collector import get_quota_usage
         injected["quota_reader"] = get_quota_usage
+    injected.setdefault("quota_reserve", 50)
     with stock_2016_window():
         summary = base.collect(info_zip, other_zip, previous_state_zip,
                                out, run_id, t, max_calls=max_calls, **injected)

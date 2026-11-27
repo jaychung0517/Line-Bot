@@ -3,7 +3,7 @@
 This fills dates BEFORE the existing 2021-09–2026-11 FinMind 5s
 checkpoint, not overlapping or modifying it. Source dataset:
 TaiwanVariousIndicators5Seconds (Free). Does not scrape TWSE pages.
-Each run <=125 candidate trading dates and shared token quota is
+Each run <=137 candidate trading dates and shared token quota is
 checked live by the previously-tested collector before every block.
 This is NOT official TAIEX full-history source acceptance.
 """
@@ -22,7 +22,7 @@ PILOT_DATES = (
     "2016-01-04", "2017-01-03", "2018-01-02",
     "2019-01-02", "2020-01-02", "2021-01-04",
 )
-MAX_PILOT_GETS_PER_RUN = 125
+MAX_PILOT_GETS_PER_RUN = 137
 
 
 @contextmanager
@@ -35,7 +35,7 @@ def isolated_earlier_index_window():
         base.END = END
         base.PILOT_DATES = PILOT_DATES
         base.MAX_CALLS = MAX_PILOT_GETS_PER_RUN
-        base.QUOTA_SAFETY_BUFFER = 100
+        base.QUOTA_SAFETY_BUFFER = 50
         yield
     finally:
         for k, v in saved.items():
@@ -45,7 +45,7 @@ def isolated_earlier_index_window():
 def collect(calendar_zip: Path, prior_zip: Path | None, out: Path, run_id: str,
             *, max_calls: int = MAX_PILOT_GETS_PER_RUN, **injected):
     if not isinstance(max_calls, int) or not 1 <= max_calls <= MAX_PILOT_GETS_PER_RUN:
-        raise ValueError("Market candidate pilot max 125 GETs per run")
+        raise ValueError("Market candidate pilot max 137 GETs per run")
     with isolated_earlier_index_window():
         days = base.calendar_from_verified_zip(calendar_zip)
         state = base.prior_state(prior_zip, days)
@@ -82,7 +82,7 @@ def main() -> None:
     parser.add_argument("--previous-state-zip", type=Path)
     parser.add_argument("--out", type=Path, required=True)
     parser.add_argument("--run-id", default="")
-    parser.add_argument("--max-calls", type=int, default=125)
+    parser.add_argument("--max-calls", type=int, default=137)
     parser.add_argument("--verify", action="store_true")
     args = parser.parse_args()
     if args.verify:

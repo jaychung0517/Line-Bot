@@ -23,8 +23,8 @@ from research_backtest import v13_finmind_free_taiex_2021_2026_resumable_collect
 
 SCHEMA = "V13_FINMIND_FREE_BALANCED_POST_20261113_DAILY_V1"
 BASELINE_END = "2026-11-13"
-MAX_SOURCE_GETS = 510
-RESERVE_REQUESTS = 70
+MAX_SOURCE_GETS = 550
+RESERVE_REQUESTS = 50
 METER_EVERY = 20
 MAX_RAW_BYTES = 3_000_000
 SOURCE_PACE_SECONDS = 1.0
@@ -235,7 +235,8 @@ def capped_market_requests(state,days,now,*,max_lead_days=2):
 def collect(out:Path,run_id:str,previous:Path|None=None,stock_base:Path|None=None,
             spot_base:Path|None=None,*,now:datetime|None=None,token:str|None=None,
             quota_reader=None,getter=None,sleeper=_time.sleep,max_calls:int=MAX_SOURCE_GETS,
-            review_originals_dir: Path | None = None):
+            review_originals_dir: Path | None = None,
+            through_date: date | None = None):
     if not run_id or out.exists() or not 0<=max_calls<=MAX_SOURCE_GETS:
         raise ValueError("Invalid run or overwrite/budget attempt")
     now=now or datetime.now(timezone.utc)
@@ -244,7 +245,9 @@ def collect(out:Path,run_id:str,previous:Path|None=None,stock_base:Path|None=Non
     token=token if token is not None else os.getenv("FINMIND_API_TOKEN","")
     get=getter or http_get
     meter=quota_reader or spotbase.get_quota_usage
-    days=weekdays_after(BASELINE_END,latest_eligible(now))
+    last_eligible = latest_eligible(now)
+    end_date = min(last_eligible, through_date) if through_date else last_eligible
+    days=weekdays_after(BASELINE_END,end_date)
     out.mkdir(parents=True)
     for sub in ("batch/raw/spot","batch/raw/stock","state","qa"):
         (out/sub).mkdir(parents=True)
@@ -365,6 +368,7 @@ def collect(out:Path,run_id:str,previous:Path|None=None,stock_base:Path|None=Non
     # Calendar-align by *same day*, not wall clock of file creation.
     qa={"schema":SCHEMA,"run_id":run_id,"asof_utc":now.isoformat(),
         "candidate_weekdays_after_baseline":len(days),
+        "source_through_date":through_date.isoformat() if through_date else None,
         "spot_1330_candidate_days":market_count,"stock_source_fully_attempted_days":len(stock_full),
         "stock_source_fully_attempted_dates":stock_full,"stock_code_source_replies":stock_done,
         "stock_unpriced_source_replies":stock_unpriced,
@@ -378,7 +382,8 @@ def collect(out:Path,run_id:str,previous:Path|None=None,stock_base:Path|None=Non
             "stock":sum(x["dataset"]==STOCK_SOURCE for x in entries)},
         "quota_checks":checks,"last_known_shared_quota":usage,"stop_reason":reason,
         "source_date_alignment_complete":len(stock_full)==len(days)==market_count and
-                                           not state["index_pending"],
+                                           not state["index_pending"] and
+                                           (through_date is None or last_eligible >= through_date),
         "official_full_history_index_PIT_accepted":False,
         "ordinary_stock_issuer_day_PIT_accepted":False,
         "formal_E0_E4_market_filter_allowed":False,
@@ -428,11 +433,13 @@ def main():
     p.add_argument("--review-originals-dir", type=Path)
     p.add_argument("--spot-baseline-zip",type=Path)
     p.add_argument("--max-calls",type=int,default=MAX_SOURCE_GETS)
+    p.add_argument("--through-date", type=date.fromisoformat)
     p.add_argument("--verify",action="store_true")
     a=p.parse_args()
     if a.verify:
         print(json.dumps(verify(a.out),ensure_ascii=False));return
     print(json.dumps(collect(a.out,a.run_id,a.previous_state_zip,a.stock_baseline_zip,
         a.spot_baseline_zip,max_calls=a.max_calls,
-        review_originals_dir=a.review_originals_dir),ensure_ascii=False))
+        review_originals_dir=a.review_originals_dir,
+        through_date=a.through_date),ensure_ascii=False))
 if __name__=="__main__": main()
