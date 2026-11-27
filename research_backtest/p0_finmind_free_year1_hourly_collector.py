@@ -265,7 +265,7 @@ def collect(info_zip:Path, other_zip:Path, prior_state_zip:Path|None,
         raise FileExistsError("Refuse to overwrite a prior raw source batch")
     if type(quota_recheck_every) is not int or not 1 <= quota_recheck_every <= 50:
         raise ValueError("Invalid historic shared-token quota recheck size")
-    if type(quota_reserve) is not int or not 60 <= quota_reserve <= 200:
+    if type(quota_reserve) is not int or not 50 <= quota_reserve <= 200:
         raise ValueError("Historic shared-token quota must preserve safety reserve")
     codes,provenance=seeds(info_zip,other_zip)
     state=(restore_state(prior_state_zip,codes,provenance)
@@ -309,7 +309,7 @@ def collect(info_zip:Path, other_zip:Path, prior_state_zip:Path|None,
                 next_block=min(quota_recheck_every,cap-attempts)
                 if (type(used) is not int or type(limit) is not int or
                         not 0 <= used <= limit or not 300 <= limit <= 20000 or
-                        used+next_block > limit-quota_reserve):
+                        used+next_block > min(600,limit)-quota_reserve):
                     stop_reason="SHARED_FINMIND_TOKEN_QUOTA_RESERVED_STOP"
                     break
             except (RuntimeError,ValueError,KeyError,TypeError,OverflowError,OSError):

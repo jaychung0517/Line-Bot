@@ -4,7 +4,7 @@ Exploratory SOURCE-ONLY extension preceding the SHA-archived 2020-2022
 window. This is not an official ordinary-share PIT/corporate-rights or
 TAIEX price gate and does NOT compute R or any investment return.
 
-Isolated older-stock source collector is capped at 375 GETs per run; the
+Isolated older-stock source collector is capped at 550 GETs per run; the
 scheduled GitHub workflow and live shared-token counter may reduce it.
 the owner must never restart the already completed 2020-2026 collectors.
 """
@@ -23,7 +23,7 @@ WINDOW_START = "2017-01-01"
 WINDOW_END = "2019-12-31"
 SCHEMA = "P0_FINMIND_FREE_2017_2019_SOURCE_PILOT_PRIVATE_V1"
 PARENT_SCHEMA = "P0_FINMIND_FREE_2020_2022_EXTENSION_PRIVATE_V1"
-MAX_PILOT_REQUESTS = 375
+MAX_PILOT_REQUESTS = 550
 
 
 def _load_single_state_archive(path: Path, *, can_have_backup_manifest: bool) -> dict:
@@ -98,7 +98,7 @@ def collect(info_zip: Path, other_zip: Path, predecessor_state_zip: Path,
             max_calls: int = 10, token: str | None = None,
             **injected) -> dict:
     if not isinstance(max_calls, int) or not 1 <= max_calls <= MAX_PILOT_REQUESTS:
-        raise ValueError("2017-2019 source cannot exceed 375 GETs per run")
+        raise ValueError("2017-2019 source cannot exceed 550 GETs per run")
     evidence = prove_2020_22_source_before_older_extension(predecessor_state_zip)
     verify_prior_new_window(previous_state_zip)
     if not run_id:
@@ -109,6 +109,7 @@ def collect(info_zip: Path, other_zip: Path, predecessor_state_zip: Path,
     if "quota_reader" not in injected:
         from research_backtest.v13_finmind_free_taiex_2021_2026_resumable_collector import get_quota_usage
         injected["quota_reader"] = get_quota_usage
+    injected.setdefault("quota_reserve", 50)
     with historic_window():
         result = base.collect(info_zip, other_zip, previous_state_zip, output,
                               run_id, t, max_calls=max_calls, **injected)
@@ -153,7 +154,7 @@ def main() -> None:
     parser.add_argument("--previous-state-zip", type=Path)
     parser.add_argument("--out", required=True, type=Path)
     parser.add_argument("--run-id", default="")
-    parser.add_argument("--max-calls", type=int, default=375)
+    parser.add_argument("--max-calls", type=int, default=550)
     parser.add_argument("--verify", action="store_true")
     args = parser.parse_args()
     if args.verify:

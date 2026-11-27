@@ -10,6 +10,16 @@ from research_backtest import v13_finmind_free_taiex_2016_2021_source_pilot as e
 from research_backtest import v13_finmind_free_taiex_2021_2026_resumable_collector as index
 
 STOCK_STATES = {"ORIGINAL_SOURCE_REPLAYED", "SOURCE_REVIEW_REQUIRED"}
+HOURLY_SOURCE_BUDGET = 550
+INDEX_BATCH_CAP = 137
+
+
+def source_batch_caps(stock_pending, index_pending, index_remaining):
+    index_calls = min(INDEX_BATCH_CAP, index_remaining) if index_pending else 0
+    # Keep the market share reserved until the next checkpoint confirms
+    # that its final batch was fully collected.
+    stock_calls = HOURLY_SOURCE_BUDGET - (INDEX_BATCH_CAP if index_pending else 0)
+    return stock_calls if stock_pending else 0, index_calls
 
 
 def plan(stock_zip, info_zip, calendar_zip, index_zip):
@@ -71,7 +81,12 @@ def main():
                            else "SOURCE_CENSUS_EXHAUSTED_AUDIT_REQUIRED")
     else:
         report["phase"] = "SOURCE_COLLECTION"
+    stock_calls, index_calls = source_batch_caps(
+        stock_pending, index_pending, report["index_remaining_unrequested"])
+    report.update(stock_request_cap=stock_calls, index_request_cap=index_calls)
     print(json.dumps(report, sort_keys=True), file=sys.stderr)
+    print(f"stock_calls={stock_calls}")
+    print(f"index_calls={index_calls}")
     print(f"stock={str(stock_pending).lower()}")
     print(f"index={str(index_pending).lower()}")
 
