@@ -25,7 +25,7 @@ def test_progress_summary_preserves_workflow_safety():
     w=PATH.read_text(encoding="utf-8")
     assert "if: always()" in w
     assert "cron: '7 11,13,15,17,19 * * 1-6'" in w
-    assert "One serial 510-request max shared-token slot" in w
+    assert "One serial 550-request max shared-token slot" in w
     assert "independent-source-replay:" in w
     assert "pattern_scanner_stage1_integrated.py" not in w
     assert "stock_scanner_integrated.yml" not in w
