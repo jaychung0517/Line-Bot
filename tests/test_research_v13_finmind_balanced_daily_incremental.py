@@ -233,3 +233,18 @@ def test_research_cutoff_prevents_fetching_later_days(tmp_path):
     )
     assert resumed["new_source_requests"] == 0
     assert resumed["source_date_alignment_complete"]
+
+    narrowed_out = tmp_path / "earlier-cutoff"
+    narrowed = m.collect(
+        narrowed_out, "run-earlier-cutoff", previous=prior, now=now,
+        token="test-secret", quota_reader=no_request, getter=no_request,
+        through_date=date(2026, 11, 15),
+    )
+    assert narrowed["candidate_weekdays_after_baseline"] == 0
+    assert narrowed["stock_code_source_replies"] == 0
+    assert narrowed["spot_1330_candidate_days"] == 0
+    assert narrowed["unpaired_market_days"] == []
+    assert narrowed["new_source_requests"] == 0
+    assert m.verify(narrowed_out)["source_date_alignment_complete"]
+    saved = json.loads((narrowed_out / "state/state.json").read_text())
+    assert len(saved["stock_days"]["2026-11-16"]["completed"]) == len(CODES)
