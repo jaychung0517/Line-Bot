@@ -224,6 +224,44 @@ def ledger(state, expected, issuer_tables, selected, gaps, prior, dividend, out,
             "acceptance":"REVIEW_REQUIRED","strategy_approval_required":True}
 
 
+def replay_publication_hashes(state, plan, out):
+    """Reproduce exact official price/date matches when OAuth cannot see owner uploads."""
+    data = state["market"]
+    raw_calendar = base64.b64decode(state["calendar_raw"],validate=True)
+    require(digest(raw_calendar)==state["calendar_source_sha256"],"Calendar SHA mismatch")
+    dates_sha = json.loads((ROOT/"sources.json").read_bytes())["calendar"]["dates_sha256"]
+    require(set(calendar_days(raw_calendar,dates_sha))==data.keys(),"Frozen date set differs from prices")
+    for src in state["official_sources"].values():
+        require(digest(base64.b64decode(src["raw"],validate=True))==src["sha256"],"Original official SHA mismatch")
+    checked = {"annual": set(), "session": set(), "ohlc": set()}
+    results = []
+    for item in plan["published_values"]:
+        kind, period = item["kind"],item["period"]
+        days = {d for d in data if d.startswith(period)}
+        if kind == "ohlc":
+            values = {d:[format(Decimal(str(v)),".2f") for v in data[d]["ohlc"]] for d in days}
+        else:
+            values = {d:format(Decimal(str(data[d]["close"])),".2f") for d in days}
+        exact = len(days)==item["rows"] and digest(canonical(values))==item["official_values_sha256"]
+        if exact:
+            checked[kind].update(days)
+        results.append([kind,period,item["rows"],exact,item["url"],item["publication_text_sha256"],
+                        item["official_values_sha256"]])
+    table(out/"publication_hash_replay.csv",
+          ["kind","period","sessions","exact_match","url","publication_text_sha256","official_values_sha256"],results)
+    originals = set(state["official"]["price"]) & set(state["official"]["sessions"]) & data.keys()
+    return {"mode":"PUBLISHED_VALUE_HASH_REPLAY","market_sessions":len(data),
+            "official_close_calendar_exact":len(checked["annual"] | checked["session"] | originals),
+            "official_daily_dual_exact":len((checked["ohlc"] & checked["session"]) | originals),
+            "official_ohlc_exact":len(checked["ohlc"] | originals),
+            "original_daily_pairs":len(originals),
+            "unmatched_periods":[[r[0],r[1]] for r in results if not r[3]],
+            "market_source_replies":len(data),
+            "stock_source_windows":{k:len(v) for k,v in state["stocks"].items()},
+            "pit_and_corporate_evidence_location":"private owner-uploaded input; locally audited",
+            "finmind_new_data_requests":0,"acceptance":"REVIEW_REQUIRED","strategy_approval_required":True}
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--local",type=Path)
@@ -236,16 +274,20 @@ def main():
         raw = store.get(item["name"])
         require(raw is not None and digest(raw)==item["sha256"],"Missing or changed Drive input: "+item["name"])
         return checked_zip(raw)
-    inputs = obtain("package")
     sealed = obtain("checkpoint")
     out = args.output
     out.mkdir(parents=True,exist_ok=False)
-    names = [name for name in store.objects if re.fullmatch(r"TW-V13-MarketOfficial-\d{4}-\d{2}(?:-v\d+)?\.zip",name)]
-    archives = {name:checked_zip(store.get(name)) for name in names}
-    report = ledger(json.loads(sealed["state.json"]),json.loads(inputs["public_tables.json"]),
-                    json.loads(inputs["issuer_tables.json"]),json.loads(inputs["selected_events.json"]),
-                    checked_zip(inputs["gaps.zip"]),checked_zip(inputs["prior247.zip"]),
-                    checked_zip(inputs["dividend.zip"]),out,archives)
+    if plan["package"]["name"] not in store.objects:
+        require(not args.local,"Private evidence package is missing")
+        report = replay_publication_hashes(json.loads(sealed["state.json"]),plan,out)
+    else:
+        inputs = obtain("package")
+        names = [name for name in store.objects if re.fullmatch(r"TW-V13-MarketOfficial-\d{4}-\d{2}(?:-v\d+)?\.zip",name)]
+        archives = {name:checked_zip(store.get(name)) for name in names}
+        report = ledger(json.loads(sealed["state.json"]),json.loads(inputs["public_tables.json"]),
+                        json.loads(inputs["issuer_tables.json"]),json.loads(inputs["selected_events.json"]),
+                        checked_zip(inputs["gaps.zip"]),checked_zip(inputs["prior247.zip"]),
+                        checked_zip(inputs["dividend.zip"]),out,archives)
     (out/"quality.json").write_bytes(canonical(report))
     (out/"input_manifest.json").write_bytes(canonical(plan))
     print(json.dumps(report,ensure_ascii=False),flush=True)
