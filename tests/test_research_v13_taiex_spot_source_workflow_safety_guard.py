@@ -1,11 +1,11 @@
-"""Static safety contract for hourly owner-private TAIEX source workflow.
+"""Static safety contract for owner-private TAIEX source workflow.
 
-This only tests scheduled source QA termination, not strategy simulation.
+This only tests source QA termination, not strategy simulation.
 """
 from pathlib import Path
 
 
-def test_hourly_private_source_schedule_stops_on_review_and_completion():
+def test_private_source_stops_on_review_and_completion():
     path=Path(__file__).resolve().parents[1]/".github/workflows/tw_volume_v13_finmind_free_taiex_historical_source.yml"
     workflow=path.read_text(encoding="utf-8")
     section=workflow.split("Restore prior original TradingDate and latest own-namespace checkpoint",1)[1]
@@ -21,7 +21,16 @@ def test_hourly_private_source_schedule_stops_on_review_and_completion():
     assert "source-idle" in workflow
     assert "FINMIND_API_TOKEN" in workflow
     assert "on:" in workflow
-    assert "schedule:" in workflow
+    assert "workflow_dispatch:" in workflow
+
+
+def test_archived_recovery_requires_manual_dispatch_on_main():
+    path = Path(__file__).resolve().parents[1] / ".github/workflows/v13_market_daily_recovery.yml"
+    header = path.read_text(encoding="utf-8").split("permissions:", 1)[0]
+    assert "workflow_dispatch:" in header
+    assert "pull_request:" in header
+    assert "schedule:" not in header
+    assert "push:" not in header
 
 
 def test_no_market_filter_or_trading_run_added_to_source_workflow():
