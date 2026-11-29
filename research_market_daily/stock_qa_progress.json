@@ -1,0 +1,90 @@
+{
+  "schema": 1,
+  "updated_at": "2026-11-29T20:08:36+08:00",
+  "baseline": "stock-qa-20261129-v1",
+  "private_archive": {
+    "url": "https://drive.google.com/file/d/1vCEx4TVXDGXNBWiJBLe1n5O6cf5mKy8B/view?usp=drivesdk",
+    "sha256": "71ad6a0155b722a8066637c021bcc4973a8e8eabed073c492d39f72da5fa3ff0"
+  },
+  "market": {
+    "close_and_calendar": 2646,
+    "ohlc": 208,
+    "pending_ohlc": 2438
+  },
+  "checkpoint_sha256": "32312bda783951d9f112b0169a59fff87f10d55dacfc8a5328c56ef3ebc27c30",
+  "evidence_sha256": "35b56dcc50e9e3e6be60744e18f11c4d5c72235805abb6ccd1ae09ecb44b1ee0",
+  "finmind_data_requests": 0,
+  "market_qa_sha256": "52bbcfe7e471d9d65e8c71df66eba395bb40379531f9f15b557fdf54a4786b21",
+  "strategy_approval_required": true,
+  "tracks": {
+    "corporate_actions": {
+      "actual_entitlements_verified": 0,
+      "all_event_types_covered": false,
+      "proposal_records_indexed": 1278,
+      "records_with_board_date": 1277,
+      "records_with_shareholder_meeting_date": 551,
+      "source_status_counts": {
+        "現金股利經董事會決議、<br>增資配股經股東會確認": 24,
+        "現金股利經董事會決議、<br>增資配股經董事會擬議": 9,
+        "股東會確認": 505,
+        "董事會擬議": 13,
+        "董事會決議": 727
+      },
+      "state": "REVIEW_REQUIRED"
+    },
+    "pit": {
+      "candidate_codes": 247,
+      "certified_intervals": 0,
+      "codes_with_twse_dated_event": 84,
+      "evidence_flags": {
+        "dated_twse_event": 84,
+        "instrument_episode_hint": 9,
+        "no_categorized_dated_lead": 89,
+        "other_archived_dated_lead": 1,
+        "termination_before_scope": 68
+      },
+      "full_universe_denominator_verified": false,
+      "state": "REVIEW_REQUIRED"
+    },
+    "price_quality": {
+      "intervals_calendar_replayed": 642,
+      "missing_symbol_sessions": 13636,
+      "off_calendar_row_count": 0,
+      "rows_requiring_price_or_status_review": 164892,
+      "source_responses_with_row_flags": 2656,
+      "state": "REVIEW_REQUIRED",
+      "with_known_dated_lead": 4
+    }
+  },
+  "failure_limit": 2,
+  "source_paths": {
+    "tpex_dsp_announcement_direct": {
+      "state": "STOPPED",
+      "cause": "HTTP 403 直接原文讀取拒絕，服務端細節未確認",
+      "attempts": [
+        {
+          "id": "20261129-tpex-dsp-11300110841",
+          "url": "https://dsp.tpex.org.tw/web/announcement/announcement_detail.php?content_file=MTEzMDAxMTA4NDEuaHRtbA%3D%3D&content_number=MTEzMDAxMTA4NDE%3D",
+          "error": "HTTP 403"
+        },
+        {
+          "id": "20261129-tpex-dsp-11300095221",
+          "url": "https://dsp.tpex.org.tw/web/announcement/announcement_detail.php?content_file=MTEzMDAwOTUyMjEuaHRtbA%3D%3D&content_number=MTEzMDAwOTUyMjE%3D",
+          "error": "HTTP 403"
+        }
+      ],
+      "reported_in_work_chat": true
+    },
+    "tpex_storage_announcement_direct": {
+      "state": "HOLD",
+      "cause": "HTTP 403，同屬櫃買公告原文直接讀取，先停等可用來源",
+      "attempts": [
+        {
+          "id": "20261129-tpex-storage-11502017631",
+          "url": "https://www.tpex.org.tw/storage/eb_data/11507/11502017631.html",
+          "error": "HTTP 403"
+        }
+      ]
+    }
+  }
+}
