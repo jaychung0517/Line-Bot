@@ -5,11 +5,6 @@ on:
     paths:
       - 'research_market_daily/**'
       - '.github/workflows/v13_market_daily_recovery.yml'
-  push:
-    branches: [main]
-    paths:
-      - 'research_market_daily/**'
-      - '.github/workflows/v13_market_daily_recovery.yml'
 
 permissions:
   contents: read

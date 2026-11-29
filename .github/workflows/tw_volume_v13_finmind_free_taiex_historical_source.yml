@@ -2,17 +2,6 @@ name: TW V1.3 P0 FinMind Free TAIEX Spot 2021-2026 Source Archive (private)
 
 on:
   workflow_dispatch:
-  push:
-    branches: [main]
-    paths:
-      - ".github/workflows/tw_volume_v13_finmind_free_taiex_historical_source.yml"
-      - "research_backtest/v13_finmind_free_taiex_2021_2026_resumable_collector.py"
-      - "tests/test_research_v13_finmind_free_taiex_2021_2026_resumable_collector.py"
-      - "research_backtest/v13_taiex_spot_source_yearly_coverage.py"
-      - "tests/test_research_v13_taiex_spot_source_yearly_coverage.py"
-  schedule:
-    # Change cron to refresh scheduled workflow actor where possible; not guaranteed delivery.
-    - cron: '23 * * * *'
 
 permissions:
   contents: read

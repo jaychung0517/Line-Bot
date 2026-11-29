@@ -22,8 +22,10 @@ def test_price_index_source_uses_shared_quota_budget_below_registered_600():
     assert "used+next_block>limit-QUOTA_SAFETY_BUFFER" in collector
     assert "calls=540" in workflow
     assert "calls=175" not in workflow
-    assert "schedule:" in workflow
-    assert "cron: '23 * * * *'" in workflow
+    header = workflow.split("permissions:", 1)[0]
+    assert "workflow_dispatch:" in header
+    assert "schedule:" not in header
+    assert "push:" not in header
     assert "v13_taiex_spot_market_ema_gates" not in workflow
 
 def test_source_only_modes_preserve_current_stock_and_market_replay_rules():
