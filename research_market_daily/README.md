@@ -54,3 +54,20 @@
 - [繁中純黑 PDF](https://drive.google.com/file/d/1JPThWFtfKVAiDQFfbG6nMUdkcGxdBOX7/view?usp=drivesdk)，SHA256 `c8fd767d127918ef5f8bafaa5390cfd4cc81d65c5a6d24e642155105b58bedf4`
 
 以 #46233740768 的已校驗封存為資料底稿，與上一版逐日驗收比對。此次為離線資料更新，既有 3 項單元測試通過，FinMind 新資料請求 0 次。6 月原件另用價格原件封存名稱，避免既有雙原件匯入器把它當成含成交 CSV 的壓縮包。接續可讀取 v3 的 `june_daily_exact_reconciliation.csv`、`quality.json` 及 `input_manifest.json`，或用一併封存的 `replay_june.py` 配合本專案模組、已存在的月份封存與 v2 驗收檔重播。舊流程目前無需觸發。全期驗收維持 `REVIEW_REQUIRED`，策略分析及回測仍待全期通過及使用者批准。
+
+## 2026/11/29 個股平行驗收與每小時交接
+
+三路以已核對 SHA256 的個股來源 checkpoint、官方補證輸入包和大盤逐日驗收 v3 實跑。逐路輸出可續查的 CSV 與 progress.json。全期 8,704 份個股來源回覆收齊，三路品質仍待審。離線重播結果逐檔一致，既有 3 項單元測試通過，FinMind 新資料請求 0 次。本輪沒有新的 Actions Run。資料底稿承接 #46233740768。
+
+| 路徑 | 首批處理與剩餘 |
+|---|---|
+| 歷史身分 PIT | 確認 247 個零行情代碼的來源回覆，84 碼有證交所日期事件，68 碼有研究期前終止上市線索，89 碼尚無可歸類線索。類別可重疊。歷史完整身分通過 0，全市場有效分母待定。 |
+| 公司行動 | 1,278 筆股利決議整理成事件待辦，董事會日期 1,277 筆，股東會日期 551 筆。需補除權息生效、支付、減資、分割及實際權益，正式通過 0。 |
+| 行情品質 | 逐段重算 642 段與 13,636 個代碼交易日，維持 4 段有日期線索。2,656 份來源回覆含 164,892 列待判價量或交易狀態，未見落在非交易日的列。 |
+| 大盤 | 交易日與收盤 2,646／2,646，開高低收 208／2,646，剩 2016–2025 年 2,438 日。 |
+
+- [私人逐路驗收 ZIP](https://drive.google.com/file/d/1vCEx4TVXDGXNBWiJBLe1n5O6cf5mKy8B/view?usp=drivesdk)，讀回 SHA256 `71ad6a0155b722a8066637c021bcc4973a8e8eabed073c492d39f72da5fa3ff0`，9 個封存成員雜湊均吻合。
+- [繁中純黑 PDF](https://drive.google.com/file/d/1PgvE7p1Cz1nENm7Odr80iVl7aNkbKKQh/view?usp=drivesdk)，讀回 SHA256 `59186850009926af6e137357be55aff23b40af54cab247140b8b9050626ee6c1`。
+- [股票重播程式](v13_parallel_stock_qa.py) 以 `python -m research_market_daily.v13_parallel_stock_qa` 執行，參數為 `--checkpoint`、`--evidence`、`--market-qa` 及全新 `--output` 路徑。預設三路平行，可加 `--track pit`、`--track corporate_actions` 或 `--track price_quality` 單路查驗。此版重播當前已釘選的輸入雜湊，以輸出為查核基線。新資料按來源、日期、可用性與 SHA 驗證後再追加入帳，無增量不重播同一包。
+- [進度與跨輪錯誤紀錄](stock_qa_progress.json) 由原每小時 :30 監控讀取和續寫。每次只新增可查證的結果與嘗試。相同來源操作與根因跨輪累加兩次即停止並當輪回報，能由使用者解除的阻礙第一次即報。櫃買公告 DSP 原頁 11300110841、11300095221 均 HTTP 403，已停止該直接讀取路徑並通知。另一次櫃買公告儲存路徑也得到 HTTP 403，先停等其他來源。此為連線存取阻礙，無 GitHub Run ID。可續查已授權的 [政府開放資料 11543](https://data.gov.tw/dataset/11543)、[48665](https://data.gov.tw/dataset/48665) 和各交易所官方事件資料。原頁搜尋索引只是線索。
+- 原監控的每小時 :30 排程保留。續做獨立三路，新結果回寫 Issue #181 和進度檔。無可靠全期完成時間。全期品質通過後等待使用者明確批准才啟動策略研究。
