@@ -7,6 +7,11 @@ on:
     paths:
       - '.github/workflows/v13_continuous_data_qa.yml'
       - 'research_market_daily/*continuous*'
+  pull_request_target:
+    types: [opened]
+    branches: [main]
+    paths:
+      - 'research_market_daily/v13_qa_activation.md'
   push:
     branches: [main]
     paths:
@@ -35,7 +40,7 @@ jobs:
       - run: python -m pytest -q research_market_daily/test_continuous_stock_qa.py research_market_daily/test_official_evidence.py
 
   verify:
-    if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main' && github.event.repository.private
+    if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main' && github.event.repository.private && (github.event_name != 'pull_request_target' || (github.event.pull_request.head.repo.full_name == github.repository && github.head_ref == 'research/v13-qa-activation'))
     needs: offline
     runs-on: ubuntu-latest
     timeout-minutes: 15
@@ -74,7 +79,7 @@ jobs:
           retention-days: 14
 
   report:
-    if: always() && github.event_name != 'pull_request' && github.ref == 'refs/heads/main' && github.event.repository.private && needs.offline.result == 'success'
+    if: always() && github.event_name != 'pull_request' && github.ref == 'refs/heads/main' && github.event.repository.private && needs.offline.result == 'success' && (github.event_name != 'pull_request_target' || (github.event.pull_request.head.repo.full_name == github.repository && github.head_ref == 'research/v13-qa-activation'))
     needs: [offline, verify]
     runs-on: ubuntu-latest
     timeout-minutes: 5
