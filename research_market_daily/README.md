@@ -34,3 +34,23 @@
 本輪交易日期及收盤相符 2,530／2,646，兩份每日報表均可比對 71／2,646（含原件 10 日），開高低收表覆蓋 92 日，日期和價格比對未見差異。年報上市／終止上市表新增 297 筆有日期的事件，覆蓋 247 個零行情代碼中的 84 個，整體上市櫃普通股歷史區間仍待查。盤中暫停、換股公告對上 4 段缺行情、21 交易日，包含 1 個 ETF 排除案例、1 個櫃買中心公告及 2 個公告轉載待原件。另核對上市股利決議 1,278 筆、原始 SHA `7c36f16118d5a42cadf8fa9e859a3f6d599a0961e8bc724e021c8ae532af0999`，待補除權息基準日、實際發放、股數及每股現金。全期驗收仍待補資料。FinMind 新行情請求 0 次。
 
 下一批官方原始檔以此前的 `TW-V13-MarketOfficial-YYYY-MM-v1.zip` 格式進入 Google Drive，歷史匯出必須保有查詢月份、來源、授權及未改動的原件。任何現行上市櫃名錄僅能作查找線索。資料作業的結果不啟動策略研究。
+
+## 2026/11/29 追加驗收：2026 年大盤開高低收全數核對
+
+使用者提交證交所 2026/06 加權股價指數原始 CSV `MI_5MINS_HIST (6).csv`，原檔 CP950、1,395 位元組、SHA256 `264492eb85d97395d0e35bfa43d586b173592d7f597d6982f3db57948e4737da`。依 [加權股價指數月報](https://www.twse.com.tw/indicesReport/MI_5MINS_HIST?date=20260601&response=csv)、[每日市場成交表](https://www.twse.com.tw/exchangeReport/FMTQIK?date=20260630&response=html) 的既有封存及原始行情逐日核對，6/01–6/30 同為 21 日，全部價欄最大差 0.00 點。本月證據為價格 CSV 原件及成交網頁報表。成對原件維持 126 日。
+
+| 項目 | 本次核實 |
+|---|---|
+| 原始行情 | 大盤 2,646／2,646 日，個股四個期間各 2,176／2,176 份來源回覆 |
+| 官方交易日與收盤 | 全期 2,646／2,646 日 |
+| 官方開高低收與兩份每日報表 | 各 208／2,646 日，較上批增加 21 日。2026 年截至 11/13 為 208／208 日 |
+| 大盤缺口 | 只剩 2016–2025 年官方開高低收，共 2,438 日 |
+| 個股 PIT 與公司行動品質 | 全市場歷史母體分母未定，2020–2022 年 247 個零行情代碼個別 PIT 通過 0 個。公司行動權益及行情例外待驗收，現有缺行情段落 642 段，其中 4 段已複核 |
+
+以下三個檔案均從私人 Drive 讀回，位元組與上傳檔相符。ZIP 成員 SHA256 亦重算相符。
+
+- [6 月原件 ZIP](https://drive.google.com/file/d/1L8mhVFZ-VSo2uMR_H8IMh-WGxLkZcziA/view?usp=drivesdk)，SHA256 `95b68acbec0ea88f43892662f07d212b79bd9d0c439ca385408521647275d1ec`
+- [全期逐日驗收 v3 ZIP](https://drive.google.com/file/d/1ORoDxG8Xi4J5VZOc6DOZg1mlneJXKtEq/view?usp=drivesdk)，SHA256 `52bbcfe7e471d9d65e8c71df66eba395bb40379531f9f15b557fdf54a4786b21`
+- [繁中純黑 PDF](https://drive.google.com/file/d/1JPThWFtfKVAiDQFfbG6nMUdkcGxdBOX7/view?usp=drivesdk)，SHA256 `c8fd767d127918ef5f8bafaa5390cfd4cc81d65c5a6d24e642155105b58bedf4`
+
+以 #46233740768 的已校驗封存為資料底稿，與上一版逐日驗收比對。此次為離線資料更新，既有 3 項單元測試通過，FinMind 新資料請求 0 次。6 月原件另用價格原件封存名稱，避免既有雙原件匯入器把它當成含成交 CSV 的壓縮包。接續可讀取 v3 的 `june_daily_exact_reconciliation.csv`、`quality.json` 及 `input_manifest.json`，或用一併封存的 `replay_june.py` 配合本專案模組、已存在的月份封存與 v2 驗收檔重播。舊流程目前無需觸發。全期驗收維持 `REVIEW_REQUIRED`，策略分析及回測仍待全期通過及使用者批准。
