@@ -1,5 +1,7 @@
 """Run bounded, independent V1.3 evidence queues. FinMind requests: zero."""
 import argparse
+import csv
+import io
 import json
 import os
 import re
@@ -13,6 +15,8 @@ from urllib.request import HTTPRedirectHandler, Request, build_opener, urlopen
 
 from .audit import canonical, checked_zip, digest, official_rows, source_date
 from .run import Drive, Local
+from . import continuous_price_review as price_review
+from . import continuous_corporate_import as corporate_import
 
 TRACKS = ("pit", "corporate_actions", "price_quality", "market_ohlc")
 START, END = "2016-01-01", "2026-11-13"
@@ -23,7 +27,7 @@ STREAMS = {
             ("twse_new_listing", "https://openapi.twse.com.tw/v1/company/newlisting", "11542")],
     "corporate_actions": [("twse_ex_dividend_preview", "https://openapi.twse.com.tw/v1/exchangeReport/TWT48U_ALL", "89748")],
     "price_quality": [
-        ("twse_halt", "https://openapi.twse.com.tw/v1/exchangeReport/TWTAWU", "11677"),
+        ("twse_halt", "https://www.twse.com.tw/exchangeReport/TWTAWU?response=open_data", "11677"),
         ("tpex_halt", "https://www.tpex.org.tw/web/stock/aftertrading/spendi/sprc_result.php?l=zh-tw&o=data", "48665"),
     ],
     "market_ohlc": [],
@@ -156,6 +160,7 @@ def pick(row, *keys):
 def day(value):
     if not value or re.fullmatch(r"[0－-]+",value):
         return ""
+    value = value.replace("年","/").replace("月","/").removesuffix("日")
     if re.fullmatch(r"\d{2,4}[./-]\d{1,2}[./-]\d{1,2}",value):
         y,m,d = map(int,re.split(r"[./-]",value))
         return date(y+1911 if y<1911 else y,m,d).isoformat()
@@ -166,6 +171,25 @@ def api_rows(raw, source):
     if source == "tpex_halt":
         from research_backtest.tpex_ogd_halt_history import parse_csv
         return parse_csv(raw)["rows"]
+    if source == "twse_halt":
+        try:
+            body = raw.decode("utf-8-sig")
+        except UnicodeError:
+            body = raw.decode("cp950")
+        fields = {"證券代號","暫停交易日期","暫停交易時間","恢復交易日期","恢復交易時間"}
+        lines = [[cell.strip() for cell in line] for line in csv.reader(io.StringIO(body))]
+        start = next((i for i,line in enumerate(lines) if fields <= set(line)),None)
+        if start is None:
+            raise ValueError("TWSE open data CSV is missing the published halt and resumption headers")
+        headers = lines[start]
+        result = []
+        for line in lines[start+1:]:
+            if not any(line) or line[0].startswith(("註","說明")):
+                continue
+            if len(line) != len(headers):
+                raise ValueError("TWSE halt CSV data row has unexpected column count")
+            result.append(dict(zip(headers,line,strict=True)))
+        return result
     rows = json.loads(raw)
     if not isinstance(rows,list) or any(not isinstance(r,dict) for r in rows):
         raise ValueError("Official JSON did not contain a row array")
@@ -233,14 +257,19 @@ def market_batch(source, raw, seed, candidate, existing):
             for d,row in rows.items() if d not in seed["verified_market_days"] and d not in existing}
 
 
-def candidate_market(store):
+def frozen_checkpoint(store):
     raw = store.get(CHECKPOINT[0])
     if raw is None or digest(raw) != CHECKPOINT[1]:
         raise ValueError("Frozen market state missing or SHA256 mismatch")
-    rows = json.loads(checked_zip(raw)["state.json"])["market"]
+    data = json.loads(checked_zip(raw)["state.json"])
+    rows = data["market"]
     if len(rows) != 2646 or max(rows) != END:
         raise ValueError("Frozen market state does not have the expected date coverage")
-    return rows
+    return data
+
+
+def candidate_market(store):
+    return frozen_checkpoint(store)["market"]
 
 
 def inputs_for_months(store, seed, handled):
@@ -292,6 +321,37 @@ def note_failure(journal, old, track, source, attempt, exc):
     return record
 
 
+def pending(track, seed, store, state, old, feeds=None):
+    if stopped(old,track,"drive_checkpoint"):
+        return []
+    if track == "market_ohlc":
+        tasks = [(f"market-{month}",name,"TWSE-authorized-export")
+                 for name,month in inputs_for_months(store,seed,state["inputs"])]
+    else:
+        tasks = list(STREAMS[track] if feeds is None else feeds)
+        if track == "corporate_actions":
+            tasks += corporate_import.packages(store,state["inputs"])
+        if track == "price_quality" and feeds is None:
+            tasks += [(f"frozen-stock-{item['run']}",item["name"],"original-research-archive")
+                      for item in price_review.items() if item["name"] not in state["inputs"]]
+    def ready(task):
+        source,_,_ = task
+        if stopped(old,track,source):
+            return False
+        prior = state["sources"].get(source)
+        # These endpoints are snapshots for a closed historical study. Do not re-fetch a
+        # successfully archived snapshot until an independent source revision is approved.
+        if prior and source in {x[0] for x in STREAMS[track]}:
+            return feeds is not None and (datetime.now(timezone.utc)-datetime.fromisoformat(prior)).total_seconds()>=COOLDOWN
+        failures = [r for r in old if (r["track"],r["source"]) == (track,source)]
+        if source=="twse_halt" and len(failures)==1 and "Missing official fields: SuspensionDate" in failures[0]["error"]:
+            return True
+        if failures and (datetime.now(timezone.utc)-datetime.fromisoformat(max(r["at"] for r in failures))).total_seconds()<COOLDOWN:
+            return False
+        return True
+    return [task for task in tasks if ready(task)]
+
+
 def process(track, seed, store, journal, run, limit, get=official_get, feeds=None, local=False):
     state = reopen(store,track)
     old = journal.read()
@@ -300,40 +360,44 @@ def process(track, seed, store, journal, run, limit, get=official_get, feeds=Non
     state.setdefault("source_digests",{})
     known_before = set(state["known"])
     baseline = set(seed["seen"][track])
-    if track == "market_ohlc":
-        months = inputs_for_months(store,seed,state["inputs"])
-        tasks = [(f"market-{month}",name,"TWSE-authorized-export") for name,month in months]
-    else:
-        tasks = STREAMS[track] if feeds is None else feeds
+    tasks = pending(track,seed,store,state,old,feeds)
     candidate = candidate_market(store) if track == "market_ohlc" and tasks else None
+    stock_items = {item["name"]:item for item in price_review.items()} if track == "price_quality" else {}
+    frozen = None
     requests = 0
     backlog = 0
+    state.setdefault("classifications",{})
     for source, target, license_ref in tasks:
         key = source
-        if stopped(old,track,key):
-            continue
-        if key == "twse_ex_dividend_preview" and state["sources"].get(key) and not state["known"]:
-            continue
-        past = state["sources"].get(key)
-        relevant = [r for r in old if (r["track"],r["source"]) == (track,key)]
-        last = max([x for x in [past,*[r["at"] for r in relevant]] if x],default="")
-        if last and (datetime.now(timezone.utc)-datetime.fromisoformat(last)).total_seconds()<COOLDOWN:
-            continue
         if requests >= limit:
             backlog += 1
             continue
         requests += 1
         attempt = f"{run}-{track}-{requests}"
+        raw = None
+        classification = None
         try:
             if track == "market_ohlc":
                 raw, url = read_month(store,target,source.removeprefix("market-"))
                 found = market_batch(source,raw,seed,candidate,state["known"])
+            elif source.startswith("frozen-stock-"):
+                if frozen is None:
+                    frozen = frozen_checkpoint(store)
+                classification, raw = price_review.review_archive(store,stock_items[target],frozen)
+                url, found = target, {}
+            elif license_ref == "authorized-exchange-export":
+                kind, year = source.rsplit("-",1)
+                raw,url = corporate_import.read_corporate(store,target,kind,year)
+                found = corporate_import.results(raw,kind,year,set(seed["universe"]))
             else:
                 raw = get(target)
                 url = target
                 found = matches(source,raw,seed)
         except (OSError, ValueError, KeyError, TypeError, StopIteration) as exc:
-            output["errors"].append(note_failure(journal,old,track,key,attempt,exc))
+            err = note_failure(journal,old,track,key,attempt,exc)
+            output["errors"].append(err)
+            if raw is not None:
+                err["backup"] = persist(store,state,run,{**err,"source":url,"source_sha256":digest(raw)},raw)
             continue
         source_sha = digest(raw)
         added = {k:{**v,"source":url,"sha256":source_sha} for k,v in found.items()
@@ -342,17 +406,33 @@ def process(track, seed, store, journal, run, limit, get=official_get, feeds=Non
         state["sources"][key] = now()
         previous_sha = state["source_digests"].get(key)
         state["source_digests"][key] = source_sha
-        if track == "market_ohlc":
+        if track == "market_ohlc" or license_ref in ("original-research-archive","authorized-exchange-export"):
             state["inputs"][target] = source_sha
+        if classification:
+            state["classifications"][target] = classification
         receipt = {"at":now(),"id":attempt,"run":run,"source":url,"license_reference":license_ref,
                    "source_sha256":source_sha,"raw_reused":previous_sha == source_sha,"observed":len(found),"new_evidence":len(added),
                    "new_accepted":sum(v["status"].startswith("verified_") for v in added.values())}
+        if classification:
+            receipt.update(classification,classification_sha256=source_sha,source_sha256=classification["original_sha256"])
         receipt["backup"] = persist(store,state,run,receipt,None if previous_sha == source_sha else raw)
         output["batches"].append(receipt)
         output["new_evidence"] += receipt["new_evidence"]
         output["new_accepted"] += receipt["new_accepted"]
-        if not local and track != "market_ohlc":
+        if not local and key in {row[0] for row in STREAMS[track]}:
             time.sleep(3)
+    if track == "price_quality":
+        from collections import Counter
+        totals = Counter()
+        for rec in state["classifications"].values():
+            totals.update(rec["reason_counts"])
+        count = sum(totals.values())
+        if count > price_review.TOTAL_FLAGGED:
+            raise ValueError("Classification exceeds the sealed queue size")
+        output["classification"] = {"new_classified":sum(r.get("new_classified",0) for r in output["batches"]),
+                                    "classified":count,"remaining":price_review.TOTAL_FLAGGED-count,
+                                    "batches_completed":len(state["classifications"]),"batch_count":len(stock_items),
+                                    "reason_counts":dict(totals)}
     cumulative = sum(v["status"].startswith("verified_") for v in state["known"].values())
     output.update(revision=state["revision"],backlog=backlog,cumulative_new_evidence=len(state["known"]),
                   cumulative_new_accepted=cumulative,zero_duplicate_check=known_before.issubset(state["known"]),
@@ -368,7 +448,8 @@ def process(track, seed, store, journal, run, limit, get=official_get, feeds=Non
 
 def main():
     p = argparse.ArgumentParser(description=__doc__)
-    p.add_argument("--track",required=True,choices=TRACKS)
+    p.add_argument("--track",choices=TRACKS)
+    p.add_argument("--plan",action="store_true")
     p.add_argument("--seed",type=Path,default=Path(__file__).with_name("continuous_qa_seed.json"))
     p.add_argument("--output",type=Path,required=True)
     p.add_argument("--local",type=Path)
@@ -377,13 +458,33 @@ def main():
     run = os.environ.get("GITHUB_RUN_ID","local")+"-"+os.environ.get("GITHUB_RUN_ATTEMPT","1")
     journal = LocalJournal(args.local/"journal") if args.local else Journal(os.environ["GITHUB_REPOSITORY"],os.environ["GH_TOKEN"],run.split("-")[0])
     old = journal.read()
+    if args.plan:
+        result = []
+        if not stopped(old,"planner","drive_checkpoint"):
+            try:
+                store = Local(args.local) if args.local else Drive()
+            except Exception as exc:
+                note_failure(journal,old,"planner","drive_checkpoint",f"{run}-plan-storage",exc)
+                raise
+            for track in TRACKS:
+                try:
+                    if pending(track,seed,store,reopen(store,track),old):
+                        result.append(track)
+                except Exception as exc:
+                    if not stopped(old,track,"drive_checkpoint"):
+                        note_failure(journal,old,track,"drive_checkpoint",f"{run}-{track}-plan",exc)
+        args.output.write_bytes(canonical(result))
+        print(json.dumps(result))
+        return
+    if not args.track:
+        p.error("--track is required unless planning")
     if stopped(old,args.track,"drive_checkpoint"):
         result = {"track":args.track,"run":run,"status":"STOPPED","source":"drive_checkpoint",
                   "stopped_paths":["drive_checkpoint"],"new_evidence":0,"new_accepted":0}
     else:
         try:
             store = Local(args.local) if args.local else Drive()
-            result = process(args.track,seed,store,journal,run,4,local=bool(args.local))
+            result = process(args.track,seed,store,journal,run,10 if args.track=="price_quality" else 4,local=bool(args.local))
         except Exception as exc:
             f = note_failure(journal,journal.read(),args.track,"drive_checkpoint",f"{run}-{args.track}-storage",exc)
             result = {"track":args.track,"run":run,"status":"STOPPED" if f["stop"] else "ERROR",
