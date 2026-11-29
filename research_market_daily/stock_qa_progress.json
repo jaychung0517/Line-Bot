@@ -303,5 +303,57 @@
         "last_status": "NO_READY_INPUT"
       }
     }
+  },
+  "repair_20261130": {
+    "updated_date_taipei": "2026-11-30",
+    "pr": 198,
+    "first_run": 46319889881,
+    "chain_runs": [
+      46319889881,
+      46320044707,
+      46320192499,
+      46320422895
+    ],
+    "full_accepted": false,
+    "official_halt": {
+      "dataset": 11677,
+      "source_url": "https://www.twse.com.tw/exchangeReport/TWTAWU?response=open_data",
+      "original_sha256": "1bdd6daf1607f4485c8c021915b42ad0addc9ed4e39decbc5ee2c68c271a10f8",
+      "schema_failure_resolved": true,
+      "original_event_rows": 1,
+      "matching_absence_intervals": 0
+    },
+    "classification": {
+      "batch_count": 33,
+      "batches_completed": 33,
+      "classified": 164892,
+      "new_classified": 38052,
+      "reason_counts": {
+        "positive_activity_ohlc_order_invalid": 84516,
+        "positive_activity_zero_price": 23848,
+        "zero_activity_all_zero_prices": 32142,
+        "zero_activity_mixed_or_malformed_prices": 24386
+      },
+      "remaining": 0
+    },
+    "formally_verified_exception_rows": 1,
+    "pending_formal_exception_rows": 164891,
+    "verdict": {
+      "date": "2026-11-10",
+      "code": "2314",
+      "scope": "regular_session_suspension",
+      "url": "https://drive.google.com/file/d/1vvXBoOOW_BPIDB2zlmyieWrqs_PYZ2GP/view?usp=drivesdk",
+      "sha256": "4a2c1881bbab8af197a688614c40b59c6755d5a201a092f30fa25b3d7ad61346"
+    },
+    "last_checkpoint": {
+      "url": "https://drive.google.com/file/d/1Rwj2MPTViJjjACZzSOkM3B96JkdyrGg3/view?usp=drivesdk",
+      "sha256": "9ccb8c65794c64645b0f789fcd9eaf620304d963859c0b4cb4faf4de213e19d7"
+    },
+    "report": {
+      "url": "https://drive.google.com/file/d/1UR0GPlQtCxFnkyJHtFWUPbK-5Q-PFRa-/view?usp=drivesdk",
+      "sha256": "b914a81287e3788f0fc2d69ce8e718f35251cc9a7efb15e9e123306687ce255d"
+    },
+    "local_plan_with_readback_checkpoints": [],
+    "finmind_requests": 0
   }
 }
