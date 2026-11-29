@@ -1,0 +1,10 @@
+{
+  "package": {
+    "name": "TW-V13-OfficialEvidence-Inputs-20261129.zip",
+    "sha256": "35b56dcc50e9e3e6be60744e18f11c4d5c72235805abb6ccd1ae09ecb44b1ee0"
+  },
+  "checkpoint": {
+    "name": "TW-V13-MarketDaily-v2-46233740768-1-61.zip",
+    "sha256": "32312bda783951d9f112b0169a59fff87f10d55dacfc8a5328c56ef3ebc27c30"
+  }
+}

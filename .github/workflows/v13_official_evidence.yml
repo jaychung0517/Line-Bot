@@ -1,0 +1,55 @@
+name: V1.3 官方歷史資料補證
+on:
+  workflow_dispatch:
+  pull_request:
+    paths:
+      - 'research_market_daily/*official_evidence*'
+      - '.github/workflows/v13_official_evidence.yml'
+  push:
+    branches: [main]
+    paths:
+      - 'research_market_daily/official_evidence_inputs.json'
+
+permissions:
+  contents: read
+
+jobs:
+  offline:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - run: python -m pip install -q pytest 'pandas>=2,<3'
+      - run: python -m pytest -q research_market_daily tests/test_research_*.py
+
+  verified-evidence:
+    needs: offline
+    if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main' && github.event.repository.private
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    concurrency:
+      group: v13-dated-official-evidence
+      cancel-in-progress: false
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - run: python -m pip install -q google-api-python-client google-auth-httplib2 google-auth-oauthlib
+      - name: 核對證交所歷史日表、個股歷史事件和原始封存
+        env:
+          TW_VOLUME_GDRIVE_CLIENT_ID: ${{ secrets.TW_VOLUME_GDRIVE_CLIENT_ID }}
+          TW_VOLUME_GDRIVE_CLIENT_SECRET: ${{ secrets.TW_VOLUME_GDRIVE_CLIENT_SECRET }}
+          TW_VOLUME_GDRIVE_REFRESH_TOKEN: ${{ secrets.TW_VOLUME_GDRIVE_REFRESH_TOKEN }}
+          TW_VOLUME_GDRIVE_FOLDER_ID: ${{ vars.TW_VOLUME_GDRIVE_FOLDER_ID }}
+        run: |
+          python -m research_market_daily.official_evidence --output audit-out
+          cat audit-out/quality.json >> "$GITHUB_STEP_SUMMARY"
+      - uses: actions/upload-artifact@v4
+        if: success()
+        with:
+          name: v13-dated-official-evidence-${{ github.run_id }}-${{ github.run_attempt }}
+          path: audit-out/
+          retention-days: 14
