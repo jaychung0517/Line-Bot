@@ -1,0 +1,544 @@
+{
+  "version": 1,
+  "states": [
+    {
+      "name": "TW-V13-FinMindFree-2016-STOCK-state-46109389369.zip",
+      "sha256": "c4d5dce56beab16952713b2769c9d33978804c225496f02ffeded2765141f4d6",
+      "payload_sha256": "2eaebb4b14ae16cf88192ac54dc53b7081a1b91b8181069fec43e62ef69ddab9",
+      "period": "2016",
+      "schema": "P0_FINMIND_FREE_2016_STOCK_SOURCE_PRIVATE_V1"
+    },
+    {
+      "name": "TW-V13-FinMindFree-2017-19-state-45716555718.zip",
+      "sha256": "3e785efb163a9b21e5f7754765ce8911b96850de821a5e3e3b4837967fbab6c3",
+      "payload_sha256": "ab125f0a0f49676e6b9e63790862e4d6476812780c433a79fca2f42fb291871a",
+      "period": "2017-19",
+      "schema": "P0_FINMIND_FREE_2017_2019_SOURCE_PILOT_PRIVATE_V1"
+    },
+    {
+      "name": "TW-V13-FinMindFree-2020-22-state-43670657682.zip",
+      "sha256": "08d901f3bfade4471d21b0755dbaf67417e346d29fe4c117ec0af28a2dbc4188",
+      "payload_sha256": "362fefb79337d6a80804d86724318051919e851ba887b33c31144c3443d24ace",
+      "period": "2020-22",
+      "schema": "P0_FINMIND_FREE_2020_2022_EXTENSION_PRIVATE_V1"
+    },
+    {
+      "name": "finmind-free-year1-state-43552416647.zip",
+      "sha256": "2e4e3bdafeb509af909c0269b64b06431f5374445c7ae989365870a60d13f411",
+      "payload_sha256": "3cad0b77834a16dc5e08292cafd959816aa4d218946d5bc3346676232457b02b",
+      "period": "2023-26",
+      "schema": "P0_FINMIND_FREE_YEAR1_FULL_MARKET_CANDIDATES_BATCH_STATE_V1"
+    },
+    {
+      "name": "TW-V13-FinMindFree-2016-21-TAIEX-state-46098523750.zip",
+      "sha256": "1611739e68cfb9f87ee679532713e8adc2cc8812e2837f7e7b0c0a337dabfaef",
+      "payload_sha256": "6f05142c62a12aa810285ebd796d1abbd6e1355e489196720b433131337b925f",
+      "period": "early",
+      "schema": "TAIEX_SPOT_FINMIND_FREE_5S_201601_202108_PRIVATE_CANDIDATE_V1"
+    },
+    {
+      "name": "TW-V13-FinMindFree-TAIEX-SPOT-5s-state-43754585586.zip",
+      "sha256": "790c863c88a01a2c7668b3124cd5ef11d9bd2a9e4e18e6452caeb2763f64cc64",
+      "payload_sha256": "f0566dea137b3fa264704a7ef5fc972a3478985e51e8d536f54478214b9a742d",
+      "period": "late",
+      "schema": "TAIEX_SPOT_FINMIND_FREE_5S_202109_202611_PRIVATE_SOURCE_V1"
+    }
+  ],
+  "batches": [
+    {
+      "name": "TW-V13-FinMindFree-2016-21-TAIEX-batch-44663750736.zip",
+      "sha256": "c84fa3e5ca45fe689eba8611466241d86a53f38490fd9c9e1f45ba7817d38e56",
+      "payload_sha256": "f234d4c0007bfeafd2c209ed9a4303b61be03f0fc0e66edcc65ea8ed793e5d3a",
+      "run": "44663750736",
+      "kind": "market",
+      "period": "early"
+    },
+    {
+      "name": "TW-V13-FinMindFree-2016-21-TAIEX-batch-44664717680.zip",
+      "sha256": "2d8f741e8969910dee35e36f69ae137ae4d660ff0f392830082b700eefa00b71",
+      "payload_sha256": "9ea7eb01bec2d34213c4280f00bed060ac634cf56ada6fb9cae73783290262aa",
+      "run": "44664717680",
+      "kind": "market",
+      "period": "early"
+    },
+    {
+      "name": "TW-V13-FinMindFree-2016-21-TAIEX-batch-44705596762.zip",
+      "sha256": "16be3552cfa0d36184d81cfc80c632f743924b93d68162253e74d03b9e90f3f5",
+      "payload_sha256": "350c847e10c642f9fc41fc961f90faa9d0ceea0c3c64dea99687ed09ac3c35d7",
+      "run": "44705596762",
+      "kind": "market",
+      "period": "early"
+    },
+    {
+      "name": "TW-V13-FinMindFree-2016-21-TAIEX-batch-44783088145.zip",
+      "sha256": "aa9fbb256d77039a85f5ab24310f41500d15760843628a87942dc70701aa7f41",
+      "payload_sha256": "f27d4b196fba594b8b2059b055af5ebbe2f1a3265e6c102d76b820a25f3fdaf9",
+      "run": "44783088145",
+      "kind": "market",
+      "period": "early"
+    },
+    {
+      "name": "TW-V13-FinMindFree-2016-21-TAIEX-batch-44836599047.zip",
+      "sha256": "305b3e237a5f8cfd09f0c7080e7f066e0d5108f455a30e860eeb020d73932209",
+      "payload_sha256": "4c2fb0e5450b51d0d5332b1a867a532992f0df683d88f0ef06a02f1fa3a0a123",
+      "run": "44836599047",
+      "kind": "market",
+      "period": "early"
+    },
+    {
+      "name": "TW-V13-FinMindFree-2016-21-TAIEX-batch-44865568724.zip",
+      "sha256": "8bf5e3f1af18ce944b4ad3299168524f9c3aa50a3b88d18fd60bea992cc48a03",
+      "payload_sha256": "3eb01a33fe0ac606caea1da15584ad0c2daa5be7d44b2e5b9a57543112f16f87",
+      "run": "44865568724",
+      "kind": "market",
+      "period": "early"
+    },
+    {
+      "name": "TW-V13-FinMindFree-2016-21-TAIEX-batch-44907131202.zip",
+      "sha256": "d6edb822b477a879c64110645dc6994d5ee12a3e61ec98838a3b0663274228bf",
+      "payload_sha256": "b87fd1738d8b03cc94ade79955e91ce306b065970b3edbeba842e1c07a8df22b",
+      "run": "44907131202",
+      "kind": "market",
+      "period": "early"
+    },
+    {
+      "name": "TW-V13-FinMindFree-2016-21-TAIEX-batch-44945366175.zip",
+      "sha256": "1ffc7b6fc12d479a54e2e7289b0f4a31181b6aee3809416d4072620cd338c132",
+      "payload_sha256": "b5d3f4e808eb2a55ab7abd4fd464439d03d101cd1ab84178f0437cbcbdc0f070",
+      "run": "44945366175",
+      "kind": "market",
+      "period": "early"
+    },
+    {
+      "name": "TW-V13-FinMindFree-2016-21-TAIEX-batch-44974866401.zip",
+      "sha256": "ea7dc51788127a4266fa1a7005b7d9bc020208326194619a0e1dbed870101c90",
+      "payload_sha256": "065e17bbb49c21913a1f167b36e28dd50e701a346f78ee7312286f45e26641f5",
+      "run": "44974866401",
+      "kind": "market",
+      "period": "early"
+    },
+    {
+      "name": "TW-V13-FinMindFree-2016-21-TAIEX-batch-44998769485.zip",
+      "sha256": "58037501c9408b9fdfbe7802745f3b87953845fe3197e4fa616ff1b5b566aba4",
+      "payload_sha256": "2cc93b411cfe29d78957794f4be26623d4d4596d07e4bec422297eec36c6e09b",
+      "run": "44998769485",
+      "kind": "market",
+      "period": "early"
+    },
+    {
+      "name": "TW-V13-FinMindFree-2016-21-TAIEX-batch-45039846178.zip",
+      "sha256": "e81565b18874540d9b37e34465b9f962631b648c643f9024290590e4b54ccf32",
+      "payload_sha256": "7c6c02a981aef5f9a6a5d19ded2814a33e0a21574d7bb7f22941b70730b6765c",
+      "run": "45039846178",
+      "kind": "market",
+      "period": "early"
+    },
+    {
+      "name": "TW-V13-FinMindFree-2016-21-TAIEX-batch-45071576564.zip",
+      "sha256": "d44f2fb543df881960e7f3045e7836c05f386eed5baf583400e767107bf74f59",
+      "payload_sha256": "3b4af1a6e4290bc7f420e68402a9daa66fc62f5bcc08abcc43697cffdf1f726b",
+      "run": "45071576564",
+      "kind": "market",
+      "period": "early"
+    },
+    {
+      "name": "TW-V13-FinMindFree-2016-21-TAIEX-batch-45097844466.zip",
+      "sha256": "de3433e831edf59d7f0da093fb77383e54ec91b7e5771e21152a5142ca974c7c",
+      "payload_sha256": "2ceefccb2bcd915d2637604080caa0f693a57147999e2f310d577251ee2e6053",
+      "run": "45097844466",
+      "kind": "market",
+      "period": "early"
+    },
+    {
+      "name": "TW-V13-FinMindFree-2016-21-TAIEX-batch-45164652221.zip",
+      "sha256": "bfa0d7d0f9718cbbf0296a870e2bdc7fafce995ed3d4c9feb71977ddd6bd584c",
+      "payload_sha256": "47e6a9de18188da6c13c6215f50daf25d57a3648d43d0120760963740f5e2f3f",
+      "run": "45164652221",
+      "kind": "market",
+      "period": "early"
+    },
+    {
+      "name": "TW-V13-FinMindFree-2016-21-TAIEX-batch-45345658163.zip",
+      "sha256": "291011d13ea5452f7f4f40b8a85b2c45568d613c5fa22b9e7aabcdd47adf2504",
+      "payload_sha256": "38533463bd5e2e5c593a31178732b984c15de1b1791fd5b779005d86063b6bd3",
+      "run": "45345658163",
+      "kind": "market",
+      "period": "early"
+    },
+    {
+      "name": "TW-V13-FinMindFree-2016-21-TAIEX-batch-45466907687.zip",
+      "sha256": "090fd0f3103148c9274dbd52710779fa05259d013ab0b5867d04108cea0d760f",
+      "payload_sha256": "6efa11a619a54531eb8fb8712dc0ab6156e0505bf68425bda6dee33838819120",
+      "run": "45466907687",
+      "kind": "market",
+      "period": "early"
+    },
+    {
+      "name": "TW-V13-FinMindFree-2016-21-TAIEX-batch-45538324459.zip",
+      "sha256": "bdfe76ea9114af7171e95adef22fd714994e8c37f72a4e7354140c48725179ef",
+      "payload_sha256": "3c14ac0d5034cf4cb369d5bad96df057066b563241bc38a3d07c047bf3dc58ca",
+      "run": "45538324459",
+      "kind": "market",
+      "period": "early"
+    },
+    {
+      "name": "TW-V13-FinMindFree-2016-21-TAIEX-batch-45625733860.zip",
+      "sha256": "8e14c70d4fccf3577173bfad7acd4aa0100de7cdd16e0586bfee39527de51fba",
+      "payload_sha256": "4d158af57911cb20c86ea452f026d898e149a506d61b988194baef92a58ed2f1",
+      "run": "45625733860",
+      "kind": "market",
+      "period": "early"
+    },
+    {
+      "name": "TW-V13-FinMindFree-2016-21-TAIEX-batch-45716555718.zip",
+      "sha256": "e06ad885014fbc2663c557397ca155c243e25b45fa4988b0fde20aa202950bc1",
+      "payload_sha256": "2a530b1ec3c871fa09368ef130779806955ada02189dd79456b28b09f3df9c24",
+      "run": "45716555718",
+      "kind": "market",
+      "period": "early"
+    },
+    {
+      "name": "TW-V13-FinMindFree-2016-21-TAIEX-batch-45910643519.zip",
+      "sha256": "7eb45ee266caead3daedfbc9c347a4a93f66a51d5c97c8b65f185f4f44f5bd3e",
+      "payload_sha256": "f5ada001c63eb16557f76a2be5055d81e50a2e544d624f71702c0b815201585d",
+      "run": "45910643519",
+      "kind": "market",
+      "period": "early"
+    },
+    {
+      "name": "TW-V13-FinMindFree-2016-21-TAIEX-batch-45945841909.zip",
+      "sha256": "453db04b7e4030c82f1e6ee799834cd823d4ed5e7541147588c906bae3776d0a",
+      "payload_sha256": "ce0fdb2ada1fead859437937781b1fb0611e199c215685a17207d15348660a59",
+      "run": "45945841909",
+      "kind": "market",
+      "period": "early"
+    },
+    {
+      "name": "TW-V13-FinMindFree-2016-21-TAIEX-batch-46026800955.zip",
+      "sha256": "312adbf6d392ed37a5757b2da0ed8c58ca2a4277912ff7b9b154dcc682ae0518",
+      "payload_sha256": "76dbdc8d3aee2802fe65800862306ad312ea61a0a1ff3b64a46df7b821a5ab77",
+      "run": "46026800955",
+      "kind": "market",
+      "period": "early"
+    },
+    {
+      "name": "TW-V13-FinMindFree-2016-21-TAIEX-batch-46084314616.zip",
+      "sha256": "0de64b37460003409cc6b3a46e551cddd02352c85610407448f9edb7d55e36c4",
+      "payload_sha256": "2a5a52e14fb82f3aaa89f05f801c79a6c1485d7d5298eadc1046eef00e3b70af",
+      "run": "46084314616",
+      "kind": "market",
+      "period": "early"
+    },
+    {
+      "name": "TW-V13-FinMindFree-2016-21-TAIEX-batch-46098523750.zip",
+      "sha256": "a83c55cd312d136f66962dfbb4cd9d416c1916896add1aafd0c0237b4e1d302c",
+      "payload_sha256": "7fe10ad2acd1a956b671d9282f62a5f52ddb3c70d099ca675ea334e08bc22346",
+      "run": "46098523750",
+      "kind": "market",
+      "period": "early"
+    },
+    {
+      "name": "TW-V13-FinMindFree-TAIEX-SPOT-5s-batch-43688954124.zip",
+      "sha256": "fec075de6afcd1853bd0f9839b1dd4c958466c671c638af3d04e63c93bbec6ef",
+      "payload_sha256": "d5c4bf0aba97a896f1a5a0ccff7768f8aeb3306905608f43a953b93d15611ef1",
+      "run": "43688954124",
+      "kind": "market",
+      "period": "late"
+    },
+    {
+      "name": "TW-V13-FinMindFree-TAIEX-SPOT-5s-batch-43692362739.zip",
+      "sha256": "219a7785561e833b3a7b616fd7e38ea6c6d6481150a3066386083103d2ba4f49",
+      "payload_sha256": "a3a9e5f5623ca579c02e77e2fcf378eec5de2ed9c6f5ec92dbdfdcb53b05d3d8",
+      "run": "43692362739",
+      "kind": "market",
+      "period": "late"
+    },
+    {
+      "name": "TAIEX_SPOT_Source_Recovery_540Day_RAW_43721890494.zip",
+      "sha256": "3ed2af24675e4bdf7cbb154aae289fa2cc8fa2042402d4f6aa568c7adb53d966",
+      "payload_sha256": "92316a3a45610d2d0e0f92d6bad1ce5f7d67a28d4e3a9502a31b365210318cbc",
+      "run": "43721890494",
+      "kind": "market",
+      "period": "late"
+    },
+    {
+      "name": "TW-V13-FinMindFree-TAIEX-SPOT-5s-batch-43754585586.zip",
+      "sha256": "c1a5e2517c4bb7b460c8f5df47d075190359fc2fd9deb3f450574073b55073bd",
+      "payload_sha256": "a5e57e63802eb5c1fb39999dca6e06d3c0c6441badaea6fef6ff9d65136ff7c7",
+      "run": "43754585586",
+      "kind": "market",
+      "period": "late"
+    },
+    {
+      "name": "TW-V13-FinMindFree-2016-STOCK-batch-45910643519.zip",
+      "sha256": "5869f4cd3db8d25a7626c624e7ca869e7de986e038ce340587f591a43d23abe4",
+      "payload_sha256": "0abbb2629652ba40b5e5afbe3a47009dbb2e2f4e34c8cb6b649783d47af08ce2",
+      "run": "45910643519",
+      "kind": "stock",
+      "period": "2016"
+    },
+    {
+      "name": "TW-V13-FinMindFree-2016-STOCK-batch-45945841909.zip",
+      "sha256": "41671e7f2204adba88d723570d756a4c8499057ce946c4415626eb0afa163851",
+      "payload_sha256": "8a089760944da564bde470004a7b00132a89832362777c5eddc7e032ff4ef71f",
+      "run": "45945841909",
+      "kind": "stock",
+      "period": "2016"
+    },
+    {
+      "name": "TW-V13-FinMindFree-2016-STOCK-batch-46026800955.zip",
+      "sha256": "fbd64ec5849367e92f87e18c29b68cd754c4a0563681aa6207bc26585fbfc98f",
+      "payload_sha256": "dd6a0ec571405c3b4ee485a78170733ca9d6e43662e00e7f7d000614ced15864",
+      "run": "46026800955",
+      "kind": "stock",
+      "period": "2016"
+    },
+    {
+      "name": "TW-V13-FinMindFree-2016-STOCK-batch-46084314616.zip",
+      "sha256": "463a645335c38695817084d109aaec3abd8e104609ff7144e8ddb27a2230fc69",
+      "payload_sha256": "901b511321ff4724b1ac5ac5e22b847deaf07f8c5636f7e28d6b195b034fdafd",
+      "run": "46084314616",
+      "kind": "stock",
+      "period": "2016"
+    },
+    {
+      "name": "TW-V13-FinMindFree-2016-STOCK-batch-46098523750.zip",
+      "sha256": "cfd588932822f0b6557077cdaa64358e58da7774ba012c17e187f882851b6226",
+      "payload_sha256": "6e353a87348a39213fee914fbdebd245f8edc8613804c20dc509c7f31731d7e1",
+      "run": "46098523750",
+      "kind": "stock",
+      "period": "2016"
+    },
+    {
+      "name": "TW-V13-FinMindFree-2016-STOCK-batch-46109389369.zip",
+      "sha256": "915cb3713ac0a4ea35d8eb3315d8c76eb48c63ab8cbabfb7e1f9ad5ce8890d98",
+      "payload_sha256": "d88f42572a0e87a8057ad6a4605237232db42f4c6181a6bf0b507c24af51a1b7",
+      "run": "46109389369",
+      "kind": "stock",
+      "period": "2016"
+    },
+    {
+      "name": "TW-V13-FinMindFree-2017-19-batch-44663750736.zip",
+      "sha256": "da7418f28d6c11f9d161443eb2ff7440a8971a0cd3b10807a71dddf8b1a84668",
+      "payload_sha256": "268834388f39f97429260674dd3300c56d5e4b844b3220c7b618c1b1f3a431d6",
+      "run": "44663750736",
+      "kind": "stock",
+      "period": "2017-19"
+    },
+    {
+      "name": "TW-V13-FinMindFree-2017-19-batch-44705596762.zip",
+      "sha256": "88ed8b491eea8617624c3ae1e639db70e1624981923b6cafb9836685fb8ebd2e",
+      "payload_sha256": "dceb1873b274d05197c110fb886b425c50e81964bc4754071dab40e23c92232e",
+      "run": "44705596762",
+      "kind": "stock",
+      "period": "2017-19"
+    },
+    {
+      "name": "TW-V13-FinMindFree-2017-19-batch-44783088145.zip",
+      "sha256": "a1406ed8dda07754dbcf66a6c1f21ee0816fa7b1146fa0df767be2c115c8347b",
+      "payload_sha256": "2f4b85224e14e509b3f648759e31e326fb25c2fc12d102b491ce0abe8bda1f16",
+      "run": "44783088145",
+      "kind": "stock",
+      "period": "2017-19"
+    },
+    {
+      "name": "TW-V13-FinMindFree-2017-19-batch-44836599047.zip",
+      "sha256": "58e38a1452e818becf480c2ae17809082125f3c702bf4fcd6f5f57daab24e628",
+      "payload_sha256": "9aa41ffdf3b7d1171fcce40a1f2870acfdd306c2c2b9fa2b76c56e155b7770c1",
+      "run": "44836599047",
+      "kind": "stock",
+      "period": "2017-19"
+    },
+    {
+      "name": "TW-V13-FinMindFree-2017-19-batch-44865568724.zip",
+      "sha256": "4e376169cb0d9cffc868a65883cc7310b0dcf22997c2e6671cd2651c31c22b4e",
+      "payload_sha256": "b4b751b97c07cbcc4117a0cf87643518509e15e7207488071b5dc307e5c85f1d",
+      "run": "44865568724",
+      "kind": "stock",
+      "period": "2017-19"
+    },
+    {
+      "name": "TW-V13-FinMindFree-2017-19-batch-44907131202.zip",
+      "sha256": "6ad4f393db2bfe48736217be154bbd0f5c2bb790b1302070541ea77a339130eb",
+      "payload_sha256": "61f27d3e1d54dc1a9f734241cfff01b374d6baf9c3632d265d99d75c923a97d6",
+      "run": "44907131202",
+      "kind": "stock",
+      "period": "2017-19"
+    },
+    {
+      "name": "TW-V13-FinMindFree-2017-19-batch-44945366175.zip",
+      "sha256": "486236e3c2772efffdf16f1900926ded0d844e970d82c82a3169f7387f518e0e",
+      "payload_sha256": "a337f706eb85b6d8305319bfef319085c6fbac82b79c03c7609207b0c25c1da1",
+      "run": "44945366175",
+      "kind": "stock",
+      "period": "2017-19"
+    },
+    {
+      "name": "TW-V13-FinMindFree-2017-19-batch-44974866401.zip",
+      "sha256": "8ad98ec12965a1a82bb4282eb767513f1b5db0507fe1de2260eaeba080481cd4",
+      "payload_sha256": "c23fd8229ab9994422394b4c93d666703026b54cbd88ef125a0f15d70adaf9f6",
+      "run": "44974866401",
+      "kind": "stock",
+      "period": "2017-19"
+    },
+    {
+      "name": "TW-V13-FinMindFree-2017-19-batch-44998769485.zip",
+      "sha256": "2de15a64ad5e233665b5bcdd01a0657d4c064547b549cff023ebd0ab05e593f8",
+      "payload_sha256": "5b02da3f4248be654802924b301a7428349f86da625675ede6f72eb1e1a727cb",
+      "run": "44998769485",
+      "kind": "stock",
+      "period": "2017-19"
+    },
+    {
+      "name": "TW-V13-FinMindFree-2017-19-batch-45039846178.zip",
+      "sha256": "5fe4fdf5ad1fb48062da209c2c0af8ba171adcb27679a6f25b2cfa1f414faf93",
+      "payload_sha256": "18715c13e09b18fdf7a7d245f9068b99d89ee1ad48baab2b83b0ae674cbbe24b",
+      "run": "45039846178",
+      "kind": "stock",
+      "period": "2017-19"
+    },
+    {
+      "name": "TW-V13-FinMindFree-2017-19-batch-45071576564.zip",
+      "sha256": "dc2937512c3b048c105c24ec64ed328c18398a47627e6b9e6c5833fd4e17aff0",
+      "payload_sha256": "a91756054e0a921af85469384b15642c8ef2833d22e224eae302c88de491ee37",
+      "run": "45071576564",
+      "kind": "stock",
+      "period": "2017-19"
+    },
+    {
+      "name": "TW-V13-FinMindFree-2017-19-batch-45097844466.zip",
+      "sha256": "c5f294e0e86a340b89ec33d7205366004cc546485e79f83cdb57492ca99ca301",
+      "payload_sha256": "9f132d00b6db7ef7d4979c89aa4eafdec7aee7d5f4b4dba0a7250bd843619782",
+      "run": "45097844466",
+      "kind": "stock",
+      "period": "2017-19"
+    },
+    {
+      "name": "TW-V13-FinMindFree-2017-19-batch-45164652221.zip",
+      "sha256": "e2bdb55fc84418d0fbdba8f71ae5efbcbe3940e631ed94623a207e640fca2b49",
+      "payload_sha256": "87afe0a149ca1a4f142ea1ac977b8c0c52e48a70166c46d6ebad58da28fab47f",
+      "run": "45164652221",
+      "kind": "stock",
+      "period": "2017-19"
+    },
+    {
+      "name": "TW-V13-FinMindFree-2017-19-batch-45345658163.zip",
+      "sha256": "d782c957970eb70b05d1e32d96b66e6b7d2ad84ab6c187217db2c4875ab2debe",
+      "payload_sha256": "cb21ad1459cf0af278a439c6dec85858f6ccff1dc8a6de8ac7a076a8e5ca4b74",
+      "run": "45345658163",
+      "kind": "stock",
+      "period": "2017-19"
+    },
+    {
+      "name": "TW-V13-FinMindFree-2017-19-batch-45466907687.zip",
+      "sha256": "f0eba7a5d1897d0c3aed68fd242b696cdb03fe3622112a51e618ef02e0a922ea",
+      "payload_sha256": "23f828aaef5dd7bfeb9d8e78d26a45a449d38eeddd826183a2c01bcb1a0a3c6e",
+      "run": "45466907687",
+      "kind": "stock",
+      "period": "2017-19"
+    },
+    {
+      "name": "TW-V13-FinMindFree-2017-19-batch-45538324459.zip",
+      "sha256": "80f11c766169b920734f8c506d4b810c6d8c15cc7df10b0a874d0f35e570ae28",
+      "payload_sha256": "d9fd4efd35f2513b3bc3e161d43f044f29652b74beb2072a4df6962b2819341a",
+      "run": "45538324459",
+      "kind": "stock",
+      "period": "2017-19"
+    },
+    {
+      "name": "TW-V13-FinMindFree-2017-19-batch-45625733860.zip",
+      "sha256": "6566bcdbf5a425fa5c222563100269753f52cc70169aa6a63892a42e5f6b618f",
+      "payload_sha256": "deabf8c62f19ecbd1f7eb0d44c760ca22cdaffe8db1bba93bb5ef578a9b4125d",
+      "run": "45625733860",
+      "kind": "stock",
+      "period": "2017-19"
+    },
+    {
+      "name": "TW-V13-FinMindFree-2017-19-batch-45716555718.zip",
+      "sha256": "30b38d3908bab66e14b33eccc90f9517fd1240575ed8e62a3578a26b97ccb6ff",
+      "payload_sha256": "fbd607aabe1a71c6b45cf8b8b3ccd4f3a30fec7afd7c44fbd062c7bdcf0a8281",
+      "run": "45716555718",
+      "kind": "stock",
+      "period": "2017-19"
+    },
+    {
+      "name": "TW-V13-FinMindFree-2020-22-batch-43592582066.zip",
+      "sha256": "ef54b58819de1e920a3bab661c8cf61bec2c77ea81d7a944694e99f6864bd3da",
+      "payload_sha256": "90c63f7a48aed60d2e9494fab980e752afe1df8ff825efa1bad802d5de3a1fea",
+      "run": "43592582066",
+      "kind": "stock",
+      "period": "2020-22"
+    },
+    {
+      "name": "TW-V13-FinMindFree-2020-22-batch-43626835665.zip",
+      "sha256": "2ed4f811cd56d3e11b5eb31b89848c948f554032c8b4ee754df1a1f42d7cbf00",
+      "payload_sha256": "b7dce7faf0638f084fe45cfad219ae44c97713365e2e2b3b26f2d87a1b9e63e4",
+      "run": "43626835665",
+      "kind": "stock",
+      "period": "2020-22"
+    },
+    {
+      "name": "TW-V13-FinMindFree-2020-22-batch-43649645386.zip",
+      "sha256": "5c5a907b848c8666d8bdd64c16207e6f7f58992b653d219c39600d218d8f7a61",
+      "payload_sha256": "1ab995be9c5ca923081d690d57704a76f4637e4db07545b38596e3dabd4fe45f",
+      "run": "43649645386",
+      "kind": "stock",
+      "period": "2020-22"
+    },
+    {
+      "name": "TW-V13-FinMindFree-2020-22-batch-43670657682.zip",
+      "sha256": "e9ba444ac7805e878496817d4f01b1c7c0efcc76f2696405e5369c60a6beeea3",
+      "payload_sha256": "1a98a4a0878c432b1c96c98c675b62f535e563f24faf109190ae721c6d43bb36",
+      "run": "43670657682",
+      "kind": "stock",
+      "period": "2020-22"
+    },
+    {
+      "name": "finmind-free-year1-raw-43440452615.zip",
+      "sha256": "c051c9e47db2141777ff0dc5ad23dd9d88c93df3ecf511ddb6718be925c6534b",
+      "payload_sha256": "0bccbc86c4bca1e10172f2a9b46b79b83bdf33e500c36368f2c7c3e7c262fbc3",
+      "run": "43440452615",
+      "kind": "stock",
+      "period": "2023-26"
+    },
+    {
+      "name": "finmind-free-year1-raw-43505931675.zip",
+      "sha256": "bd0e84333193746bbacfae9999f0d705d84100b150b8ffc30c1a8ea78f187c14",
+      "payload_sha256": "b1b1c6d23676d1c192e3a838865e078179d23639c5721491abc88d1ef881ce8a",
+      "run": "43505931675",
+      "kind": "stock",
+      "period": "2023-26"
+    },
+    {
+      "name": "finmind-free-year1-raw-43531436348.zip",
+      "sha256": "7d3079b6addb6d3fb4b7503ad4f33d049cfe64d40f2c2235bda89c71e0e9eb29",
+      "payload_sha256": "1a7a7fd3fe5ff9eceb54592fb4863d297ad46ea7c508f73705c607149e47ac2e",
+      "run": "43531436348",
+      "kind": "stock",
+      "period": "2023-26"
+    },
+    {
+      "name": "finmind-free-year1-raw-43541429834.zip",
+      "sha256": "3a95c26099bb3ca328a48e1b443c58f0b62e0f0e9a8d4ea8f29ae6f36d90b170",
+      "payload_sha256": "658551ae8dd916a23c74a15e31a5289ec1dd1690eb73270b803c38130f393776",
+      "run": "43541429834",
+      "kind": "stock",
+      "period": "2023-26"
+    },
+    {
+      "name": "finmind-free-year1-raw-43552416647.zip",
+      "sha256": "efb1d2c796491dc9ed3e7189a8a591a136377eb372bd95201506100cfaf3b7c4",
+      "payload_sha256": "5d89eca6162afc3ae83591ce68593b3530133a85c6963d09ecbecad15d2c4cc8",
+      "run": "43552416647",
+      "kind": "stock",
+      "period": "2023-26"
+    }
+  ],
+  "calendar": {
+    "name": "TW-P0-FinMind-Free-6source-5valid-20261113-run43430445865.zip",
+    "sha256": "7bb132dcf98d67f984b738304d2c3734c84e4eb4a68fa4fafa7e43989409e335",
+    "payload_sha256": "5f73bd60ad4546770b85277698d61489efea831c908b233f34e80381d3dec35f",
+    "member_sha256": "80002d306cba5b7d75c2a5c292a0906b5505e461e81480c1452e44d4ea8b9c8e",
+    "dates_sha256": "592d82eddeac9b06531084800932518afd4105f8701aec54dc26d1b4ba6af9ef"
+  }
+}

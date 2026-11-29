@@ -1,0 +1,73 @@
+name: V1.3 TAIEX daily recovery and full-period data QA
+on:
+  workflow_dispatch:
+  pull_request:
+    paths:
+      - 'research_market_daily/**'
+      - '.github/workflows/v13_market_daily_recovery.yml'
+  push:
+    branches: [main]
+    paths:
+      - 'research_market_daily/**'
+      - '.github/workflows/v13_market_daily_recovery.yml'
+
+permissions:
+  contents: read
+  actions: read
+
+jobs:
+  offline-ci:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - run: python -m pip install -q pytest 'pandas>=2,<3'
+      - name: Replay synthetic and existing offline regression suites
+        run: python -m pytest -q research_market_daily/test_recovery.py tests/test_research_*.py
+
+  recover:
+    needs: offline-ci
+    if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main' && github.event.repository.private
+    runs-on: ubuntu-latest
+    timeout-minutes: 110
+    concurrency:
+      group: v13-market-daily-drive-checkpoint
+      cancel-in-progress: false
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - run: python -m pip install -q google-api-python-client google-auth-httplib2 google-auth-oauthlib
+      - name: Optional calendar seed if the durable archive is unavailable
+        uses: actions/cache/restore@v4
+        with:
+          path: |
+            prior_finmind_info.zip
+            prior_finmind_other.zip
+            predecessor_2020_22.zip
+          key: v13-private-seeds-2017-19-2020-22-80002d306cba-v1
+      - name: Restore, validate and back up each batch until the evidence is exhausted
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+          FINMIND_API_TOKEN: ${{ secrets.FINMIND_API_TOKEN }}
+          TW_VOLUME_GDRIVE_CLIENT_ID: ${{ secrets.TW_VOLUME_GDRIVE_CLIENT_ID }}
+          TW_VOLUME_GDRIVE_CLIENT_SECRET: ${{ secrets.TW_VOLUME_GDRIVE_CLIENT_SECRET }}
+          TW_VOLUME_GDRIVE_REFRESH_TOKEN: ${{ secrets.TW_VOLUME_GDRIVE_REFRESH_TOKEN }}
+          TW_VOLUME_GDRIVE_FOLDER_ID: ${{ vars.TW_VOLUME_GDRIVE_FOLDER_ID }}
+        run: python -m research_market_daily.run --calendar-cache prior_finmind_other.zip --output private-market-qa
+      - name: Publish data-quality counts to the run summary
+        if: always()
+        run: |
+          if test -f private-market-qa/quality.json; then
+            jq '{period,last_session,expected_sessions,market_originals_verified,candidate_ohlc_days,official_joint_days,market_accepted,stock_windows,full_period_gate,approval_required_before_strategy}' private-market-qa/quality.json >> "$GITHUB_STEP_SUMMARY"
+          fi
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: v13-market-daily-qa-${{ github.run_id }}-${{ github.run_attempt }}
+          path: private-market-qa/
+          if-no-files-found: ignore
+          retention-days: 14
