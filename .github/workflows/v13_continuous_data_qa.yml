@@ -7,11 +7,6 @@ on:
     paths:
       - '.github/workflows/v13_continuous_data_qa.yml'
       - 'research_market_daily/*continuous*'
-  pull_request_target:
-    types: [opened]
-    branches: [main]
-    paths:
-      - 'research_market_daily/v13_qa_activation.md'
   push:
     branches: [main]
     paths:
@@ -37,11 +32,41 @@ jobs:
         with:
           python-version: '3.11'
       - run: python -m pip install pytest
-      - run: python -m pytest -q research_market_daily/test_continuous_stock_qa.py research_market_daily/test_official_evidence.py
+      - run: python -m pytest -q research_market_daily/test_continuous_stock_qa.py research_market_daily/test_continuous_inputs.py research_market_daily/test_official_evidence.py
+
+  plan:
+    if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main' && github.event.repository.private
+    needs: offline
+    timeout-minutes: 6
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      issues: write
+    outputs:
+      tracks: ${{ steps.plan.outputs.tracks }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - run: python -m pip install -q google-api-python-client
+      - id: plan
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TW_VOLUME_GDRIVE_CLIENT_ID: ${{ secrets.TW_VOLUME_GDRIVE_CLIENT_ID }}
+          TW_VOLUME_GDRIVE_CLIENT_SECRET: ${{ secrets.TW_VOLUME_GDRIVE_CLIENT_SECRET }}
+          TW_VOLUME_GDRIVE_REFRESH_TOKEN: ${{ secrets.TW_VOLUME_GDRIVE_REFRESH_TOKEN }}
+          TW_VOLUME_GDRIVE_FOLDER_ID: ${{ vars.TW_VOLUME_GDRIVE_FOLDER_ID }}
+        run: |
+          python -m research_market_daily.continuous_stock_qa --plan --output lanes.json
+          echo "tracks=$(cat lanes.json)" >> "$GITHUB_OUTPUT"
+          echo "待執行路徑 $(cat lanes.json)" >> "$GITHUB_STEP_SUMMARY"
 
   verify:
-    if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main' && github.event.repository.private && (github.event_name != 'pull_request_target' || (github.event.pull_request.head.repo.full_name == github.repository && github.head_ref == 'research/v13-qa-activation'))
-    needs: offline
+    if: needs.plan.outputs.tracks != '[]'
+    needs: [offline, plan]
     runs-on: ubuntu-latest
     timeout-minutes: 15
     permissions:
@@ -50,7 +75,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        track: [pit, corporate_actions, price_quality, market_ohlc]
+        track: ${{ fromJSON(needs.plan.outputs.tracks || '[]') }}
     steps:
       - uses: actions/checkout@v4
         with:
@@ -79,8 +104,8 @@ jobs:
           retention-days: 14
 
   report:
-    if: always() && github.event_name != 'pull_request' && github.ref == 'refs/heads/main' && github.event.repository.private && needs.offline.result == 'success' && (github.event_name != 'pull_request_target' || (github.event.pull_request.head.repo.full_name == github.repository && github.head_ref == 'research/v13-qa-activation'))
-    needs: [offline, verify]
+    if: always() && github.event_name != 'pull_request' && github.ref == 'refs/heads/main' && github.event.repository.private && needs.offline.result == 'success' && needs.plan.result == 'success' && needs.plan.outputs.tracks != '[]'
+    needs: [offline, plan, verify]
     runs-on: ubuntu-latest
     timeout-minutes: 5
     permissions:
@@ -98,4 +123,5 @@ jobs:
       - name: 更新研究分支並接續有輸入的批次
         env:
           GH_TOKEN: ${{ github.token }}
+          PLANNED_TRACKS: ${{ needs.plan.outputs.tracks }}
         run: python -m research_market_daily.publish_continuous_qa qa
