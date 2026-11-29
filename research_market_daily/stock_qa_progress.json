@@ -88,10 +88,10 @@
     }
   },
   "continuous_actions": {
-    "run_id": "46271809256",
+    "run_id": "46319889881",
     "attempt": "1",
-    "updated_at": "2026-11-29T14:16:30.422695+00:00",
-    "url": "https://github.com/jaychung0517/Line-Bot/actions/runs/46271809256",
+    "updated_at": "2026-11-29T22:50:54.940819+00:00",
+    "url": "https://github.com/jaychung0517/Line-Bot/actions/runs/46319889881",
     "tracks": {
       "pit": {
         "approved_baseline": {
@@ -109,10 +109,11 @@
         "new_evidence": 0,
         "revision": 2,
         "run": "46271809256-1",
-        "status": "WAITING_FOR_REFRESH",
+        "status": "NO_READY_INPUT",
         "stopped_paths": [],
         "track": "pit",
-        "zero_duplicate_check": true
+        "zero_duplicate_check": true,
+        "last_status": "WAITING_FOR_REFRESH"
       },
       "corporate_actions": {
         "approved_baseline": {
@@ -129,10 +130,11 @@
         "new_evidence": 0,
         "revision": 1,
         "run": "46271809256-1",
-        "status": "WAITING_FOR_REFRESH",
+        "status": "NO_READY_INPUT",
         "stopped_paths": [],
         "track": "corporate_actions",
-        "zero_duplicate_check": true
+        "zero_duplicate_check": true,
+        "last_status": "WAITING_FOR_REFRESH"
       },
       "price_quality": {
         "approved_baseline": {
@@ -141,17 +143,280 @@
           "row_review": 164892,
           "sessions": 13636
         },
-        "backlog": 0,
-        "batches": [],
+        "backlog": 24,
+        "batches": [
+          {
+            "at": "2026-11-29T22:49:57.275597+00:00",
+            "backup": "TW-V13-QA2-price_quality-000002-46319889881-1.zip",
+            "id": "46319889881-1-price_quality-1",
+            "license_reference": "11677",
+            "new_accepted": 0,
+            "new_evidence": 0,
+            "observed": 0,
+            "raw_reused": false,
+            "run": "46319889881-1",
+            "source": "https://www.twse.com.tw/exchangeReport/TWTAWU?response=open_data",
+            "source_sha256": "1bdd6daf1607f4485c8c021915b42ad0addc9ed4e39decbc5ee2c68c271a10f8"
+          },
+          {
+            "archive": "TW-V13-FinMindFree-2016-STOCK-batch-45910643519.zip",
+            "at": "2026-11-29T22:50:08.243512+00:00",
+            "backup": "TW-V13-QA2-price_quality-000003-46319889881-1.zip",
+            "calendar_consistency_passed": 2072,
+            "classification_sha256": "a73093eb147ae692d8c2a5e5ada8157bb25ffbd42d763f58c95976083d4bf4a3",
+            "financial_truth_accepted": 0,
+            "id": "46319889881-1-price_quality-2",
+            "license_reference": "original-research-archive",
+            "new_accepted": 0,
+            "new_classified": 2072,
+            "new_evidence": 0,
+            "observed": 0,
+            "original_sha256": "5869f4cd3db8d25a7626c624e7ca869e7de986e038ce340587f591a43d23abe4",
+            "raw_reused": false,
+            "reason_counts": {
+              "positive_activity_ohlc_order_invalid": 886,
+              "positive_activity_zero_price": 260,
+              "zero_activity_all_zero_prices": 651,
+              "zero_activity_mixed_or_malformed_prices": 275
+            },
+            "responses": 375,
+            "rows": 83348,
+            "run": "46319889881-1",
+            "source": "TW-V13-FinMindFree-2016-STOCK-batch-45910643519.zip",
+            "source_sha256": "5869f4cd3db8d25a7626c624e7ca869e7de986e038ce340587f591a43d23abe4"
+          },
+          {
+            "archive": "TW-V13-FinMindFree-2016-STOCK-batch-45945841909.zip",
+            "at": "2026-11-29T22:50:14.077156+00:00",
+            "backup": "TW-V13-QA2-price_quality-000004-46319889881-1.zip",
+            "calendar_consistency_passed": 1838,
+            "classification_sha256": "e113b0987482ae9e3ce9fadf052ad8db3dd312a39582f5ddeb3b18cfc4ae1cd8",
+            "financial_truth_accepted": 0,
+            "id": "46319889881-1-price_quality-3",
+            "license_reference": "original-research-archive",
+            "new_accepted": 0,
+            "new_classified": 1838,
+            "new_evidence": 0,
+            "observed": 0,
+            "original_sha256": "41671e7f2204adba88d723570d756a4c8499057ce946c4415626eb0afa163851",
+            "raw_reused": false,
+            "reason_counts": {
+              "positive_activity_ohlc_order_invalid": 686,
+              "positive_activity_zero_price": 219,
+              "zero_activity_all_zero_prices": 553,
+              "zero_activity_mixed_or_malformed_prices": 380
+            },
+            "responses": 375,
+            "rows": 78793,
+            "run": "46319889881-1",
+            "source": "TW-V13-FinMindFree-2016-STOCK-batch-45945841909.zip",
+            "source_sha256": "41671e7f2204adba88d723570d756a4c8499057ce946c4415626eb0afa163851"
+          },
+          {
+            "archive": "TW-V13-FinMindFree-2016-STOCK-batch-46026800955.zip",
+            "at": "2026-11-29T22:50:20.421887+00:00",
+            "backup": "TW-V13-QA2-price_quality-000005-46319889881-1.zip",
+            "calendar_consistency_passed": 4959,
+            "classification_sha256": "92e3f3b98c90cc59d87a1af446b7d57b1d1482c63c932df0b81cca82fadfee6f",
+            "financial_truth_accepted": 0,
+            "id": "46319889881-1-price_quality-4",
+            "license_reference": "original-research-archive",
+            "new_accepted": 0,
+            "new_classified": 4959,
+            "new_evidence": 0,
+            "observed": 0,
+            "original_sha256": "fbd64ec5849367e92f87e18c29b68cd754c4a0563681aa6207bc26585fbfc98f",
+            "raw_reused": false,
+            "reason_counts": {
+              "positive_activity_ohlc_order_invalid": 2486,
+              "positive_activity_zero_price": 284,
+              "zero_activity_all_zero_prices": 1022,
+              "zero_activity_mixed_or_malformed_prices": 1167
+            },
+            "responses": 413,
+            "rows": 88390,
+            "run": "46319889881-1",
+            "source": "TW-V13-FinMindFree-2016-STOCK-batch-46026800955.zip",
+            "source_sha256": "fbd64ec5849367e92f87e18c29b68cd754c4a0563681aa6207bc26585fbfc98f"
+          },
+          {
+            "archive": "TW-V13-FinMindFree-2016-STOCK-batch-46084314616.zip",
+            "at": "2026-11-29T22:50:27.555045+00:00",
+            "backup": "TW-V13-QA2-price_quality-000006-46319889881-1.zip",
+            "calendar_consistency_passed": 5230,
+            "classification_sha256": "4e542c5902691d855dfa89a6818a5692d5a3a07cd9aa3f38bac49e20d2b9c7a4",
+            "financial_truth_accepted": 0,
+            "id": "46319889881-1-price_quality-5",
+            "license_reference": "original-research-archive",
+            "new_accepted": 0,
+            "new_classified": 5230,
+            "new_evidence": 0,
+            "observed": 0,
+            "original_sha256": "463a645335c38695817084d109aaec3abd8e104609ff7144e8ddb27a2230fc69",
+            "raw_reused": false,
+            "reason_counts": {
+              "positive_activity_ohlc_order_invalid": 1681,
+              "positive_activity_zero_price": 640,
+              "zero_activity_all_zero_prices": 1593,
+              "zero_activity_mixed_or_malformed_prices": 1316
+            },
+            "responses": 413,
+            "rows": 93916,
+            "run": "46319889881-1",
+            "source": "TW-V13-FinMindFree-2016-STOCK-batch-46084314616.zip",
+            "source_sha256": "463a645335c38695817084d109aaec3abd8e104609ff7144e8ddb27a2230fc69"
+          },
+          {
+            "archive": "TW-V13-FinMindFree-2016-STOCK-batch-46098523750.zip",
+            "at": "2026-11-29T22:50:31.918440+00:00",
+            "backup": "TW-V13-QA2-price_quality-000007-46319889881-1.zip",
+            "calendar_consistency_passed": 5416,
+            "classification_sha256": "08b61b18ffd3341ef76d47f0c35e38864ed4e1b675dbd2c1c6f44140f506e974",
+            "financial_truth_accepted": 0,
+            "id": "46319889881-1-price_quality-6",
+            "license_reference": "original-research-archive",
+            "new_accepted": 0,
+            "new_classified": 5416,
+            "new_evidence": 0,
+            "observed": 0,
+            "original_sha256": "cfd588932822f0b6557077cdaa64358e58da7774ba012c17e187f882851b6226",
+            "raw_reused": false,
+            "reason_counts": {
+              "positive_activity_ohlc_order_invalid": 3977,
+              "positive_activity_zero_price": 81,
+              "zero_activity_all_zero_prices": 234,
+              "zero_activity_mixed_or_malformed_prices": 1124
+            },
+            "responses": 413,
+            "rows": 30374,
+            "run": "46319889881-1",
+            "source": "TW-V13-FinMindFree-2016-STOCK-batch-46098523750.zip",
+            "source_sha256": "cfd588932822f0b6557077cdaa64358e58da7774ba012c17e187f882851b6226"
+          },
+          {
+            "archive": "TW-V13-FinMindFree-2016-STOCK-batch-46109389369.zip",
+            "at": "2026-11-29T22:50:36.246233+00:00",
+            "backup": "TW-V13-QA2-price_quality-000008-46319889881-1.zip",
+            "calendar_consistency_passed": 2981,
+            "classification_sha256": "c17936ff773721e1c38ddd165f08f7e33e93a9e5b5014326274cc158245c1aba",
+            "financial_truth_accepted": 0,
+            "id": "46319889881-1-price_quality-7",
+            "license_reference": "original-research-archive",
+            "new_accepted": 0,
+            "new_classified": 2981,
+            "new_evidence": 0,
+            "observed": 0,
+            "original_sha256": "915cb3713ac0a4ea35d8eb3315d8c76eb48c63ab8cbabfb7e1f9ad5ce8890d98",
+            "raw_reused": false,
+            "reason_counts": {
+              "positive_activity_ohlc_order_invalid": 1119,
+              "positive_activity_zero_price": 364,
+              "zero_activity_all_zero_prices": 801,
+              "zero_activity_mixed_or_malformed_prices": 697
+            },
+            "responses": 187,
+            "rows": 40677,
+            "run": "46319889881-1",
+            "source": "TW-V13-FinMindFree-2016-STOCK-batch-46109389369.zip",
+            "source_sha256": "915cb3713ac0a4ea35d8eb3315d8c76eb48c63ab8cbabfb7e1f9ad5ce8890d98"
+          },
+          {
+            "archive": "TW-V13-FinMindFree-2017-19-batch-44663750736.zip",
+            "at": "2026-11-29T22:50:38.633483+00:00",
+            "backup": "TW-V13-QA2-price_quality-000009-46319889881-1.zip",
+            "calendar_consistency_passed": 66,
+            "classification_sha256": "bd71f60c000c020c87ddde9a2e1438f0419e75c534482cbebee56193245c52e4",
+            "financial_truth_accepted": 0,
+            "id": "46319889881-1-price_quality-8",
+            "license_reference": "original-research-archive",
+            "new_accepted": 0,
+            "new_classified": 66,
+            "new_evidence": 0,
+            "observed": 0,
+            "original_sha256": "da7418f28d6c11f9d161443eb2ff7440a8971a0cd3b10807a71dddf8b1a84668",
+            "raw_reused": false,
+            "reason_counts": {
+              "positive_activity_zero_price": 10,
+              "zero_activity_all_zero_prices": 56
+            },
+            "responses": 7,
+            "rows": 5145,
+            "run": "46319889881-1",
+            "source": "TW-V13-FinMindFree-2017-19-batch-44663750736.zip",
+            "source_sha256": "da7418f28d6c11f9d161443eb2ff7440a8971a0cd3b10807a71dddf8b1a84668"
+          },
+          {
+            "archive": "TW-V13-FinMindFree-2017-19-batch-44705596762.zip",
+            "at": "2026-11-29T22:50:40.955158+00:00",
+            "backup": "TW-V13-QA2-price_quality-000010-46319889881-1.zip",
+            "calendar_consistency_passed": 170,
+            "classification_sha256": "b8c3b9e3139cceb554a9105aa2a571da625cf2e67e3559063214567825ec1676",
+            "financial_truth_accepted": 0,
+            "id": "46319889881-1-price_quality-9",
+            "license_reference": "original-research-archive",
+            "new_accepted": 0,
+            "new_classified": 170,
+            "new_evidence": 0,
+            "observed": 0,
+            "original_sha256": "88ed8b491eea8617624c3ae1e639db70e1624981923b6cafb9836685fb8ebd2e",
+            "raw_reused": false,
+            "reason_counts": {
+              "positive_activity_zero_price": 3,
+              "zero_activity_all_zero_prices": 167
+            },
+            "responses": 7,
+            "rows": 2920,
+            "run": "46319889881-1",
+            "source": "TW-V13-FinMindFree-2017-19-batch-44705596762.zip",
+            "source_sha256": "88ed8b491eea8617624c3ae1e639db70e1624981923b6cafb9836685fb8ebd2e"
+          },
+          {
+            "archive": "TW-V13-FinMindFree-2017-19-batch-44783088145.zip",
+            "at": "2026-11-29T22:50:43.326634+00:00",
+            "backup": "TW-V13-QA2-price_quality-000011-46319889881-1.zip",
+            "calendar_consistency_passed": 2,
+            "classification_sha256": "05d5d706351029b49e7b44239cf831855835f7ea6ce0214b5122a33bd5c0a093",
+            "financial_truth_accepted": 0,
+            "id": "46319889881-1-price_quality-10",
+            "license_reference": "original-research-archive",
+            "new_accepted": 0,
+            "new_classified": 2,
+            "new_evidence": 0,
+            "observed": 0,
+            "original_sha256": "a1406ed8dda07754dbcf66a6c1f21ee0816fa7b1146fa0df767be2c115c8347b",
+            "raw_reused": false,
+            "reason_counts": {
+              "zero_activity_all_zero_prices": 2
+            },
+            "responses": 7,
+            "rows": 4396,
+            "run": "46319889881-1",
+            "source": "TW-V13-FinMindFree-2017-19-batch-44783088145.zip",
+            "source_sha256": "a1406ed8dda07754dbcf66a6c1f21ee0816fa7b1146fa0df767be2c115c8347b"
+          }
+        ],
+        "classification": {
+          "batch_count": 33,
+          "batches_completed": 9,
+          "classified": 22734,
+          "new_classified": 22734,
+          "reason_counts": {
+            "positive_activity_ohlc_order_invalid": 10835,
+            "positive_activity_zero_price": 1861,
+            "zero_activity_all_zero_prices": 5079,
+            "zero_activity_mixed_or_malformed_prices": 4959
+          },
+          "remaining": 142158
+        },
         "cumulative_new_accepted": 0,
         "cumulative_new_evidence": 0,
         "errors": [],
         "finmind_requests": 0,
         "new_accepted": 0,
         "new_evidence": 0,
-        "revision": 1,
-        "run": "46271809256-1",
-        "status": "WAITING_FOR_REFRESH",
+        "revision": 11,
+        "run": "46319889881-1",
+        "status": "PROCESSED",
         "stopped_paths": [],
         "track": "price_quality",
         "zero_duplicate_check": true
@@ -172,10 +437,11 @@
         "new_evidence": 0,
         "revision": 0,
         "run": "46271809256-1",
-        "status": "WAITING_INPUT",
+        "status": "NO_READY_INPUT",
         "stopped_paths": [],
         "track": "market_ohlc",
-        "zero_duplicate_check": true
+        "zero_duplicate_check": true,
+        "last_status": "WAITING_INPUT"
       }
     }
   }
