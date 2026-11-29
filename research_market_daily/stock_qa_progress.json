@@ -88,10 +88,10 @@
     }
   },
   "continuous_actions": {
-    "run_id": "46271554797",
+    "run_id": "46271685893",
     "attempt": "1",
-    "updated_at": "2026-11-29T14:13:24.165596+00:00",
-    "url": "https://github.com/jaychung0517/Line-Bot/actions/runs/46271554797",
+    "updated_at": "2026-11-29T14:14:35.487939+00:00",
+    "url": "https://github.com/jaychung0517/Line-Bot/actions/runs/46271685893",
     "tracks": {
       "pit": {
         "approved_baseline": {
@@ -100,41 +100,16 @@
           "priority": 247
         },
         "backlog": 0,
-        "batches": [
-          {
-            "at": "2026-11-29T14:13:03.020152+00:00",
-            "backup": "TW-V13-QA2-pit-000001-46271554797-1.zip",
-            "id": "46271554797-1-pit-1",
-            "license_reference": "11543",
-            "new_accepted": 0,
-            "new_evidence": 0,
-            "observed": 69,
-            "run": "46271554797-1",
-            "source": "https://openapi.twse.com.tw/v1/company/suspendListingCsvAndHtml",
-            "source_sha256": "3b78d79c6f2f16523c9af851357a5c88e78e268b3791bd4ffd4e317b3e6453e8"
-          },
-          {
-            "at": "2026-11-29T14:13:09.362759+00:00",
-            "backup": "TW-V13-QA2-pit-000002-46271554797-1.zip",
-            "id": "46271554797-1-pit-2",
-            "license_reference": "11542",
-            "new_accepted": 0,
-            "new_evidence": 281,
-            "observed": 281,
-            "run": "46271554797-1",
-            "source": "https://openapi.twse.com.tw/v1/company/newlisting",
-            "source_sha256": "4c528e7fbeb738c6b8c6081ba465c11fb3131c9b69c5e95b856a07113efc83f0"
-          }
-        ],
+        "batches": [],
         "cumulative_new_accepted": 0,
         "cumulative_new_evidence": 281,
         "errors": [],
         "finmind_requests": 0,
         "new_accepted": 0,
-        "new_evidence": 281,
+        "new_evidence": 0,
         "revision": 2,
-        "run": "46271554797-1",
-        "status": "PROCESSED",
+        "run": "46271685893-1",
+        "status": "WAITING_FOR_REFRESH",
         "stopped_paths": [],
         "track": "pit",
         "zero_duplicate_check": true
@@ -145,20 +120,7 @@
           "decisions": 1278
         },
         "backlog": 0,
-        "batches": [
-          {
-            "at": "2026-11-29T14:13:05.486586+00:00",
-            "backup": "TW-V13-QA2-corporate_actions-000001-46271554797-1.zip",
-            "id": "46271554797-1-corporate_actions-1",
-            "license_reference": "89748",
-            "new_accepted": 0,
-            "new_evidence": 0,
-            "observed": 0,
-            "run": "46271554797-1",
-            "source": "https://openapi.twse.com.tw/v1/exchangeReport/TWT48U_ALL",
-            "source_sha256": "4d99436ca5b4bb592b3198dbb2a843772b44d1c0328da77ad4bf30385662b725"
-          }
-        ],
+        "batches": [],
         "cumulative_new_accepted": 0,
         "cumulative_new_evidence": 0,
         "errors": [],
@@ -166,8 +128,8 @@
         "new_accepted": 0,
         "new_evidence": 0,
         "revision": 1,
-        "run": "46271554797-1",
-        "status": "PROCESSED",
+        "run": "46271685893-1",
+        "status": "WAITING_FOR_REFRESH",
         "stopped_paths": [],
         "track": "corporate_actions",
         "zero_duplicate_check": true
@@ -180,43 +142,16 @@
           "sessions": 13636
         },
         "backlog": 0,
-        "batches": [
-          {
-            "at": "2026-11-29T14:13:05.877408+00:00",
-            "backup": "TW-V13-QA2-price_quality-000001-46271554797-1.zip",
-            "id": "46271554797-1-price_quality-2",
-            "license_reference": "48665",
-            "new_accepted": 0,
-            "new_evidence": 0,
-            "observed": 0,
-            "run": "46271554797-1",
-            "source": "https://www.tpex.org.tw/web/stock/aftertrading/spendi/sprc_result.php?l=zh-tw&o=data",
-            "source_sha256": "a6d3ce4b347ac384c382f84937c5fb1cb1207b979a7a48d9fe79caf7f7a43634"
-          }
-        ],
+        "batches": [],
         "cumulative_new_accepted": 0,
         "cumulative_new_evidence": 0,
-        "errors": [
-          {
-            "at": "2026-11-29T14:13:01.992943+00:00",
-            "count": 1,
-            "error": "'Missing official fields: SuspensionDate, SuspendDate, 暫停交易日期'",
-            "id": "46271554797-1-price_quality-1",
-            "needs_attention": false,
-            "next": "保留錯誤，確認官方欄位、SHA 或網路狀態後再處理。",
-            "previous": [],
-            "root": "schema_or_integrity",
-            "source": "twse_halt",
-            "stop": false,
-            "track": "price_quality"
-          }
-        ],
+        "errors": [],
         "finmind_requests": 0,
         "new_accepted": 0,
         "new_evidence": 0,
         "revision": 1,
-        "run": "46271554797-1",
-        "status": "PROCESSED_WITH_ERRORS",
+        "run": "46271685893-1",
+        "status": "WAITING_FOR_REFRESH",
         "stopped_paths": [],
         "track": "price_quality",
         "zero_duplicate_check": true
@@ -236,7 +171,7 @@
         "new_accepted": 0,
         "new_evidence": 0,
         "revision": 0,
-        "run": "46271554797-1",
+        "run": "46271685893-1",
         "status": "WAITING_INPUT",
         "stopped_paths": [],
         "track": "market_ohlc",
