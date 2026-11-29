@@ -1,0 +1,96 @@
+name: V1.3 四路資料驗收
+on:
+  workflow_dispatch:
+  schedule:
+    - cron: '41 */4 * * *'
+  pull_request:
+    paths:
+      - '.github/workflows/v13_continuous_data_qa.yml'
+      - 'research_market_daily/*continuous*'
+  push:
+    branches: [main]
+    paths:
+      - '.github/workflows/v13_continuous_data_qa.yml'
+      - 'research_market_daily/*continuous*'
+
+permissions:
+  contents: read
+
+concurrency:
+  group: v13-continuous-data-qa-${{ github.event_name == 'pull_request' && github.ref || 'data' }}
+  cancel-in-progress: false
+
+jobs:
+  offline:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - run: python -m pip install pytest
+      - run: python -m pytest -q research_market_daily/test_continuous_stock_qa.py research_market_daily/test_official_evidence.py
+
+  verify:
+    if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main' && github.event.repository.private
+    needs: offline
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: read
+      issues: write
+    strategy:
+      fail-fast: false
+      matrix:
+        track: [pit, corporate_actions, price_quality, market_ohlc]
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - run: python -m pip install google-api-python-client google-auth-httplib2 google-auth-oauthlib
+      - name: 執行獨立驗收批次及 Drive 讀回
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TRACK: ${{ matrix.track }}
+          TW_VOLUME_GDRIVE_CLIENT_ID: ${{ secrets.TW_VOLUME_GDRIVE_CLIENT_ID }}
+          TW_VOLUME_GDRIVE_CLIENT_SECRET: ${{ secrets.TW_VOLUME_GDRIVE_CLIENT_SECRET }}
+          TW_VOLUME_GDRIVE_REFRESH_TOKEN: ${{ secrets.TW_VOLUME_GDRIVE_REFRESH_TOKEN }}
+          TW_VOLUME_GDRIVE_FOLDER_ID: ${{ vars.TW_VOLUME_GDRIVE_FOLDER_ID }}
+        run: |
+          python -m research_market_daily.continuous_stock_qa --track "$TRACK" --output "qa/$TRACK.json"
+          cat "qa/$TRACK.json" >> "$GITHUB_STEP_SUMMARY"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: v13-qa-${{ matrix.track }}
+          path: qa/
+          if-no-files-found: warn
+          retention-days: 14
+
+  report:
+    if: always() && github.event_name != 'pull_request' && github.ref == 'refs/heads/main' && github.event.repository.private && needs.offline.result == 'success'
+    needs: [offline, verify]
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: write
+      actions: write
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: v13-qa-*
+          merge-multiple: true
+          path: qa
+      - name: 更新研究分支並接續有輸入的批次
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: python -m research_market_daily.publish_continuous_qa qa
