@@ -154,7 +154,7 @@ def pick(row, *keys):
 
 
 def day(value):
-    if value in ("","-","--","－","0"):
+    if not value or re.fullmatch(r"[0－-]+",value):
         return ""
     if re.fullmatch(r"\d{2,4}[./-]\d{1,2}[./-]\d{1,2}",value):
         y,m,d = map(int,re.split(r"[./-]",value))
@@ -297,6 +297,7 @@ def process(track, seed, store, journal, run, limit, get=official_get, feeds=Non
     old = journal.read()
     output = {"track":track,"run":run,"status":"WAITING_INPUT","new_evidence":0,"new_accepted":0,
               "approved_baseline":seed["baseline"][track],"batches":[],"errors":[],"finmind_requests":0}
+    state.setdefault("source_digests",{})
     known_before = set(state["known"])
     baseline = set(seed["seen"][track])
     if track == "market_ohlc":
@@ -310,6 +311,8 @@ def process(track, seed, store, journal, run, limit, get=official_get, feeds=Non
     for source, target, license_ref in tasks:
         key = source
         if stopped(old,track,key):
+            continue
+        if key == "twse_ex_dividend_preview" and state["sources"].get(key) and not state["known"]:
             continue
         past = state["sources"].get(key)
         relevant = [r for r in old if (r["track"],r["source"]) == (track,key)]
@@ -332,16 +335,19 @@ def process(track, seed, store, journal, run, limit, get=official_get, feeds=Non
         except (OSError, ValueError, KeyError, TypeError, StopIteration) as exc:
             output["errors"].append(note_failure(journal,old,track,key,attempt,exc))
             continue
-        added = {k:{**v,"source":url,"sha256":digest(raw)} for k,v in found.items()
+        source_sha = digest(raw)
+        added = {k:{**v,"source":url,"sha256":source_sha} for k,v in found.items()
                  if k not in state["known"] and k not in baseline}
         state["known"].update(added)
         state["sources"][key] = now()
+        previous_sha = state["source_digests"].get(key)
+        state["source_digests"][key] = source_sha
         if track == "market_ohlc":
-            state["inputs"][target] = digest(raw)
+            state["inputs"][target] = source_sha
         receipt = {"at":now(),"id":attempt,"run":run,"source":url,"license_reference":license_ref,
-                   "source_sha256":digest(raw),"observed":len(found),"new_evidence":len(added),
+                   "source_sha256":source_sha,"raw_reused":previous_sha == source_sha,"observed":len(found),"new_evidence":len(added),
                    "new_accepted":sum(v["status"].startswith("verified_") for v in added.values())}
-        receipt["backup"] = persist(store,state,run,receipt,raw)
+        receipt["backup"] = persist(store,state,run,receipt,None if previous_sha == source_sha else raw)
         output["batches"].append(receipt)
         output["new_evidence"] += receipt["new_evidence"]
         output["new_accepted"] += receipt["new_accepted"]
