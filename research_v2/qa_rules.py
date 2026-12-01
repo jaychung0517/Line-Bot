@@ -45,7 +45,7 @@ def off_tick(p: np.ndarray) -> np.ndarray:
     return (p > 0) & (np.abs(q * t - p) > 1e-6)
 
 
-def flag_rows(df: pd.DataFrame, calendar: list[str] | None) -> pd.DataFrame:
+def flag_rows(df: pd.DataFrame, calendar: list[str] | None, actions: pd.DataFrame | None = None) -> pd.DataFrame:
     df = df.sort_values(["code", "date"]).reset_index(drop=True)
     o, h, l, c, v = (df[k].to_numpy() for k in ("open", "high", "low", "close", "volume"))
     f = pd.DataFrame(index=df.index)
@@ -58,6 +58,15 @@ def flag_rows(df: pd.DataFrame, calendar: list[str] | None) -> pd.DataFrame:
     pc = df["close"].shift().where(same)
     valid = same & (pc > 0) & pos
     f["F_LIMIT"] = valid & (((df["close"] / pc - 1).abs() > LIMIT) | ((df["open"] / pc - 1).abs() > LIMIT))
+    df["limit_explained"] = False
+    if actions is not None and len(actions):
+        # 官方公司行動事件日：以參考價取代前收盤重算漲跌幅；仍在限制內即視為已解釋
+        a = actions.groupby(["code", "date"], as_index=False)["factor"].prod()
+        m = df[["code", "date"]].merge(a, on=["code", "date"], how="left")["factor"].to_numpy()
+        ref = pc * m
+        ok = ~np.isnan(m) & ((df["close"] / ref - 1).abs() <= LIMIT) & ((df["open"] / ref - 1).abs() <= LIMIT)
+        df["limit_explained"] = (f["F_LIMIT"] & ok).to_numpy()
+        f["F_LIMIT"] = f["F_LIMIT"] & ~ok
     if calendar:
         idx = {d: i for i, d in enumerate(calendar)}
         ci = df["date"].map(idx)
@@ -102,6 +111,7 @@ def events(df: pd.DataFrame) -> pd.DataFrame:
 
 def summarize(df, ev):
     rep = {"rows": int(len(df)), "codes": int(df["code"].nunique()),
+           "limit_explained_by_official_actions": int(df["limit_explained"].sum()),
            "off_calendar_rows": int(df["off_calendar"].sum()), "row_flags": {}, "events": {}}
     for k in FLAGS:
         rep["row_flags"][k] = {"rows": int(df[k].sum()), "codes": int(df.loc[df[k], "code"].nunique())}
@@ -118,7 +128,8 @@ def summarize(df, ev):
 
 
 def markdown(rep):
-    L = [f"# V2 資料驗收報告", "", f"- 普通股列數 {rep['rows']:,}，代碼 {rep['codes']:,}；不在市場交易日的列 {rep['off_calendar_rows']:,}", "",
+    L = [f"# V2 資料驗收報告", "", f"- 普通股列數 {rep['rows']:,}，代碼 {rep['codes']:,}；不在市場交易日的列 {rep['off_calendar_rows']:,}",
+         f"- 漲跌幅超限但可由官方除權息／減資／面額變更參考價解釋（不排除，回測以調整係數還原）：{rep['limit_explained_by_official_actions']:,} 列", "",
          "## 列層級旗標", "", "| 旗標 | 列數 | 股票數 |", "|---|---:|---:|"]
     for k, v in rep["row_flags"].items():
         L.append(f"| {k} | {v['rows']:,} | {v['codes']:,} |")
@@ -138,6 +149,7 @@ def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--data", required=True, help="build_dataset 輸出目錄")
     ap.add_argument("--out", required=True)
+    ap.add_argument("--actions", help="corporate_actions.parquet（可選）")
     a = ap.parse_args()
     data, out = Path(a.data), Path(a.out)
     out.mkdir(parents=True, exist_ok=True)
@@ -147,11 +159,12 @@ def main():
     taiex = data / "supplementary" / "finmind_TaiwanStockPrice_TAIEX.json"
     if taiex.is_file():
         cal = sorted({r["date"] for r in json.loads(taiex.read_bytes())["data"]})
-    df = flag_rows(df, cal)
+    actions = pd.read_parquet(a.actions) if a.actions else None
+    df = flag_rows(df, cal, actions)
     ev = events(df)
     rep = summarize(df, ev)
     rep["calendar_source"] = "FinMind TAIEX" if cal else "none (F_GAP 未計)"
-    df[["code", "date", *FLAGS, "off_calendar"]].to_parquet(out / "row_flags.parquet", index=False)
+    df[["code", "date", *FLAGS, "off_calendar", "limit_explained"]].to_parquet(out / "row_flags.parquet", index=False)
     ev.to_parquet(out / "events.parquet", index=False)
     (out / "qa_report.json").write_text(json.dumps(rep, ensure_ascii=False, indent=1))
     (out / "qa_report.md").write_text(markdown(rep))
