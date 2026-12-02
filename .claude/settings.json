@@ -1,0 +1,8 @@
+{
+  "permissions": {
+    "allow": [
+      "Bash(gh api -X PUT repos/jaychung0517/Line-Bot/pulls/:*)",
+      "Bash(gh api -X POST repos/jaychung0517/Line-Bot/actions/workflows/:*)"
+    ]
+  }
+}
