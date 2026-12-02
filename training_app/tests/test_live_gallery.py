@@ -13,18 +13,20 @@ import pandas as pd
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 import kline_render  # noqa: E402
-from live_gallery import LiveRenderer, parse_pack  # noqa: E402
+from live_gallery import LiveRenderer, merge_packs, parse_pack  # noqa: E402
+import private_storage_source  # noqa: E402
+from unittest import mock  # noqa: E402
 from logic import case_financials, pools  # noqa: E402
 
 PNG = b"\x89PNG\r\n\x1a\n"
 SERIES_SHA = hashlib.sha256(b"KLINE_LIVE_SERIES|test").hexdigest()
 
 
-def make_pack(n=3, tamper=False, drop_window=False):
+def make_pack(n=3, tamper=False, drop_window=False, start=0, series=SERIES_SHA):
     rng = np.random.default_rng(1)
     cases, frames = [], []
     for k in range(n):
-        cid = f"CH_{10000000 + k}"
+        cid = f"CH_{10000000 + start + k}"
         x = np.arange(-80, 41)
         c = 100 + np.cumsum(rng.normal(0, 1, len(x)))
         c = c - c[80] + 100
@@ -35,7 +37,7 @@ def make_pack(n=3, tamper=False, drop_window=False):
                            "vol_m": np.abs(rng.normal(2, 1, len(x))), "vma5": 2.0, "vma20": 2.0})
         if not (drop_window and k == 0):
             frames.append(df)
-        cases.append({"chart_id": cid, "code": "2330", "T": f"2024-01-0{k + 1}", "case_class": "success",
+        cases.append({"chart_id": cid, "code": "2330", "T": f"2024-01-{(start + k) % 28 + 1:02d}", "case_class": "success",
                       "split": "TRAIN", "entry_n": 100.5, "stop_n": 96.0, "R0_pct": 4.5, "R0_atr": 1.5,
                       "days_to_2R": 6, "reachable_max_R": 2.4, "raw_max_R40": 3.0, "ret_T5": 2.0,
                       "ret_T10": 3.0, "ret_T20": 5.0, "ret_T40": 6.0, "median_net_R_8mode": None,
@@ -45,7 +47,7 @@ def make_pack(n=3, tamper=False, drop_window=False):
     buf = io.BytesIO()
     pd.concat(frames).to_parquet(buf, index=False)
     wb = buf.getvalue()
-    manifest = {"format": "KLINE_LIVE_PACK_V1", "series_sha256": SERIES_SHA, "case_count": n,
+    manifest = {"format": "KLINE_LIVE_PACK_V1", "series_sha256": series, "case_count": n,
                 "cases_sha256": hashlib.sha256(cj).hexdigest(), "windows_sha256": hashlib.sha256(wb).hexdigest()}
     if tamper:
         cj = cj.replace(b"2330", b"2317")
@@ -97,6 +99,34 @@ class LiveGalleryTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class MultiPackTests(unittest.TestCase):
+    def test_year_packs_merge_and_overlap_deduplicated(self):
+        rows, windows = merge_packs([make_pack(3, start=0), make_pack(3, start=2)])
+        self.assertEqual(len(rows), 5)  # CH_..02 appears in both packs, kept once
+        self.assertEqual(len(windows), 5)
+        self.assertEqual(windows["CH_10000002"]["close"].dtype.name, "float32")
+
+    def test_different_series_rejected(self):
+        other = hashlib.sha256(b"other").hexdigest()
+        with self.assertRaises(ValueError):
+            merge_packs([make_pack(2), make_pack(2, start=5, series=other)])
+
+    def test_list_objects_returns_zip_files_only_in_folder(self):
+        resp = mock.Mock(status_code=200)
+        resp.json.return_value = [
+            {"name": "success-reach-2R-v1_2016.zip", "id": "a"},
+            {"name": "live_pack_v1.zip", "id": "b"},
+            {"name": "subfolder", "id": None},
+            {"name": "../evil.zip", "id": "c"},
+        ]
+        with mock.patch("private_storage_source.requests.post", return_value=resp) as post:
+            names = private_storage_source.list_objects(
+                "https://abc.supabase.co", "sb_secret_x", "kline-gallery-private", "live")
+        self.assertEqual(names, ["live/success-reach-2R-v1_2016.zip", "live/live_pack_v1.zip"])
+        self.assertEqual(post.call_args.kwargs["json"]["prefix"], "live")
+        self.assertNotIn("Authorization", post.call_args.kwargs["headers"])  # sb_secret: apikey only
 
 
 class BundledFontTests(unittest.TestCase):

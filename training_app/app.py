@@ -10,7 +10,7 @@ from storage import RecordStore, training_db_error_label
 from rounds import latest_round, start_round, mark_viewed, case_key, pool_fingerprint, STAGE1
 from private_storage_source import BUCKET_NAME, load_private_catalog
 from image_prefetch import PrivateImagePrefetcher
-from live_gallery import MAX_PACK_BYTES, LiveRenderer, parse_pack
+from live_gallery import MAX_PACK_BYTES, LiveRenderer, merge_packs
 from favorites import (
     FAVORITE_TAGS, add_favorite, remove_favorite, save_favorite_features,
     list_favorites, favorite_tag_options, visible_favorites, favorite_tag_counts,
@@ -233,15 +233,27 @@ def private_image_prefetcher():
     return PrivateImagePrefetcher()
 
 
-@st.cache_resource(show_spinner=False, ttl=3600)
-def live_source(path, url, key, bucket, obj):
+@st.cache_resource(show_spinner="載入即時繪圖題庫…")
+def live_source(path, url, key, bucket, obj, prefix):
     # V2 即時繪圖：案例包只含正規化 K 線資料與結果，不含 PNG。
+    # 預設讀取私有 bucket 中 prefix 資料夾內所有 .zip（例如依年份拆檔），合併並去除重複題目。
+    # 不設 ttl：只在 App 重新啟動或按「更新題庫」時重新下載，節省 Supabase 流量。
     if path:
-        blob = Path(path).read_bytes()
+        p = Path(path)
+        files = sorted(p.glob("*.zip")) if p.is_dir() else [p]
+        blobs = (f.read_bytes() for f in files)  # 逐一讀取，避免同時持有全部檔案
     else:
-        from private_storage_source import _bytes
-        blob = _bytes(url, key, bucket, obj, MAX_PACK_BYTES)
-    rows, windows = parse_pack(blob)
+        from private_storage_source import _bytes, list_objects
+        names = [obj] if obj else []
+        if not names:
+            try:
+                names = [n for n in list_objects(url, key, bucket, prefix) if n.endswith(".zip")]
+            except Exception:
+                names = []
+        if not names:
+            names = [f"{prefix}/live_pack_v1.zip"]
+        blobs = (_bytes(url, key, bucket, n, MAX_PACK_BYTES) for n in names)  # 逐一下載解析，降低記憶體峰值
+    rows, windows = merge_packs(blobs)
     return rows, LiveRenderer(windows)
 
 
@@ -346,7 +358,8 @@ if str(secret("TRAINER_GALLERY_SOURCE", "")).lower().strip() == "live":
     try:
         rows, live_renderer = live_source(
             str(secret("TRAINER_LIVE_PACK_PATH", "")).strip(), storage_url, storage_key,
-            storage_bucket, str(secret("TRAINER_LIVE_PACK_OBJECT", "live/live_pack_v1.zip")).strip())
+            storage_bucket, str(secret("TRAINER_LIVE_PACK_OBJECT", "")).strip(),
+            str(secret("TRAINER_LIVE_PACK_PREFIX", "live")).strip())
         live_active = True
         source_name = "即時繪圖題庫（V2）"
     except Exception as exc:
