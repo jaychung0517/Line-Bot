@@ -50,3 +50,12 @@ def test_validate_reads_frozen_selection_only(tmp_path):
     assert any("ratio_bucket=5+" in s["combo"] and "mkt_regime_tm1=bull" in s["combo"] for s in sel)
     val = run_stage(ev, net, "validate", tmp_path, factors=FACT, patterns=["low_base"])
     assert set(zip(val["combo"], val["exit_id"])) <= {(s["combo"], s["exit_id"]) for s in sel}
+
+
+def test_report_renders(tmp_path):
+    from research_v2.mainline.study_a import report
+    ev, net = synth()
+    run_stage(ev, net, "train", tmp_path, factors=FACT, patterns=["low_base"], null_reps=50)
+    run_stage(ev, net, "validate", tmp_path, factors=FACT, patterns=["low_base"])
+    txt = report(ev, net, tmp_path, factors=FACT, patterns=["low_base"])
+    assert "驗證期 2023–2024" in txt and "前 10 名完整指標" in txt

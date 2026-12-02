@@ -182,16 +182,117 @@ def run_stage(ev, net, stage, out: Path, factors=FACTORS, patterns=PATTERNS, nul
     return res
 
 
+REP_EXITS = ["H5", "H20", "EMA10X", "TS3_EMA10X", "SL7_TPNONE", "SL10_TP20", "E1_EMA5", "RT2"]
+
+
+def _f(x, d=2):
+    return "—" if x is None or (isinstance(x, float) and not np.isfinite(x)) else f"{x:.{d}f}"
+
+
+def combo_mask(ev, combo, factors=FACTORS, patterns=PATTERNS):
+    F = {name: dict(lv) for name, lv in _levels(ev, factors, patterns)}
+    m = np.ones(len(ev), bool)
+    for part in combo.split(" & "):
+        name, lvl = part.split("=", 1)
+        m &= F.get(name, {}).get(lvl, np.zeros(len(ev), bool))
+    return m
+
+
+def report(ev, net, out: Path, factors=FACTORS, patterns=PATTERNS) -> str:
+    """方案 A 繁中報告（訓練＋驗證；保留期結果存在時一併列出）。"""
+    from research_v2.mainline.metrics import summarize
+    out = Path(out)
+    tr = pd.read_parquet(out / "combos_train.parquet")
+    L = ["# 主線 V2｜方案 A 規則組合研究報告", "",
+         "> 逐筆淨報酬 %（主成本：手續費 0.1425%×2.8 折、證交稅 0.3%）；T+1 開盤進場；最長 40 交易日。"
+         "母體為流動性、乾淨、暖機 252 根、20 日內首次、非右設限、可進場的爆量紅 K 事件。R 不參與任何彙總。", ""]
+    n_tr, n_va = int(_period_mask(ev, "train").sum()), int(_period_mask(ev, "validate").sum())
+    tested = int(len(tr[tr["k"] >= 2]))
+    L += ["## 1. 樣本與測試規模", "",
+          f"- 訓練期 2016–2022 事件 {n_tr:,}；驗證期 2023–2024 事件 {n_va:,}；保留期 2025–2026 尚未開啟。",
+          f"- 2～4 因子組合 × 36 種出場，共測試 **{tested:,}** 個（組合, 出場）。隨機基準採第 99 百分位，"
+          f"純運氣下仍預期約 {tested // 100:,} 個會「贏過隨機」，因此驗證期才是真正的篩選。", ""]
+    for st in ("train", "validate", "holdout"):
+        f = out / f"baseline_{st}.parquet"
+        if not f.exists():
+            continue
+        b = pd.read_parquet(f)
+        L += [f"## 2{'abc'['train validate holdout'.split().index(st)]}. 基準：全部事件（{st}）", "",
+              "| 出場 | 筆數 | 平均 % | 刪前5%後 % | 正報酬年比例 | 最差年 % |", "|---|---:|---:|---:|---:|---:|"]
+        for _, r in b.iterrows():
+            L.append(f"| {r.exit_id} | {int(r.n):,} | {_f(r['mean'])} | {_f(r.drop5)} | {_f(r.pos_year_ratio)} | {_f(r.worst_year)} |")
+        L.append("")
+    one = tr[tr["k"] == 1]
+    L += ["## 3. 單因子（訓練期）：刪前 5% 最賺後平均 %", "",
+          "代表性出場；完整 36 種見 `combos_train.parquet`。", "",
+          "| 因子=分段 | 筆數 | " + " | ".join(REP_EXITS) + " |", "|---|---:|" + "---:|" * len(REP_EXITS)]
+    base = pd.read_parquet(out / "baseline_train.parquet").set_index("exit_id")
+    L.append("| 全部事件 | " + f"{int(base.loc['H5', 'n']):,} | " + " | ".join(_f(base.loc[e, "drop5"]) for e in REP_EXITS) + " |")
+    for combo, g in one.groupby("combo", sort=False):
+        g = g.set_index("exit_id")
+        L.append(f"| {combo} | {int(g.loc['H5', 'n']) if 'H5' in g.index else 0:,} | "
+                 + " | ".join(_f(g.loc[e, "drop5"]) if e in g.index else "—" for e in REP_EXITS) + " |")
+    L += ["", "## 4. 訓練期門檻網格（2～4 因子，且贏過隨機基準 p99）", "",
+          "| 正報酬年比例 ≥ | 最差年 ≥ 0% | ≥ −1% | ≥ −2% |", "|---|---:|---:|---:|"]
+    multi = tr[(tr["k"] >= 2) & tr["beats_null"]]
+    for p_ in GRID_POS:
+        L.append(f"| {p_:.0%} | " + " | ".join(f"{int(multi[f'pass_{p_}_{w}'].sum()):,}" for w in GRID_WORST) + " |")
+    va_f = out / "combos_validate.parquet"
+    if va_f.exists():
+        va = pd.read_parquet(va_f)
+        m = tr.merge(va, on=["combo", "exit_id"], suffixes=("_tr", "_va"))
+        ok = m[(m["drop5_va"] > 0) & (m["mean_va"] > 0)]
+        L += ["", "## 5. 驗證期 2023–2024", "",
+              f"- 訓練期入選 {len(m):,} 個（組合, 出場）；驗證期仍「平均 > 0 且刪前 5% 後 > 0」者 **{len(ok):,}**"
+              f"（{len(ok) / max(len(m), 1):.1%}）。", "",
+              "依驗證期刪前 5% 後平均排序前 30（同一組合只列最佳出場）：", "",
+              "| 組合 | 出場 | 訓練 n | 訓練 刪5% | 訓練 正年比 | 訓練 最差年 | 驗證 n | 驗證 平均 | 驗證 刪5% |",
+              "|---|---|---:|---:|---:|---:|---:|---:|---:|"]
+        top = ok.sort_values("drop5_va", ascending=False).drop_duplicates("combo").head(30)
+        for _, r in top.iterrows():
+            L.append(f"| {r.combo} | {r.exit_id} | {int(r.n_tr):,} | {_f(r.drop5_tr)} | {_f(r.pos_year_ratio_tr)} | "
+                     f"{_f(r.worst_year_tr)} | {int(r.n_va):,} | {_f(r.mean_va)} | {_f(r.drop5_va)} |")
+        # 前 10 名的完整指標（訓練＋驗證合併、日期群集信賴區間）
+        L += ["", "### 前 10 名完整指標（2016–2024 合併）", "",
+              "| 組合 | 出場 | n | 平均 | 中位數 | 勝率 | 獲利因子 | 刪5% | 刪10% | 兩端截尾 | 正年比 | 最差年 | 月度最大回落 | 95% CI | 最大年占比 |",
+              "|---|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---|---:|"]
+        per = _period_mask(ev, "train") | _period_mask(ev, "validate")
+        for _, r in top.head(10).iterrows():
+            mk = combo_mask(ev, r.combo, factors, patterns) & per
+            j = EXIT_IDS.index(r.exit_id)
+            v = net[mk, j]
+            sub = ev.loc[mk, ["date", "year", "code"]].assign(net_pct=v, days=0)
+            sub = sub[np.isfinite(v)]
+            sm = summarize(sub, ci=True)
+            lo, hi = sm["ci95_date_cluster"]
+            L.append(f"| {r.combo} | {r.exit_id} | {sm['n']:,} | {_f(sm['mean'])} | {_f(sm['median'])} | "
+                     f"{sm['win_rate']:.0%} | {_f(sm['profit_factor'])} | {_f(sm['mean_drop_top5'])} | "
+                     f"{_f(sm['mean_drop_top10'])} | {_f(sm['trim5_both'])} | {_f(sm['pos_year_ratio'])} | "
+                     f"{_f(sm['worst_year_mean'])} | {_f(sm['monthly_max_dd'])} | [{_f(lo)}, {_f(hi)}] | "
+                     f"{_f(sm['top_year_share'])} |")
+    L += ["", "## 已知限制", "",
+          "- 存活者偏誤：2016 年後下市普通股約 46 檔無行情。產業分類為現行歸屬。",
+          "- 只驗證盤後訊號、隔日開盤進場；無盤中資料。個股開高低量只做內部一致性檢查。",
+          "- E 系列沿用 V1.3 引擎（含第 3 日進展檢查、需前波高點才可用 E1～E3）。",
+          "- 組合之間高度重疊（同一批事件在不同組合重複出現），入選數量不代表獨立的策略數。", ""]
+    return "\n".join(L)
+
+
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--build", required=True)
     ap.add_argument("--out", required=True)
-    ap.add_argument("--stage", required=True, choices=list(PERIODS))
+    ap.add_argument("--stage", required=True, choices=list(PERIODS) + ["report"])
     ap.add_argument("--confirm-holdout", action="store_true")
     a = ap.parse_args()
     if a.stage == "holdout" and not a.confirm_holdout:
         raise SystemExit("保留期只能在使用者同意後執行一次：加 --confirm-holdout")
     ev, net = load_inputs(Path(a.build))
+    if a.stage == "report":
+        txt = report(ev, net, Path(a.out))
+        (Path(a.out) / "report_a.md").write_text(txt)
+        print(txt[:3000])
+        return
     res = run_stage(ev, net, a.stage, Path(a.out))
     print(a.stage, "rows", len(res))
 
