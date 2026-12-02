@@ -56,3 +56,4 @@ def test_funnel_diagnostics():
     f, d = universe()
     fn = funnel(frames_to_panel(f), d[-1].strftime("%Y-%m-%d"))
     assert fn["stocks"] == 3 and fn["spike_red"] == 2 and fn["final"] == 2
+    assert set(fn["flags"]) >= {"NO_TRADE", "OFF_TICK", "EMERGING"} and sum(fn["flags"].values()) == 0
