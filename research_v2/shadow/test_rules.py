@@ -42,3 +42,17 @@ def test_no_taiex_only_r1c1():
     f, d = universe()
     s = signals_asof(frames_to_panel(f), None, d[-1].strftime("%Y-%m-%d"))
     assert set(s["rule"]) == {"R1C1"}
+
+
+def test_yahoo_float_noise_still_fires():
+    f, d = universe()
+    noisy = {k: v.assign(**{c: v[c] * (1 + 3e-7) + 1e-5 for c in ("Open", "High", "Low", "Close")}) for k, v in f.items()}
+    s = signals_asof(frames_to_panel(noisy), market(d), d[-1].strftime("%Y-%m-%d"))
+    assert ("R1C1", "1101") in set(zip(s["rule"], s["code"]))
+
+
+def test_funnel_diagnostics():
+    from research_v2.shadow.rules import funnel
+    f, d = universe()
+    fn = funnel(frames_to_panel(f), d[-1].strftime("%Y-%m-%d"))
+    assert fn["stocks"] == 3 and fn["spike_red"] == 2 and fn["final"] == 2

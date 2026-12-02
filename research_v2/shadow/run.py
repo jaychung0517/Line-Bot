@@ -16,10 +16,11 @@ import pandas as pd
 
 from research_v2.mainline.features import pit_adjusted
 from research_v2.mainline.report_r2 import ew_index
-from research_v2.shadow.rules import RULES, frames_to_panel, signals_asof
+from research_v2.shadow.rules import RULES, frames_to_panel, funnel, signals_asof
 from research_v2.shadow.track import update_positions
 
 MIN_COVERAGE = 0.8
+RULES_VERSION = "2026-12-02b"   # 規則或資料處理改變時更新：舊版本掃過的日期會重新掃描
 BACKFILL_FROM = "2026-11-14"
 RESEARCH_REF = {"R1C1": "研究期 2017–2026 保守成本每筆平均 +3.47%（538 筆）",
                 "R2A": "研究期保守成本每筆平均 +9.75%，同期等權全市場 +9.01%（alpha ≈ 0）",
@@ -42,8 +43,9 @@ def run(provider, out_dir: Path, backfill_from: str = BACKFILL_FROM, now=None) -
     panel = frames_to_panel(data["frames"]) if data["frames"] else pd.DataFrame()
     asof = panel["date"].max() if len(panel) else None
     scanned = set()
-    if len(runs) and "scanned_list" in runs:
-        for v in runs["scanned_list"].dropna().astype(str):
+    if len(runs) and "scanned_list" in runs and "version" in runs:
+        same = runs[runs["version"].astype(str) == RULES_VERSION]
+        for v in same["scanned_list"].dropna().astype(str):
             scanned |= {x for x in v.split(";") if x}
     status, note, new = "OK", "", []
     todo = []
@@ -62,6 +64,11 @@ def run(provider, out_dir: Path, backfill_from: str = BACKFILL_FROM, now=None) -
             s = signals_asof(panel, data.get("taiex"), d)
             if len(s):
                 new.append(s)
+    if todo:
+        fn = funnel(panel, todo[-1])
+        note = (note + "；" if note else "") + (
+            f"事件漏斗（{todo[-1]}）：股票 {fn['stocks']}、爆量紅K {fn['spike_red']}、流動性 {fn['liquid']}、"
+            f"乾淨 {fn['clean']}、暖機 {fn['warm252']}、20日首次 {fn['first_in_20d']}")
     sig_new = pd.concat(new, ignore_index=True) if new else pd.DataFrame()
     if len(sig_new):
         sig_new["name"] = sig_new["code"].map(data.get("names", {}))
@@ -81,7 +88,7 @@ def run(provider, out_dir: Path, backfill_from: str = BACKFILL_FROM, now=None) -
         pos = update_positions(sigs, panel, data.get("taiex"), ew)
         pos["name"] = pos["code"].map(dict(zip(sigs["code"], sigs.get("name", sigs["code"]))))
     pos.to_csv(out / "positions.csv", index=False)
-    run_row = {"run_utc": now.isoformat(timespec="seconds"), "asof": asof, "coverage": data.get("coverage"),
+    run_row = {"run_utc": now.isoformat(timespec="seconds"), "version": RULES_VERSION, "asof": asof, "coverage": data.get("coverage"),
                "status": status, "scanned_dates": len(todo), "scanned_list": ";".join(todo),
                "new_signals": int(len(sig_new)), "note": note}
     runs = pd.concat([runs, pd.DataFrame([run_row])], ignore_index=True)

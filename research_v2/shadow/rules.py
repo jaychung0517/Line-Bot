@@ -7,6 +7,14 @@ import pandas as pd
 
 from research_v2.mainline.events import build_events, prepare_panel
 from research_v2.mainline.features import market_features, pit_adjusted, stock_features
+from research_v2.qa_rules import tick_of
+
+
+def _snap(x: np.ndarray) -> np.ndarray:
+    """Yahoo 價格常有浮點誤差（23.4500007），對齊到台股升降單位，避免被資料品質規則誤判為「不在升降單位」。"""
+    x = np.asarray(x, float)
+    t = tick_of(np.where(np.isfinite(x), x, 0))
+    return np.where(np.isfinite(x) & (x > 0), np.round(x / t) * t, x)
 
 RULES = {
     "R1C1": "第一輪卡 1：位階 >80%、EMA20 乖離 5～10%、EMA20 五日上升 >2%；隔日開盤 ≤ 前收才買；停損 −10%／停利 +20%，最長 40 日",
@@ -25,8 +33,8 @@ def frames_to_panel(frames: dict) -> pd.DataFrame:
         d = df.sort_index()
         code = str(ticker).split(".")[0]
         out = pd.DataFrame({"code": code, "date": pd.DatetimeIndex(d.index).strftime("%Y-%m-%d"),
-                            "open": d["Open"].to_numpy(float), "high": d["High"].to_numpy(float),
-                            "low": d["Low"].to_numpy(float), "close": d["Close"].to_numpy(float),
+                            "open": _snap(d["Open"]), "high": _snap(d["High"]),
+                            "low": _snap(d["Low"]), "close": _snap(d["Close"]),
                             "volume": d["Volume"].fillna(0).to_numpy(float).astype("int64")})
         out["money"] = (out["close"] * out["volume"]).astype("int64")
         if "Adj Close" in d:
@@ -39,6 +47,19 @@ def frames_to_panel(frames: dict) -> pd.DataFrame:
             out["factor"] = 1.0
         rows.append(out)
     return pd.concat(rows, ignore_index=True).sort_values(["code", "date"]).reset_index(drop=True)
+
+
+def funnel(panel: pd.DataFrame, asof: str) -> dict:
+    """事件漏斗：asof 當日各關卡剩下的股票數，用來診斷「為什麼沒有訊號」。"""
+    p = prepare_panel(panel[panel["date"] <= asof], None)
+    ev = build_events(p, None)
+    e = ev[ev["date"] == asof]
+    out = {"stocks": int((p["date"] == asof).sum()), "spike_red": int(len(e))}
+    for k in ("liquid", "clean", "warm252", "first_in_20d"):
+        e = e[e[k]]
+        out[k] = int(len(e))
+    out["final"] = out["first_in_20d"]
+    return out
 
 
 def signals_asof(panel: pd.DataFrame, taiex: pd.DataFrame | None, asof: str) -> pd.DataFrame:

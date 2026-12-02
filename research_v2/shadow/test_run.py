@@ -72,3 +72,16 @@ def test_low_coverage_skips_only_today(tmp_path):
     run(f, tmp_path, backfill_from=f.d[-3].strftime("%Y-%m-%d"))
     r = read(tmp_path, "runs.csv")
     assert r.iloc[0]["status"] == "LOW_COVERAGE" and r.iloc[0]["scanned_dates"] == 2
+
+
+def test_rescan_when_rule_version_changes(tmp_path):
+    f = Fake()
+    start = f.d[-3].strftime("%Y-%m-%d")
+    old = pd.DataFrame([{"run_utc": "x", "asof": f.d[-1].strftime("%Y-%m-%d"), "coverage": 1.0, "status": "OK",
+                         "scanned_dates": 3, "scanned_list": ";".join(x.strftime("%Y-%m-%d") for x in f.d[-3:]),
+                         "new_signals": 0, "note": ""}])           # 舊版程式（無 version 欄）已掃過但沒抓到訊號
+    old.to_csv(tmp_path / "runs.csv", index=False)
+    run(f, tmp_path, backfill_from=start)
+    r = read(tmp_path, "runs.csv")
+    assert r.iloc[-1]["scanned_dates"] == 3 and len(read(tmp_path, "signals.csv")) == 1
+    assert "漏斗" in str(r.iloc[-1]["note"])
