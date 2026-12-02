@@ -145,3 +145,17 @@ def bucketize(df: pd.DataFrame) -> pd.DataFrame:
                                                ["<=-3", "-3~0", "0~3", ">3"])
     out["gap_t1_b"] = _cut(out["gap_t1"], [-inf, 0, 1, 3, 5, inf], ["<=0", "0~1", "1~3", "3~5", ">5"])
     return out
+
+
+def bucketize_r2(df: pd.DataFrame) -> pd.DataFrame:
+    """第二輪新因子：固定整數界線（不用全期分位數，避免界線用到未來資料）；缺值為 NA。"""
+    out = df.copy()
+    inf = np.inf
+    spec = {"mkt_ret20_tm1": ([-inf, -5, 0, 5, inf], ["<=-5", "-5~0", "0~5", ">5"]),
+            "avg_body10": ([-inf, 1.5, 2.5, 4, inf], ["<=1.5", "1.5~2.5", "2.5~4", ">4"]),
+            "atr_pct14": ([-inf, 3, 5, 7, inf], ["<=3", "3~5", "5~7", ">7"]),
+            "vma_20_60": ([-inf, 0.8, 1.2, 2, inf], ["<=0.8", "0.8~1.2", "1.2~2", ">2"]),
+            "ret_5": ([-inf, 0, 5, 10, inf], ["<=0", "0~5", "5~10", ">10"])}
+    for col, (edges, labels) in spec.items():
+        out[col + "_b"] = _cut(out[col], edges, labels)
+    return out

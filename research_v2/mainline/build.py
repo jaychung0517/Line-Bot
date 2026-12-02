@@ -56,10 +56,8 @@ def _sim_chunk(rows):
     return out_ev, out_tr
 
 
-def run(panel: pd.DataFrame, calendar: list[str], taiex: pd.DataFrame, industry: pd.DataFrame, out: Path,
-        limit: int = 0, jobs: int = 4, log=print) -> tuple[pd.DataFrame, pd.DataFrame]:
-    out = Path(out)
-    out.mkdir(parents=True, exist_ok=True)
+def features_table(panel, calendar, taiex, industry, limit=0, log=print):
+    """事件篩選＋全部特徵與分段；回傳 (ev, adj)。第一輪與第二輪共用。"""
     t0 = time.time()
     ev_all = build_events(panel, calendar)
     liquid = ev_all[ev_all["liquid"]]
@@ -78,6 +76,15 @@ def run(panel: pd.DataFrame, calendar: list[str], taiex: pd.DataFrame, industry:
     ev["heat_b_ew_b"] = bucket_heat_b(ev, "heat_b_ew")
     ev["heat_c_b"] = bucket_heat_b(ev, "heat_c_ratio")  # 大產業家數多，改用占產業家數比例的全期五分位
     ev["ev_id"] = np.arange(len(ev))
+    return ev, adj
+
+
+def run(panel: pd.DataFrame, calendar: list[str], taiex: pd.DataFrame, industry: pd.DataFrame, out: Path,
+        limit: int = 0, jobs: int = 4, log=print) -> tuple[pd.DataFrame, pd.DataFrame]:
+    out = Path(out)
+    out.mkdir(parents=True, exist_ok=True)
+    t0 = time.time()
+    ev, adj = features_table(panel, calendar, taiex, industry, limit, log)
     log(f"特徵完成（{time.time() - t0:.0f}s）")
     arrays = {"O": adj["a_open"].to_numpy(), "H": adj["a_high"].to_numpy(), "L": adj["a_low"].to_numpy(),
               "C": adj["a_close"].to_numpy(), "raw_o": panel["open"].to_numpy(float), "code": panel["code"].to_numpy()}
