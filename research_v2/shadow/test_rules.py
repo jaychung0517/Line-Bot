@@ -57,3 +57,13 @@ def test_funnel_diagnostics():
     fn = funnel(frames_to_panel(f), d[-1].strftime("%Y-%m-%d"))
     assert fn["stocks"] == 3 and fn["spike_red"] == 2 and fn["final"] == 2
     assert set(fn["flags"]) >= {"NO_TRADE", "OFF_TICK", "EMERGING"} and sum(fn["flags"].values()) == 0
+
+
+def test_market_wide_zero_volume_day_dropped():
+    f, d = universe()
+    hol = d[-30]                                                # Yahoo 放了一筆休市日、所有股票量為 0
+    f = {k: v.assign(Volume=np.where(v.index == hol, 0.0, v["Volume"])) for k, v in f.items()}
+    p = frames_to_panel(f)
+    assert hol.strftime("%Y-%m-%d") not in set(p["date"]) and p.attrs["dropped_dates"] == [hol.strftime("%Y-%m-%d")]
+    s = signals_asof(p, market(d), d[-1].strftime("%Y-%m-%d"))
+    assert ("R1C1", "1101") in set(zip(s["rule"], s["code"]))

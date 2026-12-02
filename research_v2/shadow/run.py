@@ -20,7 +20,7 @@ from research_v2.shadow.rules import RULES, frames_to_panel, funnel, signals_aso
 from research_v2.shadow.track import update_positions
 
 MIN_COVERAGE = 0.8
-RULES_VERSION = "2026-12-02c"   # 規則或資料處理改變時更新：舊版本掃過的日期會重新掃描
+RULES_VERSION = "2026-12-02d"   # 規則或資料處理改變時更新：舊版本掃過的日期會重新掃描
 BACKFILL_FROM = "2026-11-14"
 RESEARCH_REF = {"R1C1": "研究期 2017–2026 保守成本每筆平均 +3.47%（538 筆）",
                 "R2A": "研究期保守成本每筆平均 +9.75%，同期等權全市場 +9.01%（alpha ≈ 0）",
@@ -69,7 +69,8 @@ def run(provider, out_dir: Path, backfill_from: str = BACKFILL_FROM, now=None) -
         note = (note + "；" if note else "") + (
             f"事件漏斗（{todo[-1]}）：股票 {fn['stocks']}、爆量紅K {fn['spike_red']}、流動性 {fn['liquid']}、"
             f"乾淨 {fn['clean']}、暖機 {fn['warm252']}、20日首次 {fn['first_in_20d']}；"
-            f"流動性事件觀察窗內旗標 {fn['flags']}；當日旗標列 {fn['flag_rows_today']}")
+            f"流動性事件觀察窗內旗標 {fn['flags']}；當日旗標列 {fn['flag_rows_today']}；"
+            f"刪除的全市場零量日 {panel.attrs.get('dropped_dates', [])}")
     sig_new = pd.concat(new, ignore_index=True) if new else pd.DataFrame()
     if len(sig_new):
         sig_new["name"] = sig_new["code"].map(data.get("names", {}))
