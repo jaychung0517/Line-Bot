@@ -48,3 +48,39 @@ def test_trend_filter_switches_below_ema200():
     t, tr = trend_filter(frame(c), below_w=0.0)
     assert t["w_50"].iloc[249] == 1.0 and t["w_50"].iloc[-1] == 0.0
     assert tr[250] and not tr[251:].any()
+
+
+def test_switch_generic_ema_exit():
+    from research_index.strategies import switch
+    c = np.r_[np.full(300, 100.0), np.linspace(100, 80, 20), np.linspace(80, 120, 60)]
+    t, tr = switch(frame(c), trigger=("ret20", -15), frac=1.0, exit="ema120", protect=0)
+    w = t["w_l2"].to_numpy()
+    first = int(np.argmax(w > 0))
+    back = first + int(np.argmax(w[first:] == 0))
+    ema120 = pd.Series(c).ewm(span=120, adjust=False).mean().to_numpy()
+    assert c[back] > ema120[back] and c[back - 1] <= ema120[back - 1]
+
+
+def test_trend_filter_band_reduces_whipsaw():
+    c = np.r_[np.linspace(90, 100, 250), 100 + np.tile([-1.0, 1.0], 20)]
+    _, tr0 = trend_filter(frame(c), below_w=0.0, ema=60, band=0.0)
+    _, tr2 = trend_filter(frame(c), below_w=0.0, ema=60, band=0.02)
+    assert tr2.sum() < tr0.sum()
+
+
+def test_trend_lever_weights():
+    from research_index.strategies import trend_lever
+    c = np.r_[np.linspace(90, 100, 250), np.full(10, 80.0)]
+    t, _ = trend_lever(frame(c), ema=200, lever=1.5, below="cash")
+    assert np.allclose(t.loc[249, ["w_50", "w_l2", "w_cash"]].to_numpy(float), [0.5, 0.5, 0.0])
+    assert np.allclose(t.loc[259, ["w_50", "w_l2", "w_cash"]].to_numpy(float), [0.0, 0.0, 1.0])
+    t2, _ = trend_lever(frame(c), ema=200, lever=2.0, below="half")
+    assert np.allclose(t2.loc[249, ["w_50", "w_l2"]].to_numpy(float), [0.0, 1.0])
+    assert np.allclose(t2.loc[259, ["w_50", "w_cash"]].to_numpy(float), [0.5, 0.5])
+
+
+def test_vol_trend_cash_below_ema():
+    from research_index.strategies import vol_trend
+    c = np.r_[np.linspace(90, 100, 250), np.full(30, 80.0)]
+    t, _ = vol_trend(frame(c), ema=200, target=20)
+    assert np.allclose(t.loc[279, ["w_50", "w_l2", "w_cash"]].to_numpy(float), [0.0, 0.0, 1.0])

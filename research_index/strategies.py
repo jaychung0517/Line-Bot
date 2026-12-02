@@ -14,7 +14,7 @@ EXITS = ["ema20", "ema60", "dev60_p5"]
 def indicators(f: pd.DataFrame) -> pd.DataFrame:
     c = f["taiex_close"].astype(float)
     out = pd.DataFrame({"close": c})
-    for n in (20, 60, 200):
+    for n in (20, 60, 120, 200, 240):
         out[f"ema{n}"] = c.ewm(span=n, adjust=False).mean()
     out["ret20"] = (c / c.shift(20) - 1) * 100
     out["dev60"] = (c / out["ema60"] - 1) * 100
@@ -46,8 +46,7 @@ def switch(f, trigger=("ret20", -5), frac=0.5, exit="ema20", protect=0.10, vehic
     key, thr = trigger
     trig = (ind[key] <= thr).to_numpy()
     c = ind["close"].to_numpy()
-    ex = {"ema20": c > ind["ema20"].to_numpy(), "ema60": c > ind["ema60"].to_numpy(),
-          "dev60_p5": ind["dev60"].to_numpy() >= 5}[exit]
+    ex = (ind["dev60"].to_numpy() >= 5) if exit == "dev60_p5" else (c > ind[exit].to_numpy())
     n = len(f)
     t = _weights(n)
     state, armed, level = False, True, None
@@ -75,12 +74,40 @@ def mix_monthly(f, l2_share=0.3):
     return t, (d.str[:7] != d.shift(-1).str[:7]).to_numpy()
 
 
-def trend_filter(f, below_w=0.0, ema=200):
+def _above_state(ind, ema, band):
+    """站上／跌破均線的狀態，含緩衝：跌破 EMA×(1−band) 才轉弱，站回 EMA×(1+band) 才轉強。"""
+    c, e = ind["close"].to_numpy(), ind[f"ema{ema}"].to_numpy()
+    st = np.empty(len(c), bool)
+    cur = c[0] > e[0]
+    for i in range(len(c)):
+        if cur and c[i] < e[i] * (1 - band):
+            cur = False
+        elif not cur and c[i] > e[i] * (1 + band):
+            cur = True
+        st[i] = cur
+    return st
+
+
+def trend_filter(f, below_w=0.0, ema=200, band=0.0):
     ind = indicators(f)
-    above = (ind["close"] > ind[f"ema{ema}"]).to_numpy()
+    above = _above_state(ind, ema, band)
     n = len(f)
     t = _weights(n)
     t.loc[~above, ["w_50", "w_cash"]] = [below_w, 1 - below_w]
+    return t, _trades(t)
+
+
+def trend_lever(f, ema=200, lever=1.5, below="0050", band=0.0):
+    """順勢加碼：EMA 之上 lever 倍（1.5＝50% 0050＋50% 正 2；2＝100% 正 2），之下 below：
+    "0050"＝100% 0050、"half"＝50% 0050＋50% 現金、"cash"＝全現金。"""
+    ind = indicators(f)
+    above = _above_state(ind, ema, band)
+    n = len(f)
+    t = _weights(n)
+    l2 = lever - 1.0
+    t.loc[above, ["w_50", "w_l2", "w_cash"]] = [1 - l2, l2, 0.0]
+    t.loc[~above, ["w_50", "w_l2", "w_cash"]] = {"0050": [1.0, 0.0, 0.0], "half": [0.5, 0.0, 0.5],
+                                                  "cash": [0.0, 0.0, 1.0]}[below]
     return t, _trades(t)
 
 
@@ -100,4 +127,15 @@ def vol_target(f, target=20.0, every=5, cap=2.0):
             t.loc[i, ["w_50", "w_l2", "w_cash"]] = [cur, 0.0, 1 - cur]
         else:
             t.loc[i, ["w_50", "w_l2", "w_cash"]] = [2 - cur, cur - 1, 0.0]
+    return t, trade
+
+
+def vol_trend(f, ema=200, target=20.0, every=5, cap=2.0):
+    """EMA 之上依波動調整部位（同 vol_target），之下全現金；跌破／站回均線當天即調整。"""
+    t, trade = vol_target(f, target, every, cap)
+    ind = indicators(f)
+    above = _above_state(ind, ema, 0.0)
+    t.loc[~above, ["w_50", "w_l2", "w_cash"]] = [0.0, 0.0, 1.0]
+    flip = np.r_[False, above[1:] != above[:-1]]
+    trade = np.asarray(trade) | flip
     return t, trade
