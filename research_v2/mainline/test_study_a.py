@@ -65,3 +65,23 @@ def test_screen_empty_subset():
     from research_v2.mainline.study_a import screen
     s = screen(np.empty((0, 3)), np.array([]))
     assert (s["n"] == 0).all() and np.isnan(s["drop5"]).all()
+
+
+def test_selection_requires_4_counted_years(tmp_path):
+    ev, net = synth()
+    good = ((ev["ratio_bucket"] == "5+") & (ev["mkt_regime_tm1"] == "bull")).to_numpy()
+    yrs = np.where(np.arange(len(ev)) % 2 == 0, "2016", "2017")
+    ev.loc[good, "year"] = yrs[good]
+    ev.loc[good, "date"] = [f"{y}-06-{1 + k % 27:02d}" for k, y in enumerate(yrs[good])]
+    res = run_stage(ev, net, "train", tmp_path, factors=FACT, patterns=["low_base"], null_reps=50)
+    sel = json.loads((tmp_path / "selected_train.json").read_text())
+    assert not any("ratio_bucket=5+" in s["combo"] and "mkt_regime_tm1=bull" in s["combo"] for s in sel)
+
+
+def test_validate_writes_control_group(tmp_path):
+    ev, net = synth()
+    run_stage(ev, net, "train", tmp_path, factors=FACT, patterns=["low_base"], null_reps=50)
+    run_stage(ev, net, "validate", tmp_path, factors=FACT, patterns=["low_base"])
+    ctl = pd.read_parquet(tmp_path / "combos_validate_control.parquet")
+    sel = {(s["combo"], s["exit_id"]) for s in json.loads((tmp_path / "selected_train.json").read_text())}
+    assert len(ctl) and not any((c, e) in sel for c, e in zip(ctl["combo"], ctl["exit_id"]))

@@ -28,6 +28,9 @@ GRID_POS = (0.6, 0.7, 0.8)
 GRID_WORST = (0.0, -1.0, -2.0)
 NULL_SIZES = [100, 150, 200, 300, 500, 750, 1000, 1500, 2000, 3000, 5000, 10000, 20000]
 MIN_YEAR_N = 10
+MIN_YEARS = 4        # 訓練期至少 4 個年份各有 ≥10 筆，正報酬年比例才有意義
+MIN_VALID_N = 30     # 驗證期至少 30 筆才算有效驗證
+CONTROL_N = 3000     # 對照組：訓練期未入選的組合抽樣數
 
 
 def load_inputs(build: Path, all_events: bool = False) -> tuple[pd.DataFrame, np.ndarray]:
@@ -161,29 +164,43 @@ def run_stage(ev, net, stage, out: Path, factors=FACTORS, patterns=PATTERNS, nul
         for p in GRID_POS:
             for w in GRID_WORST:
                 res[f"pass_{p}_{w}"] = (res["drop5"] > 0) & (res["pos_year_ratio"] >= p) & (res["worst_year"] >= w)
-        sel = res[(res["k"] >= 2) & res["beats_null"] & res[f"pass_{min(GRID_POS)}_{min(GRID_WORST)}"]]
+        res["enough_years"] = res["years"] >= MIN_YEARS
+        cand = (res["k"] >= 2) & res["enough_years"]
+        sel = res[cand & res["beats_null"] & res[f"pass_{min(GRID_POS)}_{min(GRID_WORST)}"]]
+        ctl = res[cand & ~res.index.isin(sel.index)]
+        ctl = ctl.sample(min(CONTROL_N, len(ctl)), random_state=0)
+        (out / "control_train.json").write_text(json.dumps(
+            [{"combo": c, "exit_id": e} for c, e in zip(ctl["combo"], ctl["exit_id"])], ensure_ascii=False))
         res.to_parquet(out / "combos_train.parquet", index=False)
         thr.to_parquet(out / "null_train.parquet", index=False)
         base.to_parquet(out / "baseline_train.parquet", index=False)
         (out / "selected_train.json").write_text(json.dumps(
             [{"combo": c, "exit_id": e} for c, e in zip(sel["combo"], sel["exit_id"])], ensure_ascii=False))
         return res
-    sel = json.loads((out / "selected_train.json").read_text())
     e, x = ev[period].reset_index(drop=True), net[period]
     yr, dates = e["year"].to_numpy(), e["date"].to_numpy()
     F = {name: dict(lv) for name, lv in _levels(e, factors, patterns)}
-    rows = []
-    by_combo = {}
-    for s in sel:
-        by_combo.setdefault(s["combo"], []).append(s["exit_id"])
-    for combo, exits in by_combo.items():
-        m = np.ones(len(e), bool)
-        for part in combo.split(" & "):
-            name, lvl = part.split("=", 1)
-            m &= F.get(name, {}).get(lvl, np.zeros(len(e), bool))
-        r = _rows(combo, combo.count("&") + 1, m, x[m], yr[m], dates[m])
-        rows.append(r[r["exit_id"].isin(exits)])
-    res = pd.concat(rows, ignore_index=True) if rows else pd.DataFrame(columns=["combo", "exit_id"])
+
+    def evaluate(items):
+        by_combo, rows = {}, []
+        for s_ in items:
+            by_combo.setdefault(s_["combo"], []).append(s_["exit_id"])
+        for combo, exits in by_combo.items():
+            m = np.ones(len(e), bool)
+            for part in combo.split(" & "):
+                name, lvl = part.split("=", 1)
+                m &= F.get(name, {}).get(lvl, np.zeros(len(e), bool))
+            r = _rows(combo, combo.count("&") + 1, m, x[m], yr[m], dates[m])
+            rows.append(r[r["exit_id"].isin(exits)])
+        res_ = pd.concat(rows, ignore_index=True) if rows else pd.DataFrame(columns=["combo", "exit_id", "n"])
+        if len(res_):
+            res_["valid_pass"] = (res_["n"] >= MIN_VALID_N) & (res_["mean"] > 0) & (res_["drop5"] > 0)
+        return res_
+
+    res = evaluate(json.loads((out / "selected_train.json").read_text()))
+    ctl_f = out / "control_train.json"
+    if ctl_f.exists():
+        evaluate(json.loads(ctl_f.read_text())).to_parquet(out / f"combos_{stage}_control.parquet", index=False)
     base = _rows("全部事件", 0, None, x, yr, dates)
     res.to_parquet(out / f"combos_{stage}.parquet", index=False)
     base.to_parquet(out / f"baseline_{stage}.parquet", index=False)
@@ -240,20 +257,30 @@ def report(ev, net, out: Path, factors=FACTORS, patterns=PATTERNS) -> str:
         g = g.set_index("exit_id")
         L.append(f"| {combo} | {int(g.loc['H5', 'n']) if 'H5' in g.index else 0:,} | "
                  + " | ".join(_f(g.loc[e, "drop5"]) if e in g.index else "—" for e in REP_EXITS) + " |")
-    L += ["", "## 4. 訓練期門檻網格（2～4 因子，且贏過隨機基準 p99）", "",
+    L += ["", "## 4. 訓練期門檻網格（2～4 因子、贏過隨機基準 p99、≥4 個年份各 ≥10 筆）", "",
           "| 正報酬年比例 ≥ | 最差年 ≥ 0% | ≥ −1% | ≥ −2% |", "|---|---:|---:|---:|"]
-    multi = tr[(tr["k"] >= 2) & tr["beats_null"]]
+    multi = tr[(tr["k"] >= 2) & tr["beats_null"] & tr["enough_years"]]
     for p_ in GRID_POS:
         L.append(f"| {p_:.0%} | " + " | ".join(f"{int(multi[f'pass_{p_}_{w}'].sum()):,}" for w in GRID_WORST) + " |")
     va_f = out / "combos_validate.parquet"
     if va_f.exists():
         va = pd.read_parquet(va_f)
         m = tr.merge(va, on=["combo", "exit_id"], suffixes=("_tr", "_va"))
-        ok = m[(m["drop5_va"] > 0) & (m["mean_va"] > 0)]
+        ok = m[m["valid_pass"]]
+        enough = m[m["n_va"] >= MIN_VALID_N]
+        ctl_f = out / "combos_validate_control.parquet"
+        ctl_line = ""
+        if ctl_f.exists():
+            c = pd.read_parquet(ctl_f)
+            ce = c[c["n"] >= MIN_VALID_N]
+            ctl_line = (f"- **對照組**（訓練期未入選、隨機抽 {len(c):,} 個）：驗證期 n ≥ {MIN_VALID_N} 的 {len(ce):,} 個中，"
+                        f"通過同樣標準者 {int(ce['valid_pass'].sum()):,}（{ce['valid_pass'].mean():.1%}）。"
+                        "入選組的通過率若沒有明顯高於對照組，代表訓練期的篩選沒有預測力。")
         L += ["", "## 5. 驗證期 2023–2024", "",
-              f"- 訓練期入選 {len(m):,} 個（組合, 出場）；驗證期仍「平均 > 0 且刪前 5% 後 > 0」者 **{len(ok):,}**"
-              f"（{len(ok) / max(len(m), 1):.1%}）。", "",
-              "依驗證期刪前 5% 後平均排序前 30（同一組合只列最佳出場）：", "",
+              f"- 訓練期入選 {len(m):,} 個（組合, 出場）（需 ≥{MIN_YEARS} 個年份各 ≥10 筆、贏過隨機 p99、最寬門檻）；"
+              f"驗證期 n ≥ {MIN_VALID_N} 的有 {len(enough):,} 個，其中「平均 > 0 且刪前 5% 後 > 0」**{len(ok):,}**"
+              f"（{len(ok) / max(len(enough), 1):.1%}）。", ctl_line, "",
+              f"依驗證期刪前 5% 後平均排序前 30（驗證 n ≥ {MIN_VALID_N}；同一組合只列最佳出場）：", "",
               "| 組合 | 出場 | 訓練 n | 訓練 刪5% | 訓練 正年比 | 訓練 最差年 | 驗證 n | 驗證 平均 | 驗證 刪5% |",
               "|---|---|---:|---:|---:|---:|---:|---:|---:|"]
         top = ok.sort_values("drop5_va", ascending=False).drop_duplicates("combo").head(30)
