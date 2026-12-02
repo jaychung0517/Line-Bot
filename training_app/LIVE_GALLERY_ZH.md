@@ -41,8 +41,9 @@ App 在伺服器端按需畫圖，版面與原本 GPT 圖庫 v2 相同（1600×9
    ```
    （若案例包放在其他路徑，再加 `TRAINER_LIVE_PACK_OBJECT = "live/檔名.zip"`。）
 3. **部署程式**：App 需使用含本功能的程式版本（`training_app/live_gallery.py`、`kline_render.py`、
-   更新後的 `requirements.txt` 與 `packages.txt`）。`packages.txt` 會安裝中文字型 `fonts-noto-cjk`，
-   第一次重新部署會比平常久幾分鐘。
+   `fonts/` 與更新後的 `requirements.txt`）。圖上的中文使用隨程式附帶的精簡 Noto Sans CJK TC 字型
+   （`training_app/fonts/`，SIL OFL 授權，約 300 KB），雲端不需安裝系統字型。
+   修改 `kline_render.py` 的中文文字後，要重跑 `fonts/make_subset.py` 重新產生字型（測試會檢查缺字）。
 4. 重新整理 App，進度列會顯示「即時繪圖題庫（V2）」。
 
 ## 切回原本圖庫

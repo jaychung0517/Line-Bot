@@ -4,6 +4,7 @@
 輸入是已正規化的單一案例視窗（x = 相對 T 的交易日，−80…+40），不讀任何外部資料。
 """
 from io import BytesIO
+from pathlib import Path
 
 import numpy as np
 from matplotlib import font_manager
@@ -21,11 +22,21 @@ FOOT = "來源：已封存 FinMind 私人原始行情｜V2 排除規則驗收｜
 _FONT = None
 
 
+FONT_DIR = Path(__file__).resolve().parent / "fonts"
+BUNDLED_FAMILY = "Noto Sans CJK TC"
+
+
 def _font():
+    """優先使用隨程式附帶的精簡中文字型（fonts/，SIL OFL），雲端不需安裝系統字型。"""
     global _FONT
     if _FONT is None:
+        for f in sorted(FONT_DIR.glob("NotoSansCJKtc-Subset-*.otf")):
+            try:
+                font_manager.fontManager.addfont(str(f))
+            except (OSError, RuntimeError, ValueError):
+                pass
         names = {f.name for f in font_manager.fontManager.ttflist}
-        _FONT = next((n for n in ("Noto Sans CJK TC", "Noto Sans CJK JP", "Noto Sans TC",
+        _FONT = next((n for n in (BUNDLED_FAMILY, "Noto Sans CJK JP", "Noto Sans TC",
                                   "WenQuanYi Zen Hei") if n in names), "DejaVu Sans")
     return _FONT
 

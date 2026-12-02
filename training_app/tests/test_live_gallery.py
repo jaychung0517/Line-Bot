@@ -97,3 +97,21 @@ class LiveGalleryTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class BundledFontTests(unittest.TestCase):
+    """Streamlit Cloud has no system CJK font: every chart glyph must be bundled."""
+
+    def test_every_chart_character_is_in_bundled_fonts(self):
+        from fontTools.ttLib import TTFont
+        src = (Path(kline_render.__file__)).read_text(encoding="utf-8")
+        needed = {c for c in src if ord(c) > 127} | {chr(i) for i in range(32, 127)}
+        fonts = sorted(kline_render.FONT_DIR.glob("NotoSansCJKtc-Subset-*.otf"))
+        self.assertEqual(len(fonts), 2)
+        for f in fonts:
+            cmap = TTFont(f).getBestCmap()
+            missing = sorted(c for c in needed if ord(c) not in cmap and c not in "\n\t")
+            self.assertEqual(missing, [], f"{f.name} 缺字，請重跑 fonts/make_subset.py")
+
+    def test_bundled_font_is_selected(self):
+        self.assertEqual(kline_render._font(), kline_render.BUNDLED_FAMILY)
