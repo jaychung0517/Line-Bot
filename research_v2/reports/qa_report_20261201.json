@@ -1,0 +1,183 @@
+{
+ "rows": 4860570,
+ "codes": 2087,
+ "limit_explained_by_official_actions": 1336,
+ "off_calendar_rows": 0,
+ "row_flags": {
+  "F_NO_TRADE": {
+   "rows": 55791,
+   "codes": 954
+  },
+  "F_ZERO_PRICE": {
+   "rows": 23806,
+   "codes": 920
+  },
+  "F_OHLC": {
+   "rows": 84516,
+   "codes": 471
+  },
+  "F_OFF_TICK": {
+   "rows": 190569,
+   "codes": 474
+  },
+  "F_LIMIT": {
+   "rows": 3586,
+   "codes": 480
+  },
+  "F_GAP": {
+   "rows": 640,
+   "codes": 436
+  },
+  "F_EMERGING": {
+   "rows": 235497,
+   "codes": 471
+  }
+ },
+ "events": {
+  "all": {
+   "events": 577619,
+   "clean": 427923,
+   "excluded": 149696,
+   "excluded_pct": 25.92,
+   "excluded_by_flag": {
+    "F_NO_TRADE": 93183,
+    "F_ZERO_PRICE": 76200,
+    "F_OHLC": 45397,
+    "F_OFF_TICK": 44990,
+    "F_LIMIT": 27791,
+    "F_GAP": 9395,
+    "F_EMERGING": 45228
+   },
+   "by_year": {
+    "2016": {
+     "events": 37777,
+     "excluded": 11081,
+     "excluded_pct": 29.33
+    },
+    "2017": {
+     "events": 54359,
+     "excluded": 14328,
+     "excluded_pct": 26.36
+    },
+    "2018": {
+     "events": 50846,
+     "excluded": 15252,
+     "excluded_pct": 30.0
+    },
+    "2019": {
+     "events": 54657,
+     "excluded": 16718,
+     "excluded_pct": 30.59
+    },
+    "2020": {
+     "events": 57571,
+     "excluded": 14470,
+     "excluded_pct": 25.13
+    },
+    "2021": {
+     "events": 54943,
+     "excluded": 12995,
+     "excluded_pct": 23.65
+    },
+    "2022": {
+     "events": 50638,
+     "excluded": 14293,
+     "excluded_pct": 28.23
+    },
+    "2023": {
+     "events": 57732,
+     "excluded": 14206,
+     "excluded_pct": 24.61
+    },
+    "2024": {
+     "events": 55655,
+     "excluded": 11859,
+     "excluded_pct": 21.31
+    },
+    "2025": {
+     "events": 57013,
+     "excluded": 14970,
+     "excluded_pct": 26.26
+    },
+    "2026": {
+     "events": 46428,
+     "excluded": 9524,
+     "excluded_pct": 20.51
+    }
+   }
+  },
+  "liquid": {
+   "events": 156765,
+   "clean": 150070,
+   "excluded": 6695,
+   "excluded_pct": 4.27,
+   "excluded_by_flag": {
+    "F_NO_TRADE": 2416,
+    "F_ZERO_PRICE": 584,
+    "F_OHLC": 1826,
+    "F_OFF_TICK": 1840,
+    "F_LIMIT": 1543,
+    "F_GAP": 2170,
+    "F_EMERGING": 1871
+   },
+   "by_year": {
+    "2016": {
+     "events": 7268,
+     "excluded": 377,
+     "excluded_pct": 5.19
+    },
+    "2017": {
+     "events": 13972,
+     "excluded": 726,
+     "excluded_pct": 5.2
+    },
+    "2018": {
+     "events": 11309,
+     "excluded": 590,
+     "excluded_pct": 5.22
+    },
+    "2019": {
+     "events": 11160,
+     "excluded": 613,
+     "excluded_pct": 5.49
+    },
+    "2020": {
+     "events": 16446,
+     "excluded": 771,
+     "excluded_pct": 4.69
+    },
+    "2021": {
+     "events": 18378,
+     "excluded": 764,
+     "excluded_pct": 4.16
+    },
+    "2022": {
+     "events": 12601,
+     "excluded": 524,
+     "excluded_pct": 4.16
+    },
+    "2023": {
+     "events": 16380,
+     "excluded": 583,
+     "excluded_pct": 3.56
+    },
+    "2024": {
+     "events": 18301,
+     "excluded": 583,
+     "excluded_pct": 3.19
+    },
+    "2025": {
+     "events": 15374,
+     "excluded": 735,
+     "excluded_pct": 4.78
+    },
+    "2026": {
+     "events": 15576,
+     "excluded": 429,
+     "excluded_pct": 2.75
+    }
+   }
+  }
+ },
+ "calendar_source": "FinMind TAIEX"
+}

@@ -120,6 +120,10 @@ class FragmentStructureTests(unittest.TestCase):
         self.assertIn("prefetch_image(storage_url, storage_key, storage_bucket, active, \"reveal\")",
                       self.source)
         self.assertIn("image_bytes, image_cache_hit = storage_image(", self.source)
+        # V2 live-render source: reveal is only rendered into the server cache.
+        self.assertIn("live_renderer.prefetch(active, \"reveal\")", self.source)
+        self.assertIn("image_bytes, image_cache_hit = live_renderer.get(active, view)", self.source)
+        self.assertNotIn("st.image(live_renderer.prefetch(", self.source)
         self.assertNotIn("st.image(prefetch_image(", self.source)
         self.assertNotIn("st.session_state[\"reveal_png\"]", self.source)
 

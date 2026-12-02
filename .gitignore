@@ -1,3 +1,5 @@
 .streamlit/secrets.toml
 training_app/.streamlit/secrets.toml
 training_app/data/
+__pycache__/
+*.pyc
