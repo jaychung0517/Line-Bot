@@ -47,12 +47,16 @@ def run(provider, out_dir: Path, backfill_from: str = BACKFILL_FROM, now=None) -
             scanned |= {x for x in v.split(";") if x}
     status, note, new = "OK", "", []
     todo = []
+    today = data.get("today") or asof
+    include_today = True
     if not data.get("market_open", True):
-        status, note = "MARKET_CLOSED", "今日休市或無今日行情"
+        status, note, include_today = "NO_TODAY_BAR", "今日行情未取得（休市或盤後過晚）；只補跑今天以前的日期", False
     elif data.get("coverage", 1.0) < MIN_COVERAGE:
-        status, note = "LOW_COVERAGE", f"資料覆蓋率 {data.get('coverage', 0):.0%} < {MIN_COVERAGE:.0%}，不產生訊號"
-    elif asof is not None:
-        all_dates = sorted(d for d in panel["date"].unique() if backfill_from <= d <= asof)
+        status, include_today = "LOW_COVERAGE", False
+        note = f"今日資料覆蓋率 {data.get('coverage', 0):.0%} < {MIN_COVERAGE:.0%}，今天不產生訊號；只補跑今天以前的日期"
+    if asof is not None:
+        all_dates = sorted(d for d in panel["date"].unique()
+                           if backfill_from <= d <= asof and (include_today or d < today))
         todo = [d for d in all_dates if d not in scanned]
         for d in todo:
             s = signals_asof(panel, data.get("taiex"), d)

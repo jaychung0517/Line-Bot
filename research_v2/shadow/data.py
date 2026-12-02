@@ -39,6 +39,7 @@ class ProductionProvider:
         import pattern_scanner_stage1_integrated as ps
         tw_now = ps.now_tw()
         today = tw_now.strftime("%Y-%m-%d")
+        today_mis = tw_now.strftime("%Y%m%d")       # 證交所 MIS 的日期格式（與正式程式相同）
         universe = ps.fetch_universe()
         tickers = [code + suf for code, (name, suf) in universe.items()]
         frames = ps.load_history(tickers, tw_now)
@@ -47,10 +48,10 @@ class ProductionProvider:
         for code, (name, suf) in universe.items():
             t = code + suf
             r = rt.get(code)
-            if t in frames and r and r.get("date") == today:
+            if t in frames and r and r.get("date") == today_mis:
                 frames[t] = ps.merge_today(frames[t], r)
                 have_today += 1
         coverage = have_today / max(len(universe), 1)
         print(f"股票池 {len(universe)}、歷史 {len(frames)}、今日 K 棒 {have_today}（覆蓋率 {coverage:.0%}）")
         return {"frames": frames, "names": {c: n for c, (n, s) in universe.items()}, "taiex": _taiex(ps, today),
-                "coverage": coverage, "market_open": have_today > 0}
+                "coverage": coverage, "market_open": have_today > 0, "today": today}

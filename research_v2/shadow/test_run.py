@@ -55,3 +55,20 @@ def test_low_coverage_no_signals(tmp_path):
     run(f, tmp_path, backfill_from=f.d[-3].strftime("%Y-%m-%d"))
     r = read(tmp_path, "runs.csv")
     assert r.iloc[0]["status"] == "LOW_COVERAGE" and len(read(tmp_path, "signals.csv")) == 0
+
+
+def test_no_today_bar_still_backfills_history(tmp_path):
+    f = Fake(open_=False)
+    f.data["today"] = (f.d[-1] + pd.Timedelta(days=1)).strftime("%Y-%m-%d")   # 今天的 K 棒沒拿到
+    run(f, tmp_path, backfill_from=f.d[-3].strftime("%Y-%m-%d"))
+    r = read(tmp_path, "runs.csv")
+    assert r.iloc[0]["status"] == "NO_TODAY_BAR" and r.iloc[0]["scanned_dates"] == 3
+    assert len(read(tmp_path, "signals.csv")) == 1
+
+
+def test_low_coverage_skips_only_today(tmp_path):
+    f = Fake(coverage=0.5)
+    f.data["today"] = f.d[-1].strftime("%Y-%m-%d")                          # 今天的資料不完整
+    run(f, tmp_path, backfill_from=f.d[-3].strftime("%Y-%m-%d"))
+    r = read(tmp_path, "runs.csv")
+    assert r.iloc[0]["status"] == "LOW_COVERAGE" and r.iloc[0]["scanned_dates"] == 2
