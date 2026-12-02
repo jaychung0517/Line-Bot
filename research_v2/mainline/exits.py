@@ -68,45 +68,77 @@ def net_pct(buy, sells, costs: Costs, tick: float) -> float:
     return (proceeds - basis) / basis * 100
 
 
-def _run(O, H, L, C, i, *, stop=None, target=None, trail=None, hold=None, ts3=False):
-    """回傳 (j_exit, price, reason)。"""
-    entry = O[i + 1]
-    pending = None
-    last = min(len(O) - 1, i + POST + 5)
+def _path(O, H, L, C, i, *, entry=None, max_hold=POST, k1_open=True, stop=None, target=None, half_target=None,
+          trail=None, hold=None, ts3=False, trail_frac=None, atr_trail=None):
+    """逐日模擬一筆交易，回傳 (j_exit, sells=[(fraction, price)], reason)。
+
+    k1_open=False 表示進場日不是開盤成交（限價在盤中成交）：進場日不認列開盤價與停利，只檢查停損（保守）。
+    價格為 NaN 的日子視為無法成交，所有待執行的出場順延到下一個有效日。
+    half_target：達標先賣一半；之後 trail（均線）只用於剩下的一半。
+    """
+    entry = O[i + 1] if entry is None else entry
+    rem, sells, pending, hc = 1.0, [], None, -np.inf
+    last = min(len(O) - 1, i + max_hold + 10)
+
+    def done(j, px, why):
+        return j, sells + [(rem, px)], why
+
     for k in range(1, last - i + 1):
         j = i + k
+        if not np.isfinite(O[j]):
+            if pending is None and (k == hold or k == max_hold):
+                pending = "HOLD_DEFERRED" if k == hold else "MAX_HOLD_DEFERRED"
+            continue
         locked = _locked_down(O, H, L, C, j)
         if pending is not None:
             if not locked:
-                return j, O[j], pending
+                return done(j, O[j], pending)
             continue
-        if k > POST:  # 第 40 日鎖死後的順延
+        if k > max_hold:
             continue
-        if stop is not None and O[j] <= stop and k > 1:
+        intraday_tp = not (k == 1 and not k1_open)
+        if k > 1 and stop is not None and O[j] <= stop:
             if locked:
                 pending = "STOP_DEFERRED"; continue
-            return j, O[j], "STOP_GAP_OPEN"
-        if target is not None and O[j] >= target and k > 1:
-            return j, O[j], "TARGET_GAP_OPEN"
+            return done(j, O[j], "STOP_GAP_OPEN")
+        if k > 1 and target is not None and O[j] >= target:
+            return done(j, O[j], "TARGET_GAP_OPEN")
+        if k > 1 and half_target is not None and rem == 1.0 and O[j] >= half_target:
+            sells.append((0.5, O[j])); rem = 0.5
         if stop is not None and L[j] <= stop:
             if locked:
                 pending = "STOP_DEFERRED"; continue
-            return j, stop, "STOP"
-        if target is not None and H[j] >= target:
-            return j, target, "TARGET"
+            return done(j, stop, "STOP")
+        if intraday_tp and target is not None and H[j] >= target:
+            return done(j, target, "TARGET")
+        if intraday_tp and half_target is not None and rem == 1.0 and H[j] >= half_target:
+            sells.append((0.5, half_target)); rem = 0.5
         if hold is not None and k == hold:
             if locked:
                 pending = "HOLD_DEFERRED"; continue
-            return j, C[j], "HOLD"
-        if k == POST:
+            return done(j, C[j], "HOLD")
+        if k == max_hold:
             if locked:
                 pending = "MAX_HOLD_DEFERRED"; continue
-            return j, C[j], "MAX_HOLD"
-        if trail is not None and C[j] < trail[j]:
+            return done(j, C[j], "MAX_HOLD")
+        hc = max(hc, C[j])
+        if trail is not None and C[j] < trail[j] and (half_target is None or rem < 1.0):
+            pending = "TRAIL"
+        if trail_frac is not None and C[j] < hc * (1 - trail_frac):
+            pending = "TRAIL"
+        if atr_trail is not None and C[j] < hc - atr_trail:
             pending = "TRAIL"
         if ts3 and k == 3 and C[j] <= entry:
             pending = "TIME_STOP"
-    return last, C[last], "END_OF_DATA"
+    v = [j for j in range(i + 1, last + 1) if np.isfinite(C[j])]
+    jl = v[-1] if v else last
+    return done(jl, C[jl], "END_OF_DATA")
+
+
+def _run(O, H, L, C, i, **kw):
+    """第一輪介面：單一出場價。回傳 (j_exit, price, reason)。"""
+    j, sells, why = _path(O, H, L, C, i, **kw)
+    return j, sells[-1][1], why
 
 
 def structural_stop(O, H, L, C, i):
@@ -130,12 +162,12 @@ def structural_stop(O, H, L, C, i):
     return anchor, A
 
 
-def _row(xid, status, O, H, L, i, j=None, net=None, reason=None):
+def _row(xid, status, O, H, L, i, j=None, net=None, reason=None, entry=None):
     if j is None:
         return dict(exit_id=xid, status=status, net_pct=None, days=None, reason=reason, mfe_pct=None, mae_pct=None)
-    e = O[i + 1]
+    e = O[i + 1] if entry is None else entry
     return dict(exit_id=xid, status=status, net_pct=float(net), days=int(j - i), reason=reason,
-                mfe_pct=float((np.nanmax(H[i + 1:j + 1]) / e - 1) * 100),
+                mfe_pct=float((np.nanmax(H[i + 1:j + 1]) / e - 1) * 100),  # 含整個出場日區間
                 mae_pct=float((np.nanmin(L[i + 1:j + 1]) / e - 1) * 100))
 
 
@@ -219,4 +251,47 @@ def simulate_all(O, H, L, C, i, costs: Costs, tick: float) -> list[dict]:
         out.append(_row("PWH", "NO_TARGET", O, H, L, i))
     else:
         add("PWH", stop=stop, target=t1)
+    return out
+
+
+# ---- 第二輪：波段出場與限價進場（規格 2026-12-02-mainline-round2-swing-design §5–§6） ----
+SWING_IDS = ["H20", "H30", "H40", "EMA20X", "TRAIL10", "TRAIL15", "SL10_TP20", "SL10_TPNONE", "SL10_TP30",
+             "HALF20_EMA20", "ATR_TRAIL"]
+MAX_HOLD_R2 = 60
+
+
+def entry_price(O, H, L, C, i, mode: str):
+    """mode：OPEN（T+1 開盤）或 LIMIT_TC（以 T 收盤價掛限價）。回傳 (status, price)。"""
+    if i + 1 >= len(O) or not np.isfinite(O[i + 1]) or not np.isfinite(C[i]):
+        return "NO_TRADE", None
+    if O[i + 1] / C[i] - 1 >= LIMIT:
+        return "LIMIT_UP_OPEN", None
+    if mode == "OPEN" or O[i + 1] <= C[i]:
+        return "OK", float(O[i + 1])
+    if L[i + 1] <= C[i]:
+        return "OK", float(C[i])
+    return "NO_FILL", None
+
+
+def simulate_swing(O, H, L, C, i, costs: Costs, tick: float, entry: float, max_hold: int = MAX_HOLD_R2) -> list[dict]:
+    O, H, L, C = (np.asarray(x, float) for x in (O, H, L, C))
+    k1_open = bool(np.isclose(entry, O[i + 1]))
+    ema20 = _ema(C, 20)
+    tr = [max(H[j] - L[j], abs(H[j] - C[j - 1]), abs(L[j] - C[j - 1])) for j in range(i - 13, i + 1)]
+    A = float(np.nanmean(tr))
+    base = dict(entry=entry, max_hold=max_hold, k1_open=k1_open)
+    specs = {"H20": dict(hold=20), "H30": dict(hold=30), "H40": dict(hold=40), "EMA20X": dict(trail=ema20),
+             "TRAIL10": dict(trail_frac=0.10), "TRAIL15": dict(trail_frac=0.15),
+             "SL10_TP20": dict(stop=entry * 0.9, target=entry * 1.2), "SL10_TPNONE": dict(stop=entry * 0.9),
+             "SL10_TP30": dict(stop=entry * 0.9, target=entry * 1.3),
+             "HALF20_EMA20": dict(stop=entry * 0.9, half_target=entry * 1.2, trail=ema20),
+             "ATR_TRAIL": dict(stop=entry - 2 * A, atr_trail=3 * A) if A > 0 else None}
+    out = []
+    for xid in SWING_IDS:
+        sp = specs[xid]
+        if sp is None:
+            out.append(_row(xid, "INVALID_ATR", O, H, L, i, entry=entry))
+            continue
+        j, sells, why = _path(O, H, L, C, i, **base, **sp)
+        out.append(_row(xid, "OK", O, H, L, i, j, net_pct(entry, sells, costs, tick), why, entry=entry))
     return out

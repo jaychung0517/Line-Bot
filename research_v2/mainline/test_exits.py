@@ -107,3 +107,80 @@ def test_all_ids_returned_on_random_walk():
     assert [x["exit_id"] for x in res] == EXIT_IDS
     ok = [x for x in res if x["status"] == "OK"]
     assert len(ok) >= 23 and all(np.isfinite(x["net_pct"]) and 1 <= x["days"] <= 45 for x in ok)
+
+
+# ---- 第二輪：波段出場與限價進場 ----
+from research_v2.mainline.exits import SWING_IDS, entry_price, net_pct, simulate_swing  # noqa: E402
+
+
+def base2(n=I + 70, px=100.0):
+    return base(n, px)
+
+
+def sw(O, H, L, C, xid, entry=100.0):
+    return get(simulate_swing(O, H, L, C, I, COST_MAIN, 0.5, entry=entry), xid)
+
+
+def test_swing_ids():
+    assert len(SWING_IDS) == 11 and len(set(SWING_IDS)) == 11
+
+
+def test_limit_tc_fills_at_tclose_when_low_touches():
+    O, H, L, C = base2()
+    O[I + 1], H[I + 1], L[I + 1] = 102.0, 102.5, 100.0
+    assert entry_price(O, H, L, C, I, "LIMIT_TC") == ("OK", 100.0)
+
+
+def test_limit_tc_no_fill():
+    O, H, L, C = base2()
+    O[I + 1], H[I + 1], L[I + 1] = 102.0, 102.5, 100.5
+    assert entry_price(O, H, L, C, I, "LIMIT_TC")[0] == "NO_FILL"
+
+
+def test_limit_tc_open_below():
+    O, H, L, C = base2()
+    O[I + 1], L[I + 1] = 99.0, 98.5
+    assert entry_price(O, H, L, C, I, "LIMIT_TC") == ("OK", 99.0)
+
+
+def test_h40_and_max_hold_60():
+    O, H, L, C = base2()
+    assert sw(O, H, L, C, "H40")["days"] == 40
+    r = sw(O, H, L, C, "SL10_TPNONE")
+    assert r["days"] == 60 and r["reason"] == "MAX_HOLD"
+
+
+def test_trail10():
+    O, H, L, C = base2()
+    up = np.linspace(100, 130, 10)
+    C[I + 1:I + 11] = up; O[I + 2:I + 11] = up[:-1]; H[I + 1:I + 11] = up + 0.5; L[I + 1:I + 11] = up - 0.5
+    C[I + 11], H[I + 11], L[I + 11], O[I + 11] = 116.0, 130.0, 115.5, 129.0
+    O[I + 12], H[I + 12], L[I + 12], C[I + 12] = 115.0, 115.5, 114.5, 115.0
+    r = sw(O, H, L, C, "TRAIL10")
+    assert r["days"] == 12 and np.isclose(r["net_pct"], net(100, 115))
+
+
+def test_half20_same_day_stop_first():
+    O, H, L, C = base2()
+    H[I + 2], L[I + 2] = 121.0, 89.0
+    r = sw(O, H, L, C, "HALF20_EMA20")
+    assert np.isclose(r["net_pct"], net(100, 90)) and r["reason"] == "STOP"
+
+
+def test_half20_partial_then_ema():
+    O, H, L, C = base2()
+    C[I + 3:I + 10] = 125.0; O[I + 3:I + 10] = 121.0; H[I + 3:I + 10] = 125.5; L[I + 3:I + 10] = 120.5
+    O[I + 3], L[I + 3] = 119.0, 118.5  # 第 3 日盤中才到 +20%
+    C[I + 10], O[I + 10], H[I + 10], L[I + 10] = 100.0, 124.0, 124.5, 99.5
+    O[I + 11], H[I + 11], L[I + 11], C[I + 11] = 101.0, 101.5, 100.5, 101.0
+    r = sw(O, H, L, C, "HALF20_EMA20")
+    want = net_pct(100.0, [(0.5, 120.0), (0.5, 101.0)], COST_MAIN, 0.5)
+    assert r["days"] == 11 and np.isclose(r["net_pct"], want)
+
+
+def test_nan_day_defers_exit():
+    O, H, L, C = base2()
+    O[I + 20] = H[I + 20] = L[I + 20] = C[I + 20] = np.nan
+    O[I + 21] = 103.0; H[I + 21] = 103.5
+    r = sw(O, H, L, C, "H20")
+    assert r["days"] == 21 and np.isclose(r["net_pct"], net(100, 103))
