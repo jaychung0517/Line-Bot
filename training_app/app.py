@@ -10,6 +10,7 @@ from storage import RecordStore, training_db_error_label
 from rounds import latest_round, start_round, mark_viewed, case_key, pool_fingerprint, STAGE1
 from private_storage_source import BUCKET_NAME, load_private_catalog
 from image_prefetch import PrivateImagePrefetcher
+from live_gallery import MAX_PACK_BYTES, LiveRenderer, parse_pack
 from favorites import (
     FAVORITE_TAGS, add_favorite, remove_favorite, save_favorite_features,
     list_favorites, favorite_tag_options, visible_favorites, favorite_tag_counts,
@@ -140,7 +141,9 @@ def render_favorite_study(favorites, approved_pool, reviewer):
     view = "reveal" if showing else "blind"
     st.markdown(f"**收藏 {index + 1}/{len(available)} · 匿名案例 {row['chart_id']} · {'複盤' if showing else '盲看'}**")
     try:
-        if storage_active:
+        if live_active:
+            raw, _ = live_renderer.get(row, view)
+        elif storage_active:
             raw, _ = storage_image(
                 storage_url, storage_key, storage_bucket,
                 row[f"{view}_image"], row[f"{view}_sha256"],
@@ -228,6 +231,18 @@ def private_image_prefetcher():
     # One bounded, thread-safe in-memory cache shared across Streamlit reruns.
     # Background workers only call the verified private Storage fetcher.
     return PrivateImagePrefetcher()
+
+
+@st.cache_resource(show_spinner=False, ttl=3600)
+def live_source(path, url, key, bucket, obj):
+    # V2 即時繪圖：案例包只含正規化 K 線資料與結果，不含 PNG。
+    if path:
+        blob = Path(path).read_bytes()
+    else:
+        from private_storage_source import _bytes
+        blob = _bytes(url, key, bucket, obj, MAX_PACK_BYTES)
+    rows, windows = parse_pack(blob)
+    return rows, LiveRenderer(windows)
 
 
 def storage_image(url, key, bucket, image_path, image_sha):
@@ -324,9 +339,23 @@ storage_active = False
 rows, images = [], {}
 source_name = ""
 
+# V2 即時繪圖題庫：TRAINER_GALLERY_SOURCE=live 時啟用；未設定時維持原本 Supabase／Drive 流程。
+live_active = False
+live_renderer = None
+if str(secret("TRAINER_GALLERY_SOURCE", "")).lower().strip() == "live":
+    try:
+        rows, live_renderer = live_source(
+            str(secret("TRAINER_LIVE_PACK_PATH", "")).strip(), storage_url, storage_key,
+            storage_bucket, str(secret("TRAINER_LIVE_PACK_OBJECT", "live/live_pack_v1.zip")).strip())
+        live_active = True
+        source_name = "即時繪圖題庫（V2）"
+    except Exception as exc:
+        rows = []
+        st.warning("即時繪圖題庫讀取失敗，暫時改用原本圖庫：" + str(exc)[:120])
+
 # Private Storage takes priority only after an approved catalog exists.
 # Failed rollout does not interrupt the already working Drive OAuth/ZIP path.
-if storage_url and storage_key:
+if not live_active and storage_url and storage_key:
     try:
         rows = storage_catalog(storage_url, storage_key, storage_bucket)
         storage_active = True
@@ -334,7 +363,7 @@ if storage_url and storage_key:
     except Exception:
         st.warning("Supabase 私有圖庫尚未就緒，暫時使用既有 Google Drive／ZIP 來源。")
 
-if not storage_active:
+if not storage_active and not live_active:
     folder_id = str(secret("TRAINER_DRIVE_FOLDER_ID", "")).strip()
     service_account = secret("TRAINER_DRIVE_SERVICE_ACCOUNT_JSON")
     oauth_user = {
@@ -455,6 +484,8 @@ def render_training():
             if st.button("更新題庫", use_container_width=True):
                 if storage_active:
                     storage_catalog.clear()
+                if live_active:
+                    live_source.clear()
                 st.session_state["reveal_id"] = None
                 st.rerun()
 
@@ -581,7 +612,9 @@ def render_training():
         image_t0 = perf_counter()
         image_cache_hit = False
         try:
-            if storage_active:
+            if live_active:
+                image_bytes, image_cache_hit = live_renderer.get(active, view)
+            elif storage_active:
                 image_bytes, image_cache_hit = storage_image(
                     storage_url, storage_key, storage_bucket,
                     active[f"{view}_image"], active[f"{view}_sha256"])
@@ -598,9 +631,12 @@ def render_training():
         # st.image, session_state, a download button or browser before reveal.
         prefetch_enabled = str(secret("TRAINER_PREFETCH_ENABLED", "true")).lower() not in (
             "0", "false", "off", "no")
-        if storage_active and stage1_round and prefetch_enabled:
+        if (storage_active or live_active) and stage1_round and prefetch_enabled:
             if not showing_reveal:
-                prefetch_image(storage_url, storage_key, storage_bucket, active, "reveal")
+                if live_active:
+                    live_renderer.prefetch(active, "reveal")
+                else:
+                    prefetch_image(storage_url, storage_key, storage_bucket, active, "reveal")
             # At most one next blind image; NEVER preload all 200 cases.
             active_pos = next(
                 i for i, row in enumerate(ordered)
@@ -609,7 +645,10 @@ def render_training():
                 (row for row in ordered[active_pos + 1:]
                  if (row["dataset_sha"], row["chart_id"]) not in completed), None)
             if following is not None:
-                prefetch_image(storage_url, storage_key, storage_bucket, following, "blind")
+                if live_active:
+                    live_renderer.prefetch(following, "blind")
+                else:
+                    prefetch_image(storage_url, storage_key, storage_bucket, following, "blind")
         if str(secret("TRAINER_PERF_DIAGNOSTICS", "false")).lower() in ("1", "true", "on"):
             st.caption(
                 f"圖片伺服器端取得：{image_fetch_ms:.0f} ms"
@@ -732,10 +771,11 @@ def render_training():
             known_pct = (f"{fin['pct']:+.2f}%" if fin["pct"] is not None else "待主線同步")
             known_cash = (f"NT$ {fin['cash']:+,.0f}" if fin["cash"] is not None else "待主線同步")
             choice_text = f"你的判斷：{'買入' if completed[active_key][2]=='BUY' else '不買'} · " if scored_mode else ""
+            median_text = f'{float(fin["r"]):+.2f}R' if fin["r"] is not None else "無完整出場"
             st.markdown(
                 f'<div class="result-bar">{choice_text}研究分類：'
                 f'{"成功" if is_success(active) else "失敗"} · 八模式淨 R 中位數：'
-                f'{float(fin["r"]):+.2f}R · 淨報酬率：{known_pct} · '
+                f'{median_text} · 淨報酬率：{known_pct} · '
                 f'固定 NT${fixed_capital:,.0f} 損益：{known_cash}</div>',
                 unsafe_allow_html=True,
             )
