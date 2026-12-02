@@ -54,3 +54,15 @@ def test_first_in_20d_ignores_illiquid_events():
     e = ev.set_index("row")
     assert not e.at[300, "liquid"] and e.at[310, "liquid"]
     assert bool(e.at[310, "first_in_20d"]) is True
+
+
+def test_warm252_counts_valid_rows():
+    n = 400
+    v = np.full(n, 1_000_000)
+    v[:100] = 0            # 前 100 列無成交（旗標列）
+    v[300] = 3_000_000
+    o, c = np.full(n, 10.0), np.full(n, 10.0)
+    c[300] = 10.5
+    df = bars("1101", c, opens=o, vols=v)
+    ev = build_events(prepare_panel(df, calendar=list(df["date"])), calendar=None)
+    assert bool(ev.set_index("row").at[300, "warm252"]) is False

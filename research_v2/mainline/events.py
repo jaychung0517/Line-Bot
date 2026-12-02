@@ -3,7 +3,7 @@
 事件沿用 research_v2.qa_rules.events 的爆量與觀察窗乾淨判定，另外補：
   三個倍率（對 T−1 量、T−5..T−1 均量、T−60..T−1 均量，分母不含 T）
   first_in_20d：同股前 20 列內沒有其他流動性爆量紅 K 事件（非流動性事件一律 False）
-  warm252：T 之前至少 252 列
+  warm252：T 之前至少 252 根有效（無旗標）日 K
   censored：該股在 T+40 沒有資料
 """
 import json
@@ -69,7 +69,8 @@ def build_events(panel: pd.DataFrame, calendar: list[str] | None) -> pd.DataFram
                                 labels=["2-3", "3-5", "5+"]).astype(str)
     pos = g.cumcount().to_numpy()
     size = g["code"].transform("size").to_numpy()
-    ev["warm252"] = pos[rows] >= WARM
+    valid_before = (~panel["any_flag"]).astype(int).groupby(panel["code"]).cumsum() - (~panel["any_flag"]).astype(int)
+    ev["warm252"] = valid_before.to_numpy()[rows] >= WARM  # T 之前至少 252 根「有效」日 K
     ev["censored"] = pos[rows] + POST >= size[rows]
     # 只以流動性事件（與正式掃描器門檻一致的母體）判定 20 日內是否重複
     liq = ev[ev["liquid"]]

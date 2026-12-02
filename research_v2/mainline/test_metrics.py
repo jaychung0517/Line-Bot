@@ -49,3 +49,8 @@ def test_passes_requires_drop_top5_positive():
     assert not passes({**good, "mean_drop_top5": -0.01}, 0.7, -1)
     assert not passes({**good, "pos_year_ratio": 0.6}, 0.7, -1)
     assert not passes({**good, "worst_year_mean": -1.5}, 0.7, -1)
+
+
+def test_drop_top5_ceil():
+    s = summarize(trades(range(1, 31)))
+    assert np.isclose(s["mean_drop_top5"], np.mean(range(1, 29)))  # ceil(1.5)=2 筆

@@ -35,7 +35,9 @@ def pit_adjusted(panel: pd.DataFrame) -> pd.DataFrame:
 
 
 def _roll(g, col, n, fn, minp=None):
-    return g[col].transform(lambda s: getattr(s.rolling(n, min_periods=minp or n), fn)())
+    """長視窗容忍個別資料問題列：有效列 ≥ 90% 即計算。"""
+    minp = minp or int(np.ceil(0.9 * n))
+    return g[col].transform(lambda s: getattr(s.rolling(n, min_periods=minp), fn)())
 
 
 def _bar_level(a: pd.DataFrame) -> pd.DataFrame:

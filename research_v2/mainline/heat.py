@@ -15,11 +15,14 @@ MIN_MEMBERS = 5
 def industry_heat(adj: pd.DataFrame, industry: pd.DataFrame, events: pd.DataFrame,
                   mkt: pd.DataFrame | None = None) -> pd.DataFrame:
     """回傳 (industry, market, date) 為鍵、值為「截至該日」的熱度；attach_heat 再位移到 T。"""
-    p = adj[["code", "date", "money", "a_close"]].merge(industry, on="code", how="inner")
+    p = adj[["code", "date", "money", "a_close", "close"]].merge(industry, on="code", how="inner")
     p = p[p["market"].isin(["twse", "tpex"])].copy()
     p["valid"] = (p["money"] > 0) & p["a_close"].notna()
     p["m"] = p["money"].where(p["valid"], 0).astype(float)
-    p["ret"] = p.groupby("code", sort=False)["a_close"].pct_change(fill_method=None)
+    # 熱度 B 用「價格報酬」（不含息），與加權價格指數一致；|報酬| > 10.5%（減資、分割等）視為缺值
+    raw = p["close"].where(p["a_close"].notna())
+    p["ret"] = raw.groupby(p["code"], sort=False).pct_change(fill_method=None)
+    p.loc[p["ret"].abs() > 0.105, "ret"] = np.nan
     p["w"] = p.groupby("code", sort=False)["m"].shift(1)
     p["ret_ok"] = p["ret"].notna() & (p["w"] > 0)
     tot = p.groupby(["market", "date"])["m"].sum().rename("tot")

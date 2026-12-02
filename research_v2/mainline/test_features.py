@@ -106,3 +106,13 @@ def test_market_regime():
     dn = pd.DataFrame({"date": d, "close": np.linspace(12000, 10000, 200)})
     assert market_features(up).iloc[-1]["mkt_regime_t"] == "bull"
     assert market_features(dn).iloc[-1]["mkt_regime_tm1"] == "bear"
+
+
+def test_pattern_survives_one_flag_row():
+    n = 400
+    c = np.full(n, 10.0)
+    c[n - 2] = 10.5
+    v = np.full(n, 2_000_000)
+    v[n - 150] = 0  # 一列無成交（F_NO_TRADE）
+    df = bars("1101", c, highs=np.maximum(np.full(n, 10.1), c), lows=c - 0.1, vols=v)
+    assert bool(feats(df, n - 1)["prior_52w_breakout"]) is True

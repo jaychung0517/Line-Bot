@@ -6,7 +6,7 @@ MIN_YEAR_N = 10  # 筆數少於此的年份不列入正報酬年份比例與最�
 
 
 def _drop_top(v: np.ndarray, p: float) -> float:
-    k = int(np.floor(len(v) * p))
+    k = int(np.ceil(len(v) * p))  # 無條件進位：小樣本至少刪 1 筆
     return float(np.sort(v)[: len(v) - k].mean()) if len(v) - k > 0 else np.nan
 
 

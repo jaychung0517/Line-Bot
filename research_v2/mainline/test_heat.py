@@ -56,3 +56,27 @@ def test_heat_c_counts_window_tm5_tm1():
     h = attach_heat(ev_at(a, "1002", T), industry_heat(a, ind, evs), ind)
     assert h.at[0, "heat_c_n"] == 1
     assert h.at[0, "heat_c_nb"] == "1"
+
+
+def test_heat_b_uses_price_return():
+    from research_v2.mainline.features import market_features
+    D = 60
+    frames, ind = [], []
+    for j in range(12):
+        code = str(1001 + j)
+        c = np.full(N, 9.0)
+        f = np.ones(N)
+        if j < 6:
+            c[D:] = 8.55          # 除息 5%：價格指數會反映這個跌幅
+            f[D] = 0.95
+        df = bars(code, c)
+        df["factor"] = f
+        frames.append(df)
+        ind.append((code, "X" if j < 6 else "Y", "twse"))
+    p = prepare_panel(pd.concat(frames, ignore_index=True).sort_values(["code", "date"]), None)
+    a = pit_adjusted(p)
+    ind = pd.DataFrame(ind, columns=["code", "industry", "market"])
+    dates = sorted(a["date"].unique())
+    mkt = market_features(pd.DataFrame({"date": dates, "close": 10000.0}))
+    h = attach_heat(ev_at(a, "1002", D + 2), industry_heat(a, ind, pd.DataFrame(columns=["code", "date"]), mkt), ind)
+    assert h.at[0, "heat_b_ew"] < -4.5

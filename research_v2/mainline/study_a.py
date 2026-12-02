@@ -72,7 +72,7 @@ def screen(sub: np.ndarray, yr: np.ndarray) -> dict:
         mean = s.sum(0) / n
         srt = np.sort(sub, axis=0)
         cs = np.nancumsum(srt, axis=0)
-        k = n - np.floor(n * 0.05).astype(int)
+        k = n - np.ceil(n * 0.05).astype(int)
         drop5 = np.where(k > 0, cs[np.clip(k - 1, 0, None), np.arange(sub.shape[1])] / np.maximum(k, 1), np.nan)
         ys = []
         for y in np.unique(yr):
