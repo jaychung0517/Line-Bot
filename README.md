@@ -42,6 +42,15 @@ V2 探索基準（基準 A：所有通過驗收的流動性爆量紅 K，不加�
 - 規劃：主線回測對每個條件組合同時報告固定 R 倍數停利（1.5R／2R／3R）、EMA 追蹤、分批（E3）、第 3 日進展檢查有無等出場版本，並比較勝率、平均淨 R、尾端與資金效率；出場規則需事先登錄，不能事後挑最佳。
 - 以上為探索數字（`research_v2/labels.py`），尚未經正式回測、樣本外驗證或真實成交檢驗。
 
+### 主線大型回測 V2 結果（2026-12-02）
+
+完整報告（含三張條件卡）：[總結](research_v2/reports/mainline_summary_20261202.md)、[方案 A](research_v2/reports/mainline_a_20261202.md)、[方案 A 敏感度](research_v2/reports/mainline_a_all_events_20261202.md)、[方案 C](research_v2/reports/mainline_c_20261202.md)；PDF 存於私人 Drive「V2_主線回測報告_PDF」。規格與計畫：`docs/superpowers/specs/2026-12-02-mainline-backtest-design.md`、`docs/superpowers/plans/2026-12-02-mainline-backtest.md`；程式 `research_v2/mainline/`（`python -m pytest research_v2/mainline`）。
+
+- 爆量紅 K 不加條件，扣成本後不賺錢；條件篩選有效：訓練期選出且驗證通過的組合，2025–2026 保留期通過率 55.8%，對照組 18.3%。
+- **核心放在波段**：持有 20 日出場的組合保留期通過率 83%；持有 3～5 日、跌破 EMA5／10 即出場等短線規則幾乎無法穩定獲利。
+- 最穩定的規則（卡 1，高檔強勢續攻）：一年位階 80–100%、EMA20 乖離 +5～10%、EMA20 五日上升 >2%、隔日開盤不高於前收；停損 −10%、停利 +20%。2017–2026 共 538 筆，平均 +4.13%，刪前 5% 最賺後 +3.17%，10 年 9 年為正。
+- 保留期已使用；後續調整需以 2026-11-14 之後的新資料（影子掃描）驗證。正式掃描器、LINE、Kronos、Secrets 均未更動。
+
 **下一步：** 主線研究規格討論後才執行回測；副線即時繪圖題庫試用版已完成（`training_app/LIVE_GALLERY_ZH.md`），待使用者以電腦測試後決定合併。正式掃描器、LINE、Kronos、Secrets 均未更動。
 
 ---
