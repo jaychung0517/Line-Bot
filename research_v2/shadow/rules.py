@@ -55,6 +55,10 @@ def funnel(panel: pd.DataFrame, asof: str) -> dict:
     ev = build_events(p, None)
     e = ev[ev["date"] == asof]
     out = {"stocks": int((p["date"] == asof).sum()), "spike_red": int(len(e))}
+    liq = e[e["liquid"]]
+    out["flags"] = {k.replace("win_F_", ""): int(liq[k].sum()) for k in liq.columns if k.startswith("win_F_")}
+    day = p[p["date"] == asof]
+    out["flag_rows_today"] = {k.replace("F_", ""): int(day[k].sum()) for k in p.columns if k.startswith("F_")}
     for k in ("liquid", "clean", "warm252", "first_in_20d"):
         e = e[e[k]]
         out[k] = int(len(e))
