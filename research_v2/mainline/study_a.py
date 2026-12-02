@@ -30,9 +30,13 @@ NULL_SIZES = [100, 150, 200, 300, 500, 750, 1000, 1500, 2000, 3000, 5000, 10000,
 MIN_YEAR_N = 10
 
 
-def load_inputs(build: Path) -> tuple[pd.DataFrame, np.ndarray]:
+def load_inputs(build: Path, all_events: bool = False) -> tuple[pd.DataFrame, np.ndarray]:
+    """主要統計只用 first_in_20d；all_events=True 為敏感度版本（同股 20 日內重複事件也納入）。"""
     ev = pd.read_parquet(build / "events_features.parquet")
-    ev = ev[ev["first_in_20d"] & ~ev["censored"] & (ev["entry_status"] == "OK")].reset_index(drop=True)
+    keep = ~ev["censored"] & (ev["entry_status"] == "OK")
+    if not all_events:
+        keep &= ev["first_in_20d"]
+    ev = ev[keep].reset_index(drop=True)
     tr = pd.read_parquet(build / "trades.parquet", columns=["ev_id", "cost", "exit_id", "status", "net_pct"])
     tr = tr[(tr["cost"] == "main") & (tr["status"] == "OK")]
     w = tr.pivot(index="ev_id", columns="exit_id", values="net_pct").reindex(index=ev["ev_id"], columns=EXIT_IDS)
@@ -209,7 +213,7 @@ def report(ev, net, out: Path, factors=FACTORS, patterns=PATTERNS) -> str:
     n_tr, n_va = int(_period_mask(ev, "train").sum()), int(_period_mask(ev, "validate").sum())
     tested = int(len(tr[tr["k"] >= 2]))
     L += ["## 1. 樣本與測試規模", "",
-          f"- 訓練期 2016–2022 事件 {n_tr:,}；驗證期 2023–2024 事件 {n_va:,}；保留期 2025–2026 尚未開啟。",
+          f"- 訓練期 2016–2022 事件（實際自 2017 年起：需 252 根暖機） {n_tr:,}；驗證期 2023–2024 事件 {n_va:,}；保留期 2025–2026 尚未開啟。",
           f"- 2～4 因子組合 × 36 種出場，共測試 **{tested:,}** 個（組合, 出場）。隨機基準採第 99 百分位，"
           f"純運氣下仍預期約 {tested // 100:,} 個會「贏過隨機」，因此驗證期才是真正的篩選。", ""]
     for st in ("train", "validate", "holdout"):
@@ -284,10 +288,11 @@ def main():
     ap.add_argument("--out", required=True)
     ap.add_argument("--stage", required=True, choices=list(PERIODS) + ["report"])
     ap.add_argument("--confirm-holdout", action="store_true")
+    ap.add_argument("--all-events", action="store_true", help="敏感度：納入 20 日內重複事件")
     a = ap.parse_args()
     if a.stage == "holdout" and not a.confirm_holdout:
         raise SystemExit("保留期只能在使用者同意後執行一次：加 --confirm-holdout")
-    ev, net = load_inputs(Path(a.build))
+    ev, net = load_inputs(Path(a.build), a.all_events)
     if a.stage == "report":
         txt = report(ev, net, Path(a.out))
         (Path(a.out) / "report_a.md").write_text(txt)

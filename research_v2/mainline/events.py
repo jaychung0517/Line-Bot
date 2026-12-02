@@ -2,7 +2,7 @@
 
 事件沿用 research_v2.qa_rules.events 的爆量與觀察窗乾淨判定，另外補：
   三個倍率（對 T−1 量、T−5..T−1 均量、T−60..T−1 均量，分母不含 T）
-  first_in_20d：同股前 20 列內沒有其他爆量紅 K 事件（以全部事件計，不只流動性）
+  first_in_20d：同股前 20 列內沒有其他流動性爆量紅 K 事件（非流動性事件一律 False）
   warm252：T 之前至少 252 列
   censored：該股在 T+40 沒有資料
 """
@@ -71,8 +71,11 @@ def build_events(panel: pd.DataFrame, calendar: list[str] | None) -> pd.DataFram
     size = g["code"].transform("size").to_numpy()
     ev["warm252"] = pos[rows] >= WARM
     ev["censored"] = pos[rows] + POST >= size[rows]
-    prev_row = ev.groupby("code", sort=False)["row"].shift(1)
-    ev["first_in_20d"] = (prev_row.isna() | ((ev["row"] - prev_row) > DEDUP)).to_numpy()
+    # 只以流動性事件（與正式掃描器門檻一致的母體）判定 20 日內是否重複
+    liq = ev[ev["liquid"]]
+    prev_row = liq.groupby("code", sort=False)["row"].shift(1)
+    ev["first_in_20d"] = False
+    ev.loc[liq.index, "first_in_20d"] = (prev_row.isna() | ((liq["row"] - prev_row) > DEDUP)).to_numpy()
     return ev
 
 

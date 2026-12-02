@@ -39,3 +39,18 @@ def test_censored_when_no_T_plus_40():
 def test_warm252_false_before_252_bars():
     ev = build_events(spike_panel(spikes=(200, 300)), calendar=None)
     assert ev["warm252"].tolist() == [False, True]
+
+
+def test_first_in_20d_ignores_illiquid_events():
+    n = 400
+    v = np.full(n, 300_000)
+    v[300] = 900_000          # 爆量紅 K，但前 5 日均量 30 萬：非流動性事件
+    v[301:] = 1_200_000
+    v[310] = 4_000_000        # 流動性事件
+    o, c = np.full(n, 10.0), np.full(n, 10.0)
+    c[300] = c[310] = 10.5
+    df = bars("1101", c, opens=o, vols=v)
+    ev = build_events(prepare_panel(df, calendar=list(df["date"])), calendar=None)
+    e = ev.set_index("row")
+    assert not e.at[300, "liquid"] and e.at[310, "liquid"]
+    assert bool(e.at[310, "first_in_20d"]) is True
