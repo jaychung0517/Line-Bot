@@ -1,0 +1,11 @@
+{
+ "inputs": {
+  "stock_daily.parquet": "3b8db5521405299925847198be3b022f224a56d085b4128a3548329e08f08016",
+  "adj_factors.parquet": "30960338644debe952b011231daa4ce04d91a1d84bee2e9d12de305ed11946e0"
+ },
+ "events": 142586,
+ "entered": 141400,
+ "trade_rows": 10180800,
+ "limit": 0,
+ "industry_unknown_events": 734
+}
