@@ -24,3 +24,4 @@ def test_report_r2_market_adjusted(tmp_path):
     taiex = pd.DataFrame({"date": cal, "close": np.linspace(10000, 12000, len(cal))})
     txt = report_r2(folds, oos, ctl, ev, nets, factors=FACT, patterns=["low_base"], taiex=taiex)
     assert "同期大盤" in txt and "超額" in txt and "獨立波段數" in txt
+    assert "### 大盤調整基準" in txt

@@ -135,6 +135,19 @@ def report_r2(folds, oos, ctl, ev, nets, factors=FACTORS_R2, patterns=PATTERNS, 
                      f"{_f(o['mean_cons'].median())} | {_f(cadj * 100, 1)}% |")
         else:
             L.append(f"| {f.year} | {f.train_events:,} | {f.n_candidates:,} | {f.n_selected:,} | 0 | — | — | — |")
+    if taiex is not None:
+        L += ["", "### 大盤調整基準（全期，保守成本，持有 20／30 日）", "",
+              "| 母體 | 進場／出場 | 筆數 | 平均 % | 同期大盤 % | 超額 % | 獨立波段數 |", "|---|---|---:|---:|---:|---:|---:|"]
+        groups = {"全部事件": np.ones(len(ev), bool)}
+        if "mkt_ret20_tm1_b" in ev:
+            groups["只用「大盤近 20 日跌 ≥5%」"] = (ev["mkt_ret20_tm1_b"] == "<=-5").to_numpy()
+        for gname, gm in groups.items():
+            for col in ("OPEN|H20", "LIMIT_TC|H30"):
+                k = COLS.index(col)
+                v = xc[gm, k]
+                mr, ex, eps = market_check(ev.loc[gm, "date"].to_numpy(), v, taiex, HOLD_DAYS[col.split("|")[1]])
+                L.append(f"| {gname} | {col.replace('|', '／')} | {int(np.isfinite(v).sum()):,} | {_f(np.nanmean(v))} | {_f(mr)} | {_f(ex)} | "
+                         f"{eps if gname != '全部事件' else '—'} |")
     # 3. 出場
     L += ["", "## 3. 出場方式比較（滾動樣本外）", "",
           "「全部事件」為同年所有事件不加條件的保守成本平均（基準）；「入選規則」為該欄被選中的規則在當年的表現。", "",
@@ -184,12 +197,12 @@ def report_r2(folds, oos, ctl, ev, nets, factors=FACTORS_R2, patterns=PATTERNS, 
         tab = pd.concat([freq, pos, yrs], axis=1).fillna({"pos": np.nan, "oos_years": 0})
         top = tab[tab["freq"] >= CARD_MIN_FREQ].sort_values(["freq", "pos"], ascending=False)
         L += [f"被選中 ≥ {CARD_MIN_FREQ} 次的規則共 {len(top):,} 條（總共 {len(tab):,} 條曾被選中）。前 40 條：", "",
-              "| 規則（條件 | 進場 | 出場） | 被選中次數 | 樣本外有效年數 | 樣本外平均為正的年份比例 | 各年樣本外平均 %（保守） |",
+              "| 規則（條件／進場／出場） | 被選中次數 | 樣本外有效年數 | 樣本外平均為正的年份比例 | 各年樣本外平均 %（保守） |",
               "|---|---:|---:|---:|---|"]
         for rule, r in top.head(40).iterrows():
             g = oo[oo["rule"] == rule].sort_values("year")
             ys = "、".join(f"{int(y)}:{_f(v, 1)}" for y, v in zip(g["year"], g["mean_cons"]))
-            L.append(f"| {rule} | {int(r.freq)} | {int(r.oos_years)} | {_f(r.pos * 100, 0)}% | {ys} |")
+            L.append(f"| {rule.replace('|', '／')} | {int(r.freq)} | {int(r.oos_years)} | {_f(r.pos * 100, 0)}% | {ys} |")
         cards = top[(top["oos_years"] >= 3) & (top["pos"] >= CARD_MIN_POS)]
     else:
         L.append("沒有任何規則入選。")

@@ -42,6 +42,14 @@ V2 探索基準（基準 A：所有通過驗收的流動性爆量紅 K，不加�
 - 規劃：主線回測對每個條件組合同時報告固定 R 倍數停利（1.5R／2R／3R）、EMA 追蹤、分批（E3）、第 3 日進展檢查有無等出場版本，並比較勝率、平均淨 R、尾端與資金效率；出場規則需事先登錄，不能事後挑最佳。
 - 以上為探索數字（`research_v2/labels.py`），尚未經正式回測、樣本外驗證或真實成交檢驗。
 
+### 主線第二輪：聚焦波段（2026-12-02）
+
+[第二輪總結與條件卡](research_v2/reports/mainline_r2_summary_20261202.md)、[完整報告](research_v2/reports/mainline_r2_20261202.md)；以逐年滾動（每年只用過去資料挑規則）檢驗 2～3 條件規則 × 兩種進場（T+1 開盤、T 收盤限價）× 11 種波段出場，篩選用保守成本。
+
+- 最穩定的是「大盤近 20 日跌 ≥5% 後的爆量紅 K、持有 20～30 日」，但大部分來自大盤反彈（只用此條件超額 +0.8%）；加上個股條件（月線下彎、跌深）後超額約 +2～4%。十年只有約 19 波急跌，獨立樣本少。
+- 單純爆量紅 K 平均輸大盤（持有 30 日超額 −1.7%）。波段出場以固定持有 20～40 日最好；移動停利類很少通過。
+- 第一輪卡 1（高檔強勢）未通過第二輪；限價買法成交 85%、報酬與開盤相近。
+
 ### 主線大型回測 V2 結果（2026-12-02）
 
 完整報告（含三張條件卡）：[總結](research_v2/reports/mainline_summary_20261202.md)、[方案 A](research_v2/reports/mainline_a_20261202.md)、[方案 A 敏感度](research_v2/reports/mainline_a_all_events_20261202.md)、[方案 C](research_v2/reports/mainline_c_20261202.md)；PDF 存於私人 Drive「V2_主線回測報告_PDF」。規格與計畫：`docs/superpowers/specs/2026-12-02-mainline-backtest-design.md`、`docs/superpowers/plans/2026-12-02-mainline-backtest.md`；程式 `research_v2/mainline/`（`python -m pytest research_v2/mainline`）。
