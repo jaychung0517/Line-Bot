@@ -30,7 +30,7 @@ NULL_SIZES = [100, 150, 200, 300, 500, 750, 1000, 1500, 2000, 3000, 5000, 10000,
 MIN_YEAR_N = 10
 MIN_YEARS = 4        # 訓練期至少 4 個年份各有 ≥10 筆，正報酬年比例才有意義
 MIN_VALID_N = 30     # 驗證期至少 30 筆才算有效驗證
-CONTROL_N = 3000     # 對照組：訓練期未入選的組合抽樣數
+CONTROL_PER_EXIT = 150  # 對照組：每種出場各抽訓練期未入選的組合（依出場分層，避免出場組成不同造成假差異）
 
 
 def load_inputs(build: Path, all_events: bool = False) -> tuple[pd.DataFrame, np.ndarray]:
@@ -168,7 +168,7 @@ def run_stage(ev, net, stage, out: Path, factors=FACTORS, patterns=PATTERNS, nul
         cand = (res["k"] >= 2) & res["enough_years"]
         sel = res[cand & res["beats_null"] & res[f"pass_{min(GRID_POS)}_{min(GRID_WORST)}"]]
         ctl = res[cand & ~res.index.isin(sel.index)]
-        ctl = ctl.sample(min(CONTROL_N, len(ctl)), random_state=0)
+        ctl = ctl.sample(frac=1.0, random_state=0).groupby("exit_id").head(CONTROL_PER_EXIT)
         (out / "control_train.json").write_text(json.dumps(
             [{"combo": c, "exit_id": e} for c, e in zip(ctl["combo"], ctl["exit_id"])], ensure_ascii=False))
         res.to_parquet(out / "combos_train.parquet", index=False)
@@ -234,7 +234,7 @@ def report(ev, net, out: Path, factors=FACTORS, patterns=PATTERNS) -> str:
     n_tr, n_va = int(_period_mask(ev, "train").sum()), int(_period_mask(ev, "validate").sum())
     tested = int(len(tr[tr["k"] >= 2]))
     L += ["## 1. 樣本與測試規模", "",
-          f"- 訓練期 2016–2022 事件（實際自 2017 年起：需 252 根暖機） {n_tr:,}；驗證期 2023–2024 事件 {n_va:,}；保留期 2025–2026 尚未開啟。",
+          f"- 訓練期 2016–2022 事件（實際自 2017 年起：需 252 根暖機） {n_tr:,}；驗證期 2023–2024 事件 {n_va:,}；" + ("保留期 2025–2026 已執行一次。" if (out / "combos_holdout.parquet").exists() else "保留期 2025–2026 尚未開啟。"),
           f"- 2～4 因子組合 × 36 種出場，共測試 **{tested:,}** 個（組合, 出場）。隨機基準採第 99 百分位，"
           f"純運氣下仍預期約 {tested // 100:,} 個會「贏過隨機」，因此驗證期才是真正的篩選。", ""]
     for st in ("train", "validate", "holdout"):
@@ -335,6 +335,35 @@ def report(ev, net, out: Path, factors=FACTORS, patterns=PATTERNS) -> str:
         for _, r in t30.iterrows():
             L.append(f"| {r.combo} | {r.exit_id} | {_f(r.drop5_va)} | {int(r.n) if pd.notna(r.n) else 0:,} | "
                      f"{_f(r['mean'])} | {_f(r.drop5)} | {'✔' if bool(r.valid_pass) else '✘'} |")
+    strat = []
+    for st, label in (("validate", "驗證期 2023–2024"), ("holdout", "保留期 2025–2026")):
+        sf, cf = out / f"combos_{st}.parquet", out / f"combos_{st}_control.parquet"
+        if not (sf.exists() and cf.exists()):
+            continue
+        sel_df = pd.read_parquet(sf)
+        if st == "holdout" and (out / "combos_validate.parquet").exists():
+            vp = pd.read_parquet(out / "combos_validate.parquet")[["combo", "exit_id", "valid_pass"]].rename(
+                columns={"valid_pass": "vpass"})
+            sel_df = sel_df.merge(vp, on=["combo", "exit_id"])
+            sel_df = sel_df[sel_df["vpass"]]
+        ctl_df = pd.read_parquet(cf)
+        a = sel_df[sel_df["n"] >= MIN_VALID_N].groupby("exit_id")["valid_pass"].agg(["size", "mean"])
+        b = ctl_df[ctl_df["n"] >= MIN_VALID_N].groupby("exit_id")["valid_pass"].agg(["size", "mean"])
+        j = a.join(b, lsuffix="_sel", rsuffix="_ctl", how="inner")
+        if not len(j):
+            continue
+        w = j["size_sel"] / j["size_sel"].sum()
+        sel_rate, ctl_adj = float((w * j["mean_sel"]).sum()), float((w * j["mean_ctl"]).sum())
+        strat += ["", f"### {label}：入選組 vs 對照組（依出場分層）", "",
+                  f"同一種出場內比較，再依入選組的出場組成加權：入選組 **{sel_rate:.1%}**，"
+                  f"出場組成相同的對照組 **{ctl_adj:.1%}**，差距 {sel_rate - ctl_adj:+.1%}。", "",
+                  "| 出場 | 入選組 有效數 | 入選組 通過率 | 對照組 有效數 | 對照組 通過率 |", "|---|---:|---:|---:|---:|"]
+        for ex, r in j.sort_values("size_sel", ascending=False).iterrows():
+            strat.append(f"| {ex} | {int(r.size_sel):,} | {r.mean_sel:.1%} | {int(r.size_ctl):,} | {r.mean_ctl:.1%} |")
+    if strat:
+        L += ["", "## 7. 依出場分層的入選組 vs 對照組",
+              "", "不同出場方式本身的通過率差異很大（短線出場幾乎全部失敗）。為了只看「條件篩選」的效果，"
+              "在同一種出場內比較入選組與對照組。保留期的入選組只計入驗證也通過者。"] + strat
     L += ["", "## 已知限制", "",
           "- 存活者偏誤：2016 年後下市普通股約 46 檔無行情。產業分類為現行歸屬。",
           "- 只驗證盤後訊號、隔日開盤進場；無盤中資料。個股開高低量只做內部一致性檢查。",

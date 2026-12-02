@@ -95,3 +95,16 @@ def test_report_holdout_section(tmp_path):
     assert (tmp_path / "combos_holdout_control.parquet").exists()
     txt = report(ev, net, tmp_path, factors=FACT, patterns=["low_base"])
     assert "## 6. 保留期 2025–2026" in txt and "驗證通過組" in txt
+
+
+def test_control_stratified_per_exit_and_report(tmp_path):
+    from collections import Counter
+    from research_v2.mainline.study_a import CONTROL_PER_EXIT, report
+    ev, net = synth()
+    for st in ("train", "validate", "holdout"):
+        run_stage(ev, net, st, tmp_path, factors=FACT, patterns=["low_base"], null_reps=50)
+    ctl = json.loads((tmp_path / "control_train.json").read_text())
+    c = Counter(s["exit_id"] for s in ctl)
+    assert len(c) == len(EXIT_IDS) and max(c.values()) <= CONTROL_PER_EXIT
+    txt = report(ev, net, tmp_path, factors=FACT, patterns=["low_base"])
+    assert "依出場分層" in txt and "尚未開啟" not in txt
