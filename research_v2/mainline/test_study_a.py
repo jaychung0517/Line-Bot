@@ -1,0 +1,52 @@
+import json
+
+import numpy as np
+import pandas as pd
+
+from research_v2.mainline.exits import EXIT_IDS
+from research_v2.mainline.study_a import enumerate_combos, null_thresholds, run_stage
+
+
+def synth(n=3000, seed=0):
+    r = np.random.default_rng(seed)
+    years = r.choice([str(y) for y in range(2016, 2027)], n)
+    dates = [f"{y}-{m:02d}-{d:02d}" for y, m, d in zip(years, r.integers(1, 13, n), r.integers(1, 28, n))]
+    ev = pd.DataFrame({"ev_id": np.arange(n), "code": [str(1000 + k % 300) for k in range(n)], "date": dates,
+                       "year": years, "first_in_20d": True, "censored": False, "entry_status": "OK",
+                       "ratio_bucket": r.choice(["2-3", "3-5", "5+"], n),
+                       "pos252_t_b": r.choice(["0-20", "80-100"], n, p=[0.03, 0.97]),
+                       "mkt_regime_tm1": r.choice(["bull", "bear"], n)})
+    for p in ("low_base", "pattern_none"):
+        ev[p] = r.random(n) < 0.5
+    net = r.normal(0, 5, (n, len(EXIT_IDS)))
+    good = (ev["ratio_bucket"] == "5+") & (ev["mkt_regime_tm1"] == "bull")
+    net[good.to_numpy()] += 3.0
+    return ev, net
+
+
+FACT = {"ratio_bucket": "ratio_bucket", "pos252_t_b": "pos252_t_b", "mkt_regime_tm1": "mkt_regime_tm1"}
+
+
+def test_combo_min_sample_filter():
+    ev, net = synth()
+    period = np.ones(len(ev), bool)
+    res = enumerate_combos(ev, net, period, factors=FACT, patterns=["low_base"], min_n=100, min_dates=30)
+    assert len(res) > 0 and (res["n"] >= 100).all()
+    assert not res["combo"].str.contains("pos252_t_b=0-20").any()  # 3% × 3000 再交叉後不足 100 筆
+
+
+def test_random_null_monotone():
+    ev, net = synth()
+    thr = null_thresholds(net, np.ones(len(ev), bool), sizes=[100, 1000], reps=200, q=95)
+    a = thr[thr["size"] == 100].set_index("exit_id")["thr"]
+    b = thr[thr["size"] == 1000].set_index("exit_id")["thr"]
+    assert (a > b).mean() > 0.9
+
+
+def test_validate_reads_frozen_selection_only(tmp_path):
+    ev, net = synth()
+    run_stage(ev, net, "train", tmp_path, factors=FACT, patterns=["low_base"], null_reps=100)
+    sel = json.loads((tmp_path / "selected_train.json").read_text())
+    assert any("ratio_bucket=5+" in s["combo"] and "mkt_regime_tm1=bull" in s["combo"] for s in sel)
+    val = run_stage(ev, net, "validate", tmp_path, factors=FACT, patterns=["low_base"])
+    assert set(zip(val["combo"], val["exit_id"])) <= {(s["combo"], s["exit_id"]) for s in sel}
