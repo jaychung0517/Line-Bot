@@ -14,7 +14,8 @@ from concurrent.futures import ThreadPoolExecutor
 from threading import Lock
 
 import numpy as np
-import pandas as pd
+import pyarrow as pa
+import pyarrow.parquet as pq
 
 import kline_render
 
@@ -45,14 +46,46 @@ def parse_pack(blob: bytes):
     dataset_sha = manifest.get("series_sha256") or manifest["cases_sha256"]
     for r in rows:
         r["dataset_sha"] = dataset_sha
-    df = pd.read_parquet(io.BytesIO(win_b))
+    # 直接用 pyarrow 讀欄位（不經 pandas），降低常駐記憶體；案例包內每題的列是連續且依 x 排序
+    table = pq.read_table(io.BytesIO(win_b), columns=["chart_id", *SERIES])
+    ids = np.asarray(table.column("chart_id").to_pylist(), dtype=object)
+    cols = {k: table.column(k).to_numpy().astype("int16" if k == "x" else "float32", copy=False)
+            for k in SERIES}
+    del table
+    cut = np.flatnonzero(ids[1:] != ids[:-1]) + 1
+    starts = np.r_[0, cut]
+    ends = np.r_[cut, len(ids)]
     windows = {}
-    for cid, g in df.groupby("chart_id", sort=False):
-        g = g.sort_values("x")
-        windows[cid] = {k: g[k].to_numpy(dtype=float if k != "x" else int) for k in SERIES}
+    for s0, e0 in zip(starts, ends):
+        cid = ids[s0]
+        if cid in windows or np.any(np.diff(cols["x"][s0:e0]) != 1):
+            raise ValueError("案例包 K 線資料順序錯誤")
+        windows[cid] = {k: v[s0:e0] for k, v in cols.items()}
+    del ids
+    pa.default_memory_pool().release_unused()
     missing = [r["chart_id"] for r in rows if r["chart_id"] not in windows]
     if missing:
         raise ValueError(f"{len(missing)} 題缺少 K 線資料")
+    return rows, windows
+
+
+def merge_packs(blobs):
+    """合併多個案例包（例如依年份拆檔）。同一題出現在多個包時只保留一次；
+    所有包必須屬於同一題庫系列（dataset_sha 相同），否則收藏與輪次的鍵會混亂。"""
+    rows, windows, series = [], {}, set()
+    for blob in blobs:  # 可為產生器：一次只持有一個案例包的原始位元組
+        r, w = parse_pack(blob)
+        del blob
+        for row in r:
+            series.add(row["dataset_sha"])
+            if row["chart_id"] not in windows:
+                rows.append(row)
+                windows[row["chart_id"]] = w[row["chart_id"]]
+    if not rows:
+        raise ValueError("沒有可用的案例包")
+    if len(series) != 1:
+        raise ValueError("案例包屬於不同題庫系列，不能合併")
+    rows.sort(key=lambda r: (r["T"], r["chart_id"]))
     return rows, windows
 
 

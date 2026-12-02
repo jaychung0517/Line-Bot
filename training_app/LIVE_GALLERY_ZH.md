@@ -11,7 +11,7 @@ App 在伺服器端按需畫圖，版面與原本 GPT 圖庫 v2 相同（1600×9
 | | 預存 PNG | 即時繪圖 |
 |---|---|---|
 | 200 題 | 約 72 MB | **約 1.4 MB** |
-| 全部約 2 萬題成功案例 | 約 7 GB | 約 140 MB |
+| 全部 13,950 題成功案例 | 約 5 GB | 約 91 MB（11 個年份檔） |
 
 ## 速度（本機實測，200 題案例包）
 
@@ -33,16 +33,21 @@ App 在伺服器端按需畫圖，版面與原本 GPT 圖庫 v2 相同（1600×9
 
 ## 切換步驟（只需做一次）
 
-1. **上傳案例包**：Supabase → Storage → `kline-gallery-private` bucket → 建立資料夾 `live` →
-   上傳 `live_pack_v1.zip`（路徑必須是 `live/live_pack_v1.zip`）。bucket 保持 Private。
+1. **上傳案例包**：Supabase → Storage → `kline-gallery-private` bucket → 資料夾 `live` →
+   上傳所有案例包（例如 `success-reach-2R-v1_2016.zip`～`_2026.zip`）。bucket 保持 Private。
+   App 會讀取 `live` 資料夾內所有 `.zip` 並合併，同一題出現在多個檔案時只保留一次。
+   Supabase 免費方案單檔上限 50 MB，所以完整題庫依年份拆成 11 個檔（各約 3～11 MB）。
 2. **Streamlit Secrets** 新增一行：
    ```toml
    TRAINER_GALLERY_SOURCE = "live"
    ```
-   （若案例包放在其他路徑，再加 `TRAINER_LIVE_PACK_OBJECT = "live/檔名.zip"`。）
+   （只想用單一檔案時可加 `TRAINER_LIVE_PACK_OBJECT = "live/檔名.zip"`；資料夾名稱可用
+   `TRAINER_LIVE_PACK_PREFIX` 修改，預設 `live`。）
+   題庫只在 App 啟動或按「更新題庫」時下載，不會每小時重抓，以節省 Supabase 流量。
 3. **部署程式**：App 需使用含本功能的程式版本（`training_app/live_gallery.py`、`kline_render.py`、
-   更新後的 `requirements.txt` 與 `packages.txt`）。`packages.txt` 會安裝中文字型 `fonts-noto-cjk`，
-   第一次重新部署會比平常久幾分鐘。
+   `fonts/` 與更新後的 `requirements.txt`）。圖上的中文使用隨程式附帶的精簡 Noto Sans CJK TC 字型
+   （`training_app/fonts/`，SIL OFL 授權，約 300 KB），雲端不需安裝系統字型。
+   修改 `kline_render.py` 的中文文字後，要重跑 `fonts/make_subset.py` 重新產生字型（測試會檢查缺字）。
 4. 重新整理 App，進度列會顯示「即時繪圖題庫（V2）」。
 
 ## 切回原本圖庫
@@ -60,7 +65,7 @@ App 在伺服器端按需畫圖，版面與原本 GPT 圖庫 v2 相同（1600×9
 
 ```bash
 python -m research_v2.labels --data V2DATA --events events.parquet --out labels_all.parquet
-python -m research_v2.live_pack --data V2DATA --labels labels_all.parquet --out live_pack_v1.zip --n 200
+python -m research_v2.live_pack --data V2DATA --labels labels_all.parquet --out live_dir --n 0 --split-by-year
 python -m research_v2.gallery --pack live_pack_v1.zip --out samples --n 2   # 輸出 PNG 樣張檢查
 ```
 
