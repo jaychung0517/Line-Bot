@@ -123,7 +123,7 @@ def report(res: pd.DataFrame, imp: pd.DataFrame, preds: pd.DataFrame) -> str:
         L.append(f"| {ex} | " + " | ".join(f"{_f(t.get(y))}（{_f(b.get(y))}）" for y in YEARS) + " |")
     L += ["", "括號內為同年全部事件平均。", "", "## 3. 特徵重要性（平均 |SHAP|，各出場平均）隨年份變化：前 15", ""]
     piv = imp.groupby(["feature", "year"])["mean_abs_shap"].mean().unstack()
-    piv["avg"] = piv.mean(1)
+    piv["avg"] = piv.mean(axis=1)
     piv = piv.sort_values("avg", ascending=False).head(15)
     L += ["| 特徵 | " + " | ".join(str(c) for c in piv.columns[:-1]) + " | 平均 |", "|---|" + "---:|" * len(piv.columns)]
     for f_, r in piv.iterrows():
