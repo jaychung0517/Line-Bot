@@ -61,7 +61,12 @@ def run(provider, out_dir: Path, backfill_from: str = BACKFILL_FROM, now=None) -
     sig_new = pd.concat(new, ignore_index=True) if new else pd.DataFrame()
     if len(sig_new):
         sig_new["name"] = sig_new["code"].map(data.get("names", {}))
-    sigs = pd.concat([sig_old, sig_new], ignore_index=True) if len(sig_new) else sig_old
+    if not len(sig_new):
+        sigs = sig_old
+    elif not len(sig_old):
+        sigs = sig_new
+    else:
+        sigs = pd.concat([sig_old, sig_new], ignore_index=True)
     if len(sigs):
         sigs = sigs.drop_duplicates(["rule", "code", "date"], keep="first").sort_values(["date", "rule", "code"])
     sigs.to_csv(out / "signals.csv", index=False) if len(sigs) else pd.DataFrame(
