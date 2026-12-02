@@ -85,3 +85,13 @@ def test_validate_writes_control_group(tmp_path):
     ctl = pd.read_parquet(tmp_path / "combos_validate_control.parquet")
     sel = {(s["combo"], s["exit_id"]) for s in json.loads((tmp_path / "selected_train.json").read_text())}
     assert len(ctl) and not any((c, e) in sel for c, e in zip(ctl["combo"], ctl["exit_id"]))
+
+
+def test_report_holdout_section(tmp_path):
+    from research_v2.mainline.study_a import report
+    ev, net = synth()
+    for st in ("train", "validate", "holdout"):
+        run_stage(ev, net, st, tmp_path, factors=FACT, patterns=["low_base"], null_reps=50)
+    assert (tmp_path / "combos_holdout_control.parquet").exists()
+    txt = report(ev, net, tmp_path, factors=FACT, patterns=["low_base"])
+    assert "## 6. 保留期 2025–2026" in txt and "驗證通過組" in txt

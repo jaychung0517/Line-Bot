@@ -305,6 +305,36 @@ def report(ev, net, out: Path, factors=FACTORS, patterns=PATTERNS) -> str:
                      f"{_f(sm['mean_drop_top10'])} | {_f(sm['trim5_both'])} | {_f(sm['pos_year_ratio'])} | "
                      f"{_f(sm['worst_year_mean'])} | {_f(sm['monthly_max_dd'])} | [{_f(lo)}, {_f(hi)}] | "
                      f"{_f(sm['top_year_share'])} |")
+    ho_f = out / "combos_holdout.parquet"
+    if va_f.exists() and ho_f.exists():
+        ho = pd.read_parquet(ho_f)
+        mm = m.merge(ho[["combo", "exit_id", "n", "mean", "drop5", "valid_pass"]].rename(
+            columns={"n": "n_ho", "mean": "mean_ho", "drop5": "drop5_ho", "valid_pass": "pass_ho"}), on=["combo", "exit_id"])
+        V = mm[mm["valid_pass"]]
+        NV = mm[~mm["valid_pass"] & (mm["n_va"] >= MIN_VALID_N)]
+        rate = lambda d: (f"{int(d.loc[d['n_ho'] >= MIN_VALID_N, 'pass_ho'].sum()):,}／{int((d['n_ho'] >= MIN_VALID_N).sum()):,}"
+                          f"（{d.loc[d['n_ho'] >= MIN_VALID_N, 'pass_ho'].mean():.1%}）") if (d["n_ho"] >= MIN_VALID_N).any() else "—"
+        L += ["", "## 6. 保留期 2025–2026（只執行一次）", "",
+              f"通過標準同驗證期：保留期 n ≥ {MIN_VALID_N}、平均 > 0、刪前 5% 最賺後 > 0。", "",
+              "| 組別 | 保留期通過／有效（n ≥ 30） |", "|---|---:|",
+              f"| 驗證通過組（訓練入選且驗證通過） | {rate(V)} |",
+              f"| 訓練入選但驗證未通過 | {rate(NV)} |"]
+        hc_f = out / "combos_holdout_control.parquet"
+        if hc_f.exists():
+            hc = pd.read_parquet(hc_f).rename(columns={"n": "n_ho", "valid_pass": "pass_ho"})
+            L.append(f"| 對照組（訓練未入選） | {rate(hc)} |")
+        L += ["", "### 驗證通過組：依出場方式的保留期通過率", "", "| 出場 | 驗證通過組合數 | 保留期通過／有效 | 保留期平均（中位數）% |",
+              "|---|---:|---:|---:|"]
+        for ex, g in V.groupby("exit_id"):
+            gg = g[g["n_ho"] >= MIN_VALID_N]
+            L.append(f"| {ex} | {len(g):,} | {rate(g)} | {_f(gg['mean_ho'].median()) if len(gg) else '—'} |")
+        L += ["", "### 第 5 節前 30 名在保留期的表現", "",
+              "| 組合 | 出場 | 驗證 刪5% | 保留 n | 保留 平均 | 保留 刪5% | 保留通過 |", "|---|---|---:|---:|---:|---:|---|"]
+        t30 = top[["combo", "exit_id", "drop5_va"]].merge(
+            ho[["combo", "exit_id", "n", "mean", "drop5", "valid_pass"]], on=["combo", "exit_id"], how="left")
+        for _, r in t30.iterrows():
+            L.append(f"| {r.combo} | {r.exit_id} | {_f(r.drop5_va)} | {int(r.n) if pd.notna(r.n) else 0:,} | "
+                     f"{_f(r['mean'])} | {_f(r.drop5)} | {'✔' if bool(r.valid_pass) else '✘'} |")
     L += ["", "## 已知限制", "",
           "- 存活者偏誤：2016 年後下市普通股約 46 檔無行情。產業分類為現行歸屬。",
           "- 只驗證盤後訊號、隔日開盤進場；無盤中資料。個股開高低量只做內部一致性檢查。",
