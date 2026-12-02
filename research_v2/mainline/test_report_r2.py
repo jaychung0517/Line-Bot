@@ -13,3 +13,14 @@ def test_report_r2_sections(tmp_path):
     for s in SECTIONS:
         assert s in txt, s
     assert "條件" in txt and "背後的道理" in txt
+
+
+def test_report_r2_market_adjusted(tmp_path):
+    import numpy as np
+    import pandas as pd
+    ev, nets = synth()
+    folds, oos, ctl = run(ev, nets, tmp_path, factors=FACT, patterns=["low_base"], reps=50, log=lambda *_: None)
+    cal = sorted(ev["date"].unique())
+    taiex = pd.DataFrame({"date": cal, "close": np.linspace(10000, 12000, len(cal))})
+    txt = report_r2(folds, oos, ctl, ev, nets, factors=FACT, patterns=["low_base"], taiex=taiex)
+    assert "同期大盤" in txt and "超額" in txt and "獨立波段數" in txt

@@ -84,7 +84,27 @@ def _pass(df, col="mean_cons", d5="drop5_cons"):
     return (df[col] > 0) & (df[d5] > 0)
 
 
-def report_r2(folds, oos, ctl, ev, nets, factors=FACTORS_R2, patterns=PATTERNS, frozen_commit="") -> str:
+HOLD_DAYS = {"H20": 20, "H30": 30, "H40": 40}
+
+
+def market_check(ev_dates: np.ndarray, v: np.ndarray, taiex: pd.DataFrame, hold: int | None):
+    """回傳 (同期大盤平均 %, 超額平均 %, 獨立波段數)。大盤報酬取 T 收盤到 T+hold 收盤（固定持有出場才計算）；
+    波段：事件交易日依序排列，相隔 > 20 個交易日視為新的一波。"""
+    t = taiex.sort_values("date").reset_index(drop=True)
+    pos = {d: i for i, d in enumerate(t["date"])}
+    c = t["close"].to_numpy(float)
+    ok = np.isfinite(v)
+    idx = np.array(sorted({pos[d] for d in ev_dates[ok] if d in pos}))
+    episodes = 1 + int((np.diff(idx) > 20).sum()) if len(idx) else 0
+    if hold is None:
+        return np.nan, np.nan, episodes
+    mr = np.array([(c[pos[d] + hold] / c[pos[d]] - 1) * 100 if d in pos and pos[d] + hold < len(c) else np.nan
+                   for d in ev_dates])
+    good = ok & np.isfinite(mr)
+    return float(mr[good].mean()), float((v[good] - mr[good]).mean()), episodes
+
+
+def report_r2(folds, oos, ctl, ev, nets, factors=FACTORS_R2, patterns=PATTERNS, frozen_commit="", taiex=None) -> str:
     xm, xc = stack(nets, "main"), stack(nets, "cons")
     L = ["# 主線 V2 第二輪｜聚焦波段：逐年滾動選規則與條件卡", "",
          "> 逐筆淨報酬 %。主成本：手續費 0.1425%×2.8 折＋證交稅 0.3%；保守成本：手續費全額＋買賣各 1 檔滑價。"
@@ -206,6 +226,11 @@ def report_r2(folds, oos, ctl, ev, nets, factors=FACTORS_R2, patterns=PATTERNS, 
             L.append(f"| {cost} | {s['n']:,} | {_f(s['mean'])} | {_f(s['median'])} | {s['win_rate']:.0%} | "
                      f"{_f(s['mean_drop_top5'])} | {_f(sub['net_pct'].min())} | {_f(wm)} | {_f(s['pos_year_ratio'])} | "
                      f"{_f(s['worst_year_mean'])} |")
+        if taiex is not None:
+            mr, ex, eps = market_check(ev.loc[m, "date"].to_numpy(), xc[m, k], taiex, HOLD_DAYS.get(exit_id))
+            L += ["", f"大盤比較（保守成本）：同期大盤平均 {_f(mr)}%、超額（個股 − 大盤）{_f(ex)}%；"
+                      f"獨立波段數 **{eps}**（事件交易日相隔 > 20 個交易日算新的一波），實際獨立樣本約為此數。"
+                      + ("" if exit_id in HOLD_DAYS else "（非固定天數出場，未計算同期大盤）")]
         g = oos[(oos["rule"] == rule) & (oos["n"] >= MIN_OOS_N)].sort_values("year")
         L += ["", "逐年樣本外（保守成本）：" + "、".join(f"{int(y)} {_f(v, 1)}%（{int(n)} 筆）"
                                               for y, v, n in zip(g["year"], g["mean_cons"], g["n"])), ""]
@@ -232,12 +257,16 @@ def main():
     ap.add_argument("--build", required=True)
     ap.add_argument("--study", required=True)
     ap.add_argument("--frozen", default="")
+    ap.add_argument("--data", default="", help="V2 artifact 目錄（讀加權指數，計算同期大盤與超額）")
     ap.add_argument("--out", required=True)
     a = ap.parse_args()
     ev, nets = load(Path(a.build))
     st = Path(a.study)
+    from research_v2.mainline.events import load_taiex
+    ap_data = Path(a.data) if a.data else None
     txt = report_r2(pd.read_parquet(st / "r2_folds.parquet"), pd.read_parquet(st / "r2_oos.parquet"),
-                    pd.read_parquet(st / "r2_control.parquet"), ev, nets, frozen_commit=a.frozen)
+                    pd.read_parquet(st / "r2_control.parquet"), ev, nets, frozen_commit=a.frozen,
+                    taiex=load_taiex(ap_data) if ap_data else None)
     Path(a.out).write_text(txt)
     print(txt[:3000])
 
