@@ -122,7 +122,7 @@ def market_features(taiex: pd.DataFrame) -> pd.DataFrame:
 
 
 def _cut(x, edges, labels):
-    return pd.cut(x, edges, labels=labels, right=True).astype(str).replace("nan", "NA")
+    return pd.cut(x, edges, labels=labels, right=True).astype(object).fillna("NA")
 
 
 def bucketize(df: pd.DataFrame) -> pd.DataFrame:
