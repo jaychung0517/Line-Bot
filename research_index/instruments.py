@@ -35,7 +35,10 @@ def daily_returns(s: pd.DataFrame) -> pd.DataFrame:
     out = pd.DataFrame({"date": s["date"], "r_px": r_px, "r_tr": r_tr,
                         "r_50": r50, "src_50": np.where(a50.notna(), "actual", "sim"),
                         "r_l2": al2.where(al2.notna(), siml2), "src_l2": np.where(al2.notna(), "actual", "sim"),
-                        "r_tx": tx.pct_change(fill_method=None), "r_cash": CASH / 252})
+                        "r_tx": tx.pct_change(fill_method=None), "r_cash": CASH / 252,
+                        "taiex_close": s["taiex_close"],
+                        "tx_roll": (s["tx_contract"].ffill() != s["tx_contract"].ffill().shift()).to_numpy()
+                        if "tx_contract" in s else False})
     return out.iloc[1:].fillna({"r_tx": 0.0}).reset_index(drop=True)
 
 

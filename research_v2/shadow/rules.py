@@ -46,7 +46,14 @@ def frames_to_panel(frames: dict) -> pd.DataFrame:
         else:
             out["factor"] = 1.0
         rows.append(out)
-    return pd.concat(rows, ignore_index=True).sort_values(["code", "date"]).reset_index(drop=True)
+    panel = pd.concat(rows, ignore_index=True).sort_values(["code", "date"]).reset_index(drop=True)
+    # Yahoo 偶爾在休市日（颱風假等）放一筆全市場成交量 0 的 K 棒：超過一半股票量為 0 的日子整天刪除
+    zero_share = (panel["volume"] <= 0).groupby(panel["date"]).mean()
+    drop = sorted(zero_share[zero_share > 0.5].index)
+    if drop:
+        panel = panel[~panel["date"].isin(drop)].reset_index(drop=True)
+    panel.attrs["dropped_dates"] = drop
+    return panel
 
 
 def funnel(panel: pd.DataFrame, asof: str) -> dict:
