@@ -59,3 +59,9 @@ def test_report_renders(tmp_path):
     run_stage(ev, net, "validate", tmp_path, factors=FACT, patterns=["low_base"])
     txt = report(ev, net, tmp_path, factors=FACT, patterns=["low_base"])
     assert "驗證期 2023–2024" in txt and "前 10 名完整指標" in txt
+
+
+def test_screen_empty_subset():
+    from research_v2.mainline.study_a import screen
+    s = screen(np.empty((0, 3)), np.array([]))
+    assert (s["n"] == 0).all() and np.isnan(s["drop5"]).all()

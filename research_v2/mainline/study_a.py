@@ -58,6 +58,10 @@ def _levels(ev, factors, patterns):
 
 def screen(sub: np.ndarray, yr: np.ndarray) -> dict:
     """sub：m×E 淨報酬 %（NaN = 該出場無交易）；回傳每個出場的篩選指標陣列。"""
+    if sub.shape[0] == 0:
+        z = np.zeros(sub.shape[1], int)
+        nan = np.full(sub.shape[1], np.nan)
+        return {"n": z, "mean": nan, "drop5": nan, "pos_year_ratio": nan, "worst_year": nan, "years": z}
     valid = ~np.isnan(sub)
     n = valid.sum(0)
     s = np.where(valid, sub, 0.0)
