@@ -49,8 +49,8 @@ def run(ev: pd.DataFrame, net: pd.DataFrame, out: Path, exits=EXITS, years=YEARS
         y = net[ex]
         for Y in years:
             tr, te = walk_forward_split(ev["date"], Y)
-            tr &= y.notna().to_numpy()
-            te &= y.notna().to_numpy()
+            tr = tr & y.notna().to_numpy()
+            te = te & y.notna().to_numpy()
             if te.sum() < 100 or tr.sum() < 1000:
                 continue
             reg = lgb.LGBMRegressor(objective="huber", alpha=5.0, **PARAMS).fit(X[tr], y[tr])
@@ -93,3 +93,70 @@ def pooled(preds: pd.DataFrame, model="reg", q=0.10) -> pd.DataFrame:
                     "ci_lo": s["ci95_date_cluster"][0], "ci_hi": s["ci95_date_cluster"][1],
                     "base_mean": b["mean"], "base_drop5": b["mean_drop_top5"]})
     return pd.DataFrame(out)
+
+
+def _f(x, d=2):
+    return "—" if x is None or (isinstance(x, float) and not np.isfinite(x)) else f"{x:.{d}f}"
+
+
+def report(res: pd.DataFrame, imp: pd.DataFrame, preds: pd.DataFrame) -> str:
+    L = ["# 主線 V2｜方案 C 滾動機器學習研究報告", "",
+         "> 每年只用「該年第一個交易日往前 40 個交易日之前」的事件訓練 LightGBM，預測該年事件（真正樣本外）。"
+         "特徵 = 方案 A 全部因子（連續值）＋不依賴既有型態的通用形狀特徵。逐筆淨報酬 %（主成本）。"
+         "訓練與預測母體為全部可進場事件（含 20 日內重複）；另列只看 20 日內首次事件的結果。", "",
+         "## 1. 合併 2019–2026 樣本外：每年預測前 10%／20% 的事件", "",
+         "| 出場 | 模型 | 前 | 母體 | n | 平均 | 中位數 | 勝率 | 刪5% | 刪10% | 正年比 | 最差年 | 95% CI | 同期全部平均 | 同期全部刪5% |",
+         "|---|---|---|---|---:|---:|---:|---:|---:|---:|---:|---:|---|---:|---:|"]
+    for pop, pr in (("全部", preds), ("20日首次", preds[preds["first_in_20d"]])):
+        for model in ("reg", "clf"):
+            for q in (0.10, 0.20):
+                for _, r in pooled(pr, model, q).iterrows():
+                    L.append(f"| {r.exit_id} | {model} | {q:.0%} | {pop} | {int(r.n):,} | {_f(r['mean'])} | "
+                             f"{_f(r['median'])} | {r.win_rate:.0%} | {_f(r.mean_drop_top5)} | {_f(r.mean_drop_top10)} | "
+                             f"{_f(r.pos_year_ratio)} | {_f(r.worst_year_mean)} | [{_f(r.ci_lo)}, {_f(r.ci_hi)}] | "
+                             f"{_f(r.base_mean)} | {_f(r.base_drop5)} |")
+    L += ["", "## 2. 逐年：迴歸模型前 10% vs 全部事件（平均淨報酬 %）", "",
+          "| 出場 | " + " | ".join(str(y) for y in YEARS) + " |", "|---|" + "---:|" * len(YEARS)]
+    for ex, g in res.groupby("exit_id"):
+        t = g[(g.model == "reg") & (g.top == 0.10)].set_index("year")["mean"]
+        b = g[g.model == "all"].set_index("year")["mean"]
+        L.append(f"| {ex} | " + " | ".join(f"{_f(t.get(y))}（{_f(b.get(y))}）" for y in YEARS) + " |")
+    L += ["", "括號內為同年全部事件平均。", "", "## 3. 特徵重要性（平均 |SHAP|，各出場平均）隨年份變化：前 15", ""]
+    piv = imp.groupby(["feature", "year"])["mean_abs_shap"].mean().unstack()
+    piv["avg"] = piv.mean(1)
+    piv = piv.sort_values("avg", ascending=False).head(15)
+    L += ["| 特徵 | " + " | ".join(str(c) for c in piv.columns[:-1]) + " | 平均 |", "|---|" + "---:|" * len(piv.columns)]
+    for f_, r in piv.iterrows():
+        L.append(f"| {f_} | " + " | ".join(_f(v, 3) for v in r.to_numpy()) + " |")
+    L += ["", "## 已知限制", "", "- 2025–2026 已在方案 A 的保留期設計中；本方案逐年預測仍為模型未見資料，但研究設計可能受 A 影響。",
+          "- 同日多檔事件高度相關，信賴區間以交易日期分群 bootstrap。前 q% 依每年預測分數切分，實際上線時需以當時可得的分數門檻取代。",
+          "- 模型未調參（固定參數），避免在樣本外期間挑選設定。", ""]
+    return "\n".join(L)
+
+
+def main():
+    from research_v2.mainline.events import load_panel
+    from research_v2.mainline.features import pit_adjusted
+    from research_v2.mainline.generic_features import generic_features
+    ap = argparse.ArgumentParser()
+    ap.add_argument("--build", required=True)
+    ap.add_argument("--data", required=True)
+    ap.add_argument("--factors", default="research_v2/data/adj_factors.parquet")
+    ap.add_argument("--out", required=True)
+    a = ap.parse_args()
+    ev = pd.read_parquet(Path(a.build) / "events_features.parquet")
+    ev = ev[~ev["censored"] & (ev["entry_status"] == "OK")].reset_index(drop=True)
+    panel, _ = load_panel(Path(a.data), Path(a.factors))
+    ev = generic_features(pit_adjusted(panel), ev)
+    tr = pd.read_parquet(Path(a.build) / "trades.parquet", columns=["ev_id", "cost", "exit_id", "status", "net_pct"])
+    tr = tr[(tr["cost"] == "main") & (tr["status"] == "OK") & tr["exit_id"].isin(EXITS)]
+    net = tr.pivot(index="ev_id", columns="exit_id", values="net_pct").reindex(ev["ev_id"]).reset_index(drop=True)
+    res, imp, preds = run(ev, net, Path(a.out))
+    preds = preds.merge(ev[["ev_id", "first_in_20d"]], on="ev_id")
+    txt = report(res, imp, preds)
+    (Path(a.out) / "report_c.md").write_text(txt)
+    print(txt[:2000])
+
+
+if __name__ == "__main__":
+    main()

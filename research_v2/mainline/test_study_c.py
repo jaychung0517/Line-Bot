@@ -37,3 +37,19 @@ def test_walk_forward_embargo():
     first = sorted(x for x in dates if x >= "2019-01-01")[0]
     cut = list(dates)[list(dates).index(first) - 40]
     assert d[tr].max() < cut and d[te].str[:4].eq("2019").all() and te.sum() == 2 * sum(x[:4] == "2019" for x in dates)
+
+
+def test_run_and_report_on_synthetic(tmp_path):
+    from research_v2.mainline.study_c import report, run
+    r = np.random.default_rng(0)
+    n = 6000
+    dates = pd.Series(sorted(r.choice(pd.bdate_range("2016-01-04", "2020-12-31").strftime("%Y-%m-%d"), n)))
+    ev = pd.DataFrame({"ev_id": np.arange(n), "date": dates, "year": dates.str[:4], "code": "1101",
+                       "first_in_20d": True, "gap_t1": r.normal(0, 2, n), "ret_5": r.normal(0, 5, n)})
+    net = pd.DataFrame({"H5": ev["ret_5"] * 0.3 + r.normal(0, 3, n)})
+    res, imp, preds = run(ev, net, tmp_path, exits=["H5"], years=[2019, 2020], log=lambda *_: None)
+    top = res[(res.model == "reg") & (res.top == 0.10)]["mean"].mean()
+    base = res[res.model == "all"]["mean"].mean()
+    assert top > base
+    preds = preds.merge(ev[["ev_id", "first_in_20d"]], on="ev_id")
+    assert "樣本外" in report(res, imp, preds)
