@@ -87,30 +87,70 @@ def _pass(df, col="mean_cons", d5="drop5_cons"):
 HOLD_DAYS = {"H20": 20, "H30": 30, "H40": 40}
 
 
-def market_check(ev_dates: np.ndarray, v: np.ndarray, taiex: pd.DataFrame, hold: int | None):
-    """回傳 (同期大盤平均 %, 超額平均 %, 獨立波段數)。大盤報酬取 T 收盤到 T+hold 收盤（固定持有出場才計算）；
-    波段：事件交易日依序排列，相隔 > 20 個交易日視為新的一波。"""
-    t = taiex.sort_values("date").reset_index(drop=True)
+def market_check(ev_dates: np.ndarray, v: np.ndarray, bench: pd.DataFrame, hold: int | None) -> dict:
+    """與基準比較（固定持有出場才計算基準報酬；基準取 T 收盤到 T+hold 收盤）。
+    回傳 mkt（基準平均 %）、excess（個股 − 基準平均）、beta、alpha（= 個股平均 − beta × 基準平均）、episodes。"""
+    t = bench.sort_values("date").reset_index(drop=True)
     pos = {d: i for i, d in enumerate(t["date"])}
     c = t["close"].to_numpy(float)
     ok = np.isfinite(v)
     idx = np.array(sorted({pos[d] for d in ev_dates[ok] if d in pos}))
     episodes = 1 + int((np.diff(idx) > 20).sum()) if len(idx) else 0
+    out = {"mkt": np.nan, "excess": np.nan, "beta": np.nan, "alpha": np.nan, "episodes": episodes}
     if hold is None:
-        return np.nan, np.nan, episodes
+        return out
     mr = np.array([(c[pos[d] + hold] / c[pos[d]] - 1) * 100 if d in pos and pos[d] + hold < len(c) else np.nan
                    for d in ev_dates])
-    good = ok & np.isfinite(mr)
-    return float(mr[good].mean()), float((v[good] - mr[good]).mean()), episodes
+    g = ok & np.isfinite(mr)
+    if g.sum() < 3:
+        return out
+    x, y = mr[g], v[g]
+    beta = float(np.cov(y, x)[0, 1] / np.var(x, ddof=1)) if np.var(x) > 0 else np.nan
+    out.update(mkt=float(x.mean()), excess=float((y - x).mean()), beta=beta, alpha=float(y.mean() - beta * x.mean()))
+    return out
 
 
-def report_r2(folds, oos, ctl, ev, nets, factors=FACTORS_R2, patterns=PATTERNS, frozen_commit="", taiex=None) -> str:
+def ew_index(adj: pd.DataFrame) -> pd.DataFrame:
+    """等權、含息（還原價）的全市場普通股指數：每日各股報酬平均後累乘；|日報酬| > 10.5% 視為缺值。"""
+    r = adj.groupby("code", sort=False)["a_close"].pct_change(fill_method=None)
+    r = r.where(r.abs() <= 0.105)
+    m = r.groupby(adj["date"]).mean().fillna(0.0).sort_index()
+    return pd.DataFrame({"date": m.index, "close": 100 * np.cumprod(1 + m.to_numpy())})
+
+
+def episode_table(ev_dates: np.ndarray, v: np.ndarray, cal: list) -> pd.DataFrame:
+    """事件依交易日排序，相隔 > 20 個交易日視為新的一波；每波：起訖、筆數、平均、最差、勝率、任 5 日最多訊號數。"""
+    pos = {d: i for i, d in enumerate(cal)}
+    ok = np.isfinite(v) & np.array([d in pos for d in ev_dates])
+    df = pd.DataFrame({"d": ev_dates[ok], "v": v[ok]})
+    if not len(df):
+        return pd.DataFrame(columns=["start", "end", "n", "mean", "worst", "win", "max5"])
+    df["i"] = df["d"].map(pos)
+    df = df.sort_values("i")
+    df["ep"] = (df["i"].diff() > 20).cumsum()
+    rows = []
+    for _, g in df.groupby("ep"):
+        ii = g["i"].to_numpy()
+        max5 = max(int(((ii >= x) & (ii < x + 5)).sum()) for x in ii)
+        rows.append({"start": g["d"].iloc[0], "end": g["d"].iloc[-1], "n": len(g), "mean": g["v"].mean(),
+                     "worst": g["v"].min(), "win": (g["v"] > 0).mean(), "max5": max5})
+    return pd.DataFrame(rows)
+
+
+def report_r2(folds, oos, ctl, ev, nets, factors=FACTORS_R2, patterns=PATTERNS, frozen_commit="", taiex=None,
+              ew=None) -> str:
+    """taiex：加權價格指數（不含息）；ew：等權含息全市場指數（ew_index）。"""
     xm, xc = stack(nets, "main"), stack(nets, "cons")
     L = ["# 主線 V2 第二輪｜聚焦波段：逐年滾動選規則與條件卡", "",
          "> 逐筆淨報酬 %。主成本：手續費 0.1425%×2.8 折＋證交稅 0.3%；保守成本：手續費全額＋買賣各 1 檔滑價。"
          "**篩選一律用保守成本**。母體：流動性、乾淨、有效暖機 252 根、20 日內首次、T+60 有資料的爆量紅 K 事件。", "",
          "## 1. 方法與過程揭露", "",
-         f"- 規則、門檻、出場清單於提交 `{frozen_commit}` 凍結後才執行，結果產出前沒有再改動。",
+         f"- 選規則的程式（因子、門檻、出場清單）於提交 `{frozen_commit}` 凍結後才執行，選規則的結果產出前沒有再改動。",
+         "- **報告階段的設定是在看過滾動結果後才定的**：條件卡門檻（被選中 ≥4 次、樣本外有效年 ≥3、樣本外為正年份 ≥70%）、"
+         "每年至少 10 筆、條件重疊 >70% 只留一條。條件卡因此是**依樣本外結果挑出**的，卡上的逐年樣本外數字會偏樂觀。",
+         "- **新因子（大盤 20 日漲幅、K 棒實體、波動度等）來自方案 C 的特徵重要性**，而方案 C 已看過 2019–2026 每一年；"
+         "分段界線也是研究者在知道這些結果後訂的。所以 2021–2026 對「大盤急跌後反彈」這個主題並不是完全乾淨的樣本外。",
+         "- 熱度 B、C 的五分位界線沿用第一輪（以 2017–2026 全期計算），滾動時訓練期也用到後面年份的分布；只影響分段標籤。",
          "- 每個檢驗年 Y：只用 Y 第一個交易日往前 60 個交易日之前的事件挑規則（2～3 個條件 × 2 種進場 × 11 種波段出場），"
          f"入選需 n ≥ {MIN_N}、≥4 個年份各 ≥10 筆、刪前 5%（無條件進位）後 > 0、贏過以月為區塊的隨機基準 p99、"
          "正報酬年 ≥ 60%、最差年 ≥ −2%；再看入選規則在 Y 年的實際表現。",
@@ -119,7 +159,9 @@ def report_r2(folds, oos, ctl, ev, nets, factors=FACTORS_R2, patterns=PATTERNS, 
          "- 對照組：同一年、同一欄（進場×出場）中，訓練期沒有入選、但 n ≥ 100 的組合，每欄抽 150 個。", ""]
     # 2. 逐年
     L += ["## 2. 逐年樣本外總表", "",
-          f"樣本外通過 = 該年 ≥ {MIN_OOS_N} 筆、保守成本平均 > 0 且刪前 5% 後 > 0。對照組依入選組的欄位組成加權。", "",
+          f"樣本外通過 = 該年 ≥ {MIN_OOS_N} 筆、保守成本平均 > 0 且刪前 5% 後 > 0。對照組依入選組的欄位組成加權。"
+          "注意：同一年的入選規則高度重疊（同一批事件、同一個大盤急跌主題，只差進出場），實際證據約等於每年一個結果；"
+          "對照組沒有偏向大盤急跌，所以這張表比較的是「有沒有抓大盤急跌的時機」，不能直接解讀為選股能力。", "",
           "| 檢驗年 | 訓練事件 | 候選 | 入選 | 入選（該年 ≥10 筆） | 入選通過率 | 入選平均（中位數）% | 對照組通過率（同欄位組成） |",
           "|---|---:|---:|---:|---:|---:|---:|---:|"]
     for _, f in folds.iterrows():
@@ -135,9 +177,13 @@ def report_r2(folds, oos, ctl, ev, nets, factors=FACTORS_R2, patterns=PATTERNS, 
                      f"{_f(o['mean_cons'].median())} | {_f(cadj * 100, 1)}% |")
         else:
             L.append(f"| {f.year} | {f.train_events:,} | {f.n_candidates:,} | {f.n_selected:,} | 0 | — | — | — |")
-    if taiex is not None:
+    benches = [(n, b) for n, b in (("加權價格指數（不含息）", taiex), ("等權含息全市場", ew)) if b is not None]
+    if benches:
         L += ["", "### 大盤調整基準（全期，保守成本，持有 20／30 日）", "",
-              "| 母體 | 進場／出場 | 筆數 | 平均 % | 同期大盤 % | 超額 % | 獨立波段數 |", "|---|---|---:|---:|---:|---:|---:|"]
+              "個股報酬含息（還原價）且已扣成本；加權價格指數不含息、也不扣成本，所以對加權指數的超額會略偏高、"
+              "對等權含息指數較公平。beta／alpha 為逐筆報酬對同期基準報酬的迴歸。", "",
+              "| 母體 | 進場／出場 | 基準 | 筆數 | 平均 % | 同期基準 % | 超額 % | beta | alpha % |",
+              "|---|---|---|---:|---:|---:|---:|---:|---:|"]
         groups = {"全部事件": np.ones(len(ev), bool)}
         if "mkt_ret20_tm1_b" in ev:
             groups["只用「大盤近 20 日跌 ≥5%」"] = (ev["mkt_ret20_tm1_b"] == "<=-5").to_numpy()
@@ -145,9 +191,10 @@ def report_r2(folds, oos, ctl, ev, nets, factors=FACTORS_R2, patterns=PATTERNS, 
             for col in ("OPEN|H20", "LIMIT_TC|H30"):
                 k = COLS.index(col)
                 v = xc[gm, k]
-                mr, ex, eps = market_check(ev.loc[gm, "date"].to_numpy(), v, taiex, HOLD_DAYS[col.split("|")[1]])
-                L.append(f"| {gname} | {col.replace('|', '／')} | {int(np.isfinite(v).sum()):,} | {_f(np.nanmean(v))} | {_f(mr)} | {_f(ex)} | "
-                         f"{eps if gname != '全部事件' else '—'} |")
+                for bn, b in benches:
+                    r = market_check(ev.loc[gm, "date"].to_numpy(), v, b, HOLD_DAYS[col.split("|")[1]])
+                    L.append(f"| {gname} | {col.replace('|', '／')} | {bn} | {int(np.isfinite(v).sum()):,} | "
+                             f"{_f(np.nanmean(v))} | {_f(r['mkt'])} | {_f(r['excess'])} | {_f(r['beta'])} | {_f(r['alpha'])} |")
     # 3. 出場
     L += ["", "## 3. 出場方式比較（滾動樣本外）", "",
           "「全部事件」為同年所有事件不加條件的保守成本平均（基準）；「入選規則」為該欄被選中的規則在當年的表現。", "",
@@ -163,7 +210,7 @@ def report_r2(folds, oos, ctl, ev, nets, factors=FACTORS_R2, patterns=PATTERNS, 
     # 4. 進場
     L += ["", "## 4. 進場方式比較：T+1 開盤 vs T 收盤限價", ""]
     nO, nL = int(np.isfinite(nets[("OPEN", "cons")][:, 0]).sum()), int(np.isfinite(nets[("LIMIT_TC", "cons")][:, 0]).sum())
-    L += [f"- 成交事件數：開盤 {nO:,}；收盤限價 {nL:,}（{nL / max(nO, 1):.0%}）。限價買不到的多是隔天開高走高的股票。", "",
+    L += [f"- 成交事件數：開盤 {nO:,}；收盤限價 {nL:,}（{nL / max(nO, 1):.0%}）。", "",
           "全期（2017–2026，描述性、非樣本外）保守成本：", "",
           "| 出場 | 開盤 平均 | 開盤 刪5% | 限價 平均 | 限價 刪5% | 只有開盤買得到的事件 平均 |", "|---|---:|---:|---:|---:|---:|"]
     for k, x in enumerate(SWING_IDS):
@@ -172,6 +219,20 @@ def report_r2(folds, oos, ctl, ev, nets, factors=FACTORS_R2, patterns=PATTERNS, 
         d5 = lambda v: summarize(pd.DataFrame({"net_pct": v[np.isfinite(v)], "date": "2020-01-01", "year": "2020",
                                                "code": "x", "days": 0}))["mean_drop_top5"]
         L.append(f"| {x} | {_f(np.nanmean(a))} | {_f(d5(a))} | {_f(np.nanmean(b))} | {_f(d5(b))} | {_f(only.mean() if len(only) else np.nan)} |")
+    a, b = nets[("OPEN", "cons")], nets[("LIMIT_TC", "cons")]
+    both = np.isfinite(a[:, 0]) & np.isfinite(b[:, 0])
+    L += ["", f"兩種都成交的 {int(both.sum()):,} 個事件上比較（同一批事件）：", "",
+          "| 出場 | 開盤 平均 | 限價 平均 |", "|---|---:|---:|"]
+    for k, x in enumerate(SWING_IDS):
+        L.append(f"| {x} | {_f(np.nanmean(a[both, k]))} | {_f(np.nanmean(b[both, k]))} |")
+    L += ["", "「只有開盤買得到的事件」是隔天開高、而且整天沒回到前收的股票；這要到 T+1 收盤才知道，"
+          "不能當成進場前的條件。實際可操作的問法是「依隔天開盤跳空幅度分組，開盤就買」：", ""]
+    if "gap_t1_b" in ev:
+        L += ["| 隔天開盤跳空 | 筆數 | H20 平均 | H30 平均 | H40 平均 |", "|---|---:|---:|---:|---:|"]
+        for lvl in ["<=0", "0~1", "1~3", "3~5", ">5"]:
+            m = (ev["gap_t1_b"] == lvl).to_numpy()
+            L.append(f"| {lvl}% | {int(np.isfinite(a[m, 0]).sum()):,} | " + " | ".join(
+                _f(np.nanmean(a[m, SWING_IDS.index(x)])) for x in ("H20", "H30", "H40")) + " |")
     # 5. 新因子
     L += ["", "## 5. 新因子單獨效果（全期描述性，非樣本外）", "",
           "開盤進場、保守成本，各分段的平均淨報酬 %（括號內為筆數）。", ""]
@@ -196,7 +257,9 @@ def report_r2(folds, oos, ctl, ev, nets, factors=FACTORS_R2, patterns=PATTERNS, 
         yrs = oo.groupby("rule")["year"].nunique().rename("oos_years")
         tab = pd.concat([freq, pos, yrs], axis=1).fillna({"pos": np.nan, "oos_years": 0})
         top = tab[tab["freq"] >= CARD_MIN_FREQ].sort_values(["freq", "pos"], ascending=False)
-        L += [f"被選中 ≥ {CARD_MIN_FREQ} 次的規則共 {len(top):,} 條（總共 {len(tab):,} 條曾被選中）。前 40 條：", "",
+        crash = int(top.index.str.contains("大盤20日漲幅=<=-5", regex=False).sum())
+        L += [f"被選中 ≥ {CARD_MIN_FREQ} 次的規則共 {len(top):,} 條（總共 {len(tab):,} 條曾被選中），"
+              f"其中 {crash:,} 條（{crash / max(len(top), 1):.0%}）包含「大盤近 20 日跌 ≥5%」。前 40 條：", "",
               "| 規則（條件／進場／出場） | 被選中次數 | 樣本外有效年數 | 樣本外平均為正的年份比例 | 各年樣本外平均 %（保守） |",
               "|---|---:|---:|---:|---|"]
         for rule, r in top.head(40).iterrows():
@@ -239,19 +302,27 @@ def report_r2(folds, oos, ctl, ev, nets, factors=FACTORS_R2, patterns=PATTERNS, 
             L.append(f"| {cost} | {s['n']:,} | {_f(s['mean'])} | {_f(s['median'])} | {s['win_rate']:.0%} | "
                      f"{_f(s['mean_drop_top5'])} | {_f(sub['net_pct'].min())} | {_f(wm)} | {_f(s['pos_year_ratio'])} | "
                      f"{_f(s['worst_year_mean'])} |")
-        if taiex is not None:
-            mr, ex, eps = market_check(ev.loc[m, "date"].to_numpy(), xc[m, k], taiex, HOLD_DAYS.get(exit_id))
-            L += ["", f"大盤比較（保守成本）：同期大盤平均 {_f(mr)}%、超額（個股 − 大盤）{_f(ex)}%；"
-                      f"獨立波段數 **{eps}**（事件交易日相隔 > 20 個交易日算新的一波），實際獨立樣本約為此數。"
-                      + ("" if exit_id in HOLD_DAYS else "（非固定天數出場，未計算同期大盤）")]
+        hold = HOLD_DAYS.get(exit_id)
+        for bn, bdf in benches:
+            r = market_check(ev.loc[m, "date"].to_numpy(), xc[m, k], bdf, hold)
+            L += ["", f"對{bn}（保守成本）：同期 {_f(r['mkt'])}%、超額 {_f(r['excess'])}%、beta {_f(r['beta'])}、"
+                      f"alpha {_f(r['alpha'])}%" + ("" if hold else "（非固定天數出場，未計算）")]
+        if benches:
+            cal = list(benches[0][1].sort_values("date")["date"])
+            ep = episode_table(ev.loc[m, "date"].to_numpy(), xc[m, k], cal)
+            lose = int((ep["mean"] < 0).sum())
+            L += ["", f"**波段明細**（事件交易日相隔 > 20 個交易日算新的一波；共 {len(ep)} 波，其中 {lose} 波平均虧損）：", "",
+                  "| 起 | 訖 | 筆數 | 平均 % | 最差單筆 % | 勝率 | 任 5 日最多訊號 |", "|---|---|---:|---:|---:|---:|---:|"]
+            for _, e_ in ep.iterrows():
+                L.append(f"| {e_.start} | {e_.end} | {int(e_.n)} | {_f(e_['mean'])} | {_f(e_.worst)} | {e_.win:.0%} | {int(e_.max5)} |")
         g = oos[(oos["rule"] == rule) & (oos["n"] >= MIN_OOS_N)].sort_values("year")
         L += ["", "逐年樣本外（保守成本）：" + "、".join(f"{int(y)} {_f(v, 1)}%（{int(n)} 筆）"
                                               for y, v, n in zip(g["year"], g["mean_cons"], g["n"])), ""]
         by_regime = ev.loc[m, "mkt_regime_tm1"] if "mkt_regime_tm1" in ev else None
         if by_regime is not None:
-            rg = pd.Series(xc[m, k], index=by_regime.index).groupby(by_regime).agg(["size", "mean"])
+            rg = pd.Series(xc[m, k], index=by_regime.index).groupby(by_regime).agg(["count", "mean"])
             L.append("適用情境（依 T−1 大盤狀態，保守成本平均）：" + "、".join(
-                f"{i} {_f(rr['mean'])}%（{int(rr['size'])} 筆）" for i, rr in rg.iterrows()))
+                f"{i} {_f(rr['mean'])}%（{int(rr['count'])} 筆）" for i, rr in rg.iterrows()))
             L.append("")
     if n_card == 0:
         L.append("沒有規則同時達到條件卡標準。")
@@ -260,6 +331,9 @@ def report_r2(folds, oos, ctl, ev, nets, factors=FACTORS_R2, patterns=PATTERNS, 
           "- 存活者偏誤（約 46 檔下市股無行情）；T+60 前下市或資料結束的事件不列入。",
           "- 「乾淨事件」篩選會看 T+1～T+40 是否有停牌等問題，T+41～T+60 的資料問題日以順延處理。",
           "- 條件卡全期數字含訓練期；組合之間重疊，入選數量不代表獨立策略數。",
+          "- 保守成本對限價成交也加了買進滑價（限價單不會高於限價成交），對限價買法略為不利。",
+          "- ATR 移動停利的盤中停損不會上移，只在收盤判斷移動停利線。",
+          "- 資料到 T+60 前若長期停牌、只剩空白列，會以停牌前收盤出場（偏樂觀，罕見）；T+60 內下市者不列入（偏樂觀）。",
           "- 最終確認需靠 2026-11-14 之後的影子掃描。", ""]
     return "\n".join(L)
 
@@ -271,15 +345,20 @@ def main():
     ap.add_argument("--study", required=True)
     ap.add_argument("--frozen", default="")
     ap.add_argument("--data", default="", help="V2 artifact 目錄（讀加權指數，計算同期大盤與超額）")
+    ap.add_argument("--factors", default="research_v2/data/adj_factors.parquet")
     ap.add_argument("--out", required=True)
     a = ap.parse_args()
     ev, nets = load(Path(a.build))
     st = Path(a.study)
-    from research_v2.mainline.events import load_taiex
-    ap_data = Path(a.data) if a.data else None
+    from research_v2.mainline.events import load_panel, load_taiex
+    from research_v2.mainline.features import pit_adjusted
+    taiex = ew = None
+    if a.data:
+        taiex = load_taiex(Path(a.data))
+        panel, _ = load_panel(Path(a.data), Path(a.factors))
+        ew = ew_index(pit_adjusted(panel))
     txt = report_r2(pd.read_parquet(st / "r2_folds.parquet"), pd.read_parquet(st / "r2_oos.parquet"),
-                    pd.read_parquet(st / "r2_control.parquet"), ev, nets, frozen_commit=a.frozen,
-                    taiex=load_taiex(ap_data) if ap_data else None)
+                    pd.read_parquet(st / "r2_control.parquet"), ev, nets, frozen_commit=a.frozen, taiex=taiex, ew=ew)
     Path(a.out).write_text(txt)
     print(txt[:3000])
 
