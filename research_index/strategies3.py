@@ -48,7 +48,7 @@ def event_vol_trend(f, ema=120, band=0.0, target=20.0, vol_kind="20d", thresh=0.
     for i in range(n):
         goal = want[i] if above[i] else 0.0
         flip = i > 0 and above[i] != above[i - 1]
-        if i > 0 and (flip or abs(goal - cur) >= thresh - 1e-12):
+        if i > 0 and (flip or abs(goal - cur) >= thresh - 1e-12) and abs(goal - cur) > 1e-12:
             cur = goal
             trade[i] = True
         rows.append(weights_from_exposure(cur, vehicle))
