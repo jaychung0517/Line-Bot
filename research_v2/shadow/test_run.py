@@ -1,0 +1,57 @@
+import numpy as np
+import pandas as pd
+
+from research_v2.shadow.run import run
+from research_v2.shadow.testkit import dates, frame, trend
+
+N = 300
+
+
+class Fake:
+    def __init__(self, n=N, coverage=1.0, open_=True):
+        d = dates(n)
+        up = trend(n, 50, 0.006)
+        self.d = d
+        self.data = dict(frames={"1101.TW": frame(up, d, spike_at=n - 1), "2002.TW": frame(np.full(n, 30.0), d)},
+                         names={"1101": "測試一", "2002": "測試二"},
+                         taiex=pd.DataFrame({"date": d.strftime("%Y-%m-%d"), "close": np.linspace(20000, 21000, n)}),
+                         coverage=coverage, market_open=open_)
+
+    def load(self):
+        return self.data
+
+
+def read(out, name):
+    return pd.read_csv(out / name, dtype={"code": str})
+
+
+def test_rerun_same_day_no_duplicates(tmp_path):
+    f = Fake()
+    start = f.d[-3].strftime("%Y-%m-%d")
+    run(f, tmp_path, backfill_from=start)
+    run(f, tmp_path, backfill_from=start)
+    s = read(tmp_path, "signals.csv")
+    assert len(s) == 1 and s.iloc[0]["rule"] == "R1C1" and s.iloc[0]["name"] == "測試一"
+    assert (tmp_path / "summary.md").exists() and (tmp_path / "positions.csv").exists()
+    r = read(tmp_path, "runs.csv")
+    assert len(r) == 2 and r.iloc[1]["new_signals"] == 0
+
+
+def test_second_day_only_new_dates(tmp_path):
+    full = Fake(n=N)
+    f1 = Fake(n=N)
+    f1.data = {**full.data, "frames": {k: v.iloc[:-1] for k, v in full.data["frames"].items()},
+               "taiex": full.data["taiex"].iloc[:-1]}
+    start = full.d[-3].strftime("%Y-%m-%d")
+    run(f1, tmp_path, backfill_from=start)          # 第一天：資料到倒數第二日，沒有爆量
+    assert len(read(tmp_path, "signals.csv")) == 0
+    run(full, tmp_path, backfill_from=start)        # 第二天：只掃新的一天
+    assert len(read(tmp_path, "signals.csv")) == 1
+    assert read(tmp_path, "runs.csv")["scanned_dates"].tolist() == [2, 1]
+
+
+def test_low_coverage_no_signals(tmp_path):
+    f = Fake(coverage=0.5)
+    run(f, tmp_path, backfill_from=f.d[-3].strftime("%Y-%m-%d"))
+    r = read(tmp_path, "runs.csv")
+    assert r.iloc[0]["status"] == "LOW_COVERAGE" and len(read(tmp_path, "signals.csv")) == 0

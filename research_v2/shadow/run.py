@@ -1,0 +1,140 @@
+"""影子掃描主程式：補跑未掃描的交易日 → 新增訊號 → 更新所有部位 → 寫 CSV 與摘要。
+
+輸出（out_dir，workflow 會推送到 shadow-signals 分支並上傳 Drive）
+  signals.csv    每筆訊號（不重複：rule＋code＋date）
+  positions.csv  每筆訊號的追蹤結果（每次重算）
+  runs.csv       每次執行紀錄（掃描了哪些日期、覆蓋率、狀態）
+  summary.md     各規則成績與最近訊號
+用法：python -m research_v2.shadow.run --out DIR [--backfill-from 2026-11-14]
+"""
+import argparse
+import datetime
+from pathlib import Path
+
+import numpy as np
+import pandas as pd
+
+from research_v2.mainline.features import pit_adjusted
+from research_v2.mainline.report_r2 import ew_index
+from research_v2.shadow.rules import RULES, frames_to_panel, signals_asof
+from research_v2.shadow.track import update_positions
+
+MIN_COVERAGE = 0.8
+BACKFILL_FROM = "2026-11-14"
+RESEARCH_REF = {"R1C1": "研究期 2017–2026 保守成本每筆平均 +3.47%（538 筆）",
+                "R2A": "研究期保守成本每筆平均 +9.75%，同期等權全市場 +9.01%（alpha ≈ 0）",
+                "R2B": "研究期保守成本每筆平均 +7.95%，同期等權全市場 +7.30%（alpha ≈ 0）"}
+STATUS_TXT = {"PENDING": "等待隔日", "NO_ENTRY_GAP": "隔日開高未買", "NO_FILL": "限價未成交", "LIMIT_UP": "開盤漲停未買",
+              "OPEN": "持有中", "CLOSED": "已出場", "NO_DATA": "無資料"}
+
+
+def _read(path: Path, **kw) -> pd.DataFrame:
+    return pd.read_csv(path, dtype={"code": str}, **kw) if path.exists() else pd.DataFrame()
+
+
+def run(provider, out_dir: Path, backfill_from: str = BACKFILL_FROM, now=None) -> dict:
+    out = Path(out_dir)
+    out.mkdir(parents=True, exist_ok=True)
+    now = now or datetime.datetime.now(datetime.timezone.utc)
+    data = provider.load()
+    sig_old = _read(out / "signals.csv")
+    runs = _read(out / "runs.csv")
+    panel = frames_to_panel(data["frames"]) if data["frames"] else pd.DataFrame()
+    asof = panel["date"].max() if len(panel) else None
+    scanned = set()
+    if len(runs) and "scanned_list" in runs:
+        for v in runs["scanned_list"].dropna().astype(str):
+            scanned |= {x for x in v.split(";") if x}
+    status, note, new = "OK", "", []
+    todo = []
+    if not data.get("market_open", True):
+        status, note = "MARKET_CLOSED", "今日休市或無今日行情"
+    elif data.get("coverage", 1.0) < MIN_COVERAGE:
+        status, note = "LOW_COVERAGE", f"資料覆蓋率 {data.get('coverage', 0):.0%} < {MIN_COVERAGE:.0%}，不產生訊號"
+    elif asof is not None:
+        all_dates = sorted(d for d in panel["date"].unique() if backfill_from <= d <= asof)
+        todo = [d for d in all_dates if d not in scanned]
+        for d in todo:
+            s = signals_asof(panel, data.get("taiex"), d)
+            if len(s):
+                new.append(s)
+    sig_new = pd.concat(new, ignore_index=True) if new else pd.DataFrame()
+    if len(sig_new):
+        sig_new["name"] = sig_new["code"].map(data.get("names", {}))
+    if not len(sig_new):
+        sigs = sig_old
+    elif not len(sig_old):
+        sigs = sig_new
+    else:
+        sigs = pd.concat([sig_old, sig_new], ignore_index=True)
+    if len(sigs):
+        sigs = sigs.drop_duplicates(["rule", "code", "date"], keep="first").sort_values(["date", "rule", "code"])
+    sigs.to_csv(out / "signals.csv", index=False) if len(sigs) else pd.DataFrame(
+        columns=["rule", "code", "date", "t_close", "name"]).to_csv(out / "signals.csv", index=False)
+    pos = pd.DataFrame()
+    if len(sigs) and len(panel):
+        ew = ew_index(pit_adjusted(panel))
+        pos = update_positions(sigs, panel, data.get("taiex"), ew)
+        pos["name"] = pos["code"].map(dict(zip(sigs["code"], sigs.get("name", sigs["code"]))))
+    pos.to_csv(out / "positions.csv", index=False)
+    run_row = {"run_utc": now.isoformat(timespec="seconds"), "asof": asof, "coverage": data.get("coverage"),
+               "status": status, "scanned_dates": len(todo), "scanned_list": ";".join(todo),
+               "new_signals": int(len(sig_new)), "note": note}
+    runs = pd.concat([runs, pd.DataFrame([run_row])], ignore_index=True)
+    runs.to_csv(out / "runs.csv", index=False)
+    (out / "summary.md").write_text(summary(sigs, pos, runs), encoding="utf-8")
+    return run_row
+
+
+def _f(x, d=2):
+    return "—" if x is None or (isinstance(x, float) and not np.isfinite(x)) else f"{x:+.{d}f}%"
+
+
+def summary(sigs: pd.DataFrame, pos: pd.DataFrame, runs: pd.DataFrame) -> str:
+    last = runs.iloc[-1] if len(runs) else {}
+    L = ["# 影子掃描成績單", "",
+         f"最後執行：{last.get('run_utc', '—')}（資料日 {last.get('asof', '—')}，狀態 {last.get('status', '—')}）", "",
+         "> 不發 LINE、不影響正式選股程式。報酬已扣成本（主成本：手續費 2.8 折＋證交稅；保守：全額手續費＋滑價）。"
+         "「同期等權全市場」用來判斷賺的是選股還是大盤。", "",
+         "## 各規則成績", "", "| 規則 | 訊號 | 已進場 | 已出場 | 已出場平均（保守） | 勝率 | 同期等權全市場 | 持有中 | 持有中平均（保守） | 研究期參考 |",
+         "|---|---:|---:|---:|---:|---:|---:|---:|---:|---|"]
+    for rule, desc in RULES.items():
+        p = pos[pos["rule"] == rule] if len(pos) else pd.DataFrame(columns=["status"])
+        n = int((sigs["rule"] == rule).sum()) if len(sigs) else 0
+        ent = p[p["status"].isin(["OPEN", "CLOSED"])]
+        c = p[p["status"] == "CLOSED"]
+        o = p[p["status"] == "OPEN"]
+        L.append(f"| {rule} | {n} | {len(ent)} | {len(c)} | {_f(c['ret_cons'].mean() if len(c) else None)} | "
+                 f"{(c['ret_cons'] > 0).mean():.0%} | {_f(c['bench_ew'].mean() if len(c) else None)} | {len(o)} | "
+                 f"{_f(o['ret_cons'].mean() if len(o) else None)} | {RESEARCH_REF[rule]} |"
+                 if len(c) else
+                 f"| {rule} | {n} | {len(ent)} | 0 | — | — | — | {len(o)} | {_f(o['ret_cons'].mean() if len(o) else None)} | "
+                 f"{RESEARCH_REF[rule]} |")
+    L += ["", "規則說明：", ""] + [f"- **{k}**：{v}" for k, v in RULES.items()]
+    L += ["", "## 最近 20 筆訊號", "", "| 訊號日 | 規則 | 代碼 | 名稱 | 狀態 | 進場日 | 進場價 | 持有天數 | 報酬（保守） | 同期等權全市場 | 出場原因 |",
+          "|---|---|---|---|---|---|---:|---:|---:|---:|---|"]
+    if len(pos):
+        for _, r in pos.sort_values("date", ascending=False).head(20).iterrows():
+            ep = f"{r['entry_price']:.2f}" if pd.notna(r.get("entry_price")) else "—"
+            L.append(f"| {r['date']} | {r['rule']} | {r['code']} | {r.get('name') or ''} | {STATUS_TXT.get(r['status'], r['status'])} | "
+                     f"{r.get('entry_date') or '—'} | {ep} | {int(r['days']) if pd.notna(r.get('days')) else '—'} | "
+                     f"{_f(r.get('ret_cons'))} | {_f(r.get('bench_ew'))} | {r.get('exit_reason') or '—'} |")
+    L += ["", "## 最近 10 次執行", "", "| 執行（UTC） | 資料日 | 狀態 | 覆蓋率 | 掃描日數 | 新訊號 | 備註 |", "|---|---|---|---:|---:|---:|---|"]
+    for _, r in runs.tail(10).iloc[::-1].iterrows():
+        cov = f"{float(r['coverage']):.0%}" if pd.notna(r.get("coverage")) else "—"
+        L.append(f"| {r['run_utc']} | {r['asof']} | {r['status']} | {cov} | {r['scanned_dates']} | {r['new_signals']} | "
+                 f"{r['note'] if pd.notna(r.get('note')) else ''} |")
+    return "\n".join(L) + "\n"
+
+
+def main():
+    from research_v2.shadow.data import ProductionProvider
+    ap = argparse.ArgumentParser()
+    ap.add_argument("--out", required=True)
+    ap.add_argument("--backfill-from", default=BACKFILL_FROM)
+    a = ap.parse_args()
+    print(run(ProductionProvider(), Path(a.out), a.backfill_from))
+
+
+if __name__ == "__main__":
+    main()

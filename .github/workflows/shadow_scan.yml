@@ -1,0 +1,86 @@
+name: Shadow Scan（影子掃描）
+
+# 每個交易日盤後掃描研究條件卡，紀錄存 shadow-signals 分支與 Drive；不發 LINE、不動正式選股程式。
+on:
+  schedule:
+    - cron: "40 7 * * 1-5"   # 台灣時間 15:40
+  workflow_dispatch:
+    inputs:
+      backfill_from:
+        description: "補跑起始日（只掃描尚未掃過的交易日）"
+        default: "2026-11-14"
+
+permissions:
+  contents: write
+
+concurrency:
+  group: shadow-scan
+  cancel-in-progress: false
+
+jobs:
+  shadow:
+    runs-on: ubuntu-latest
+    timeout-minutes: 120
+    steps:
+      - name: Checkout main
+        uses: actions/checkout@v4
+
+      - name: Checkout shadow-signals（不存在則建立）
+        run: |
+          set -e
+          url="https://x-access-token:${{ github.token }}@github.com/${{ github.repository }}.git"
+          if git ls-remote --exit-code --heads "$url" shadow-signals >/dev/null 2>&1; then
+            git clone --branch shadow-signals --single-branch "$url" shadow_out
+          else
+            mkdir shadow_out && cd shadow_out && git init -b shadow-signals && git remote add origin "$url"
+          fi
+
+      - name: Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+
+      - name: Install
+        run: |
+          python -m pip install --upgrade pip
+          python -m pip install -r requirements.txt google-api-python-client google-auth
+
+      - name: Unit tests
+        run: python -m pytest -q research_v2/shadow
+
+      - name: Taiwan date
+        id: d
+        run: echo "day=$(TZ=Asia/Taipei date +%F)" >> "$GITHUB_OUTPUT"
+
+      - name: History cache（與正式選股程式分開）
+        uses: actions/cache@v4
+        with:
+          path: shadow_history_cache.pkl
+          key: shadow-hist-${{ steps.d.outputs.day }}
+          restore-keys: shadow-hist-
+
+      - name: Scan
+        env:
+          HISTORY_CACHE: shadow_history_cache.pkl
+          STOCK_POOL_CACHE_FILE: shadow_stock_pool.json
+          CLOSED_NOTICE_FILE: shadow_closed_notice.txt
+        run: python -m research_v2.shadow.run --out shadow_out --backfill-from "${{ github.event.inputs.backfill_from || '2026-11-14' }}"
+
+      - name: Push shadow-signals
+        run: |
+          cd shadow_out
+          git config user.name "shadow-scan-bot"
+          git config user.email "actions@users.noreply.github.com"
+          git add -A
+          git commit -m "影子掃描 $(TZ=Asia/Taipei date '+%F %H:%M')" || echo "沒有變更"
+          git push origin shadow-signals
+
+      - name: Upload to Drive
+        continue-on-error: true
+        env:
+          TW_VOLUME_GDRIVE_CLIENT_ID: ${{ secrets.TW_VOLUME_GDRIVE_CLIENT_ID }}
+          TW_VOLUME_GDRIVE_CLIENT_SECRET: ${{ secrets.TW_VOLUME_GDRIVE_CLIENT_SECRET }}
+          TW_VOLUME_GDRIVE_REFRESH_TOKEN: ${{ secrets.TW_VOLUME_GDRIVE_REFRESH_TOKEN }}
+        run: >
+          python -m research_v2.shadow.drive --parent "${{ vars.TW_VOLUME_GDRIVE_FOLDER_ID }}"
+          shadow_out/summary.md shadow_out/signals.csv shadow_out/positions.csv shadow_out/runs.csv
