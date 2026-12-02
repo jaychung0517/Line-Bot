@@ -71,12 +71,14 @@ def attach_heat(events: pd.DataFrame, heat: pd.DataFrame, industry: pd.DataFrame
     inf = np.inf
     out["heat_a_b"] = pd.cut(out["heat_a"], [-inf, 0.8, 1.2, 1.5, inf], right=False,
                              labels=["<0.8", "0.8-1.2", "1.2-1.5", ">=1.5"]).astype(object).fillna("UNKNOWN")
-    out["heat_c_b"] = pd.cut(out["heat_c_n"], [-inf, 0.5, 1.5, 3.5, inf],
+    out["heat_c_nb"] = pd.cut(out["heat_c_n"], [-inf, 0.5, 1.5, 3.5, inf],
                              labels=["0", "1", "2-3", ">=4"]).astype(object).fillna("UNKNOWN")
     return out
 
 
 def bucket_heat_b(df: pd.DataFrame, col: str = "heat_b_vw") -> pd.Series:
     """全期五分位（規格指定）；缺值為 UNKNOWN。"""
+    if df[col].notna().sum() < 5:
+        return pd.Series("UNKNOWN", index=df.index, dtype=object)
     q = pd.qcut(df[col], 5, labels=["Q1", "Q2", "Q3", "Q4", "Q5"])
     return q.astype(object).fillna("UNKNOWN")

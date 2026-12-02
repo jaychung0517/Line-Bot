@@ -55,4 +55,4 @@ def test_heat_c_counts_window_tm5_tm1():
     evs = pd.DataFrame({"code": ["1003", "1004", "1005"], "date": [dates[T - 6], dates[T - 1], dates[T]]})
     h = attach_heat(ev_at(a, "1002", T), industry_heat(a, ind, evs), ind)
     assert h.at[0, "heat_c_n"] == 1
-    assert h.at[0, "heat_c_b"] == "1"
+    assert h.at[0, "heat_c_nb"] == "1"
