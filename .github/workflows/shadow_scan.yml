@@ -1,9 +1,8 @@
 name: Shadow Scan（影子掃描）
 
 # 每個交易日盤後掃描研究條件卡，紀錄存 shadow-signals 分支與 Drive；不發 LINE、不動正式選股程式。
+# 由 cron-job.org 於台灣時間週一至週五 15:40 呼叫 workflow_dispatch 觸發（GitHub 內建排程常延遲或漏跑，不使用）。
 on:
-  schedule:
-    - cron: "40 7 * * 1-5"   # 台灣時間 15:40
   workflow_dispatch:
     inputs:
       backfill_from:
