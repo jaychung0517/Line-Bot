@@ -64,6 +64,14 @@ jobs:
           restore-keys: |
             stock-pool-v1-
 
+      - name: Restore index notice state
+        uses: actions/cache/restore@v4
+        with:
+          path: index_sent_date.txt
+          key: index-sent-${{ github.run_id }}-${{ github.run_attempt }}
+          restore-keys: |
+            index-sent-
+
       - name: Run scanner
         env:
           LINE_CHANNEL_ACCESS_TOKEN: ${{ secrets.LINE_CHANNEL_ACCESS_TOKEN }}
@@ -71,10 +79,13 @@ jobs:
           CRT_TBS_MODE: wick
           SNAPSHOT_MIN_COVERAGE: '0.80'
           SNAPSHOT_DIR: snapshots
+          SNAPSHOT_AFTER: '13:31'
+          ENABLE_INDEX_STRATEGY: '1'
+          INDEX_SENT_FILE: index_sent_date.txt
         run: python pattern_scanner_stage1_integrated.py
 
       - name: Persist final close snapshots
-        # 程式僅盤後 14:10 後且行情覆蓋率達門檻時產生 snapshots/ 日期檔。
+        # 程式僅盤後 13:31 後（SNAPSHOT_AFTER）且行情覆蓋率達門檻時產生 snapshots/ 日期檔。
         run: |
           if [ -z "$(git status --porcelain -- snapshots/)" ]; then
             echo "無快照變更（盤中、休市或掃描覆蓋率不足），略過 commit。"
@@ -86,6 +97,13 @@ jobs:
           git commit -m "scanner: persist final session snapshots ${TZ:-Asia/Taipei}"
           BRANCH="${{ github.event.repository.default_branch }}"
           git push origin "HEAD:$BRANCH"
+
+      - name: Save index notice state
+        if: always() && hashFiles('index_sent_date.txt') != ''
+        uses: actions/cache/save@v4
+        with:
+          path: index_sent_date.txt
+          key: index-sent-${{ github.run_id }}-${{ github.run_attempt }}
 
       - name: Save latest stock pool cache
         if: always() && hashFiles('stock_pool_cache.json') != ''
