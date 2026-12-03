@@ -39,3 +39,11 @@ def test_topup_uses_cash_first():
     c = simulate_margin(r, plan, np.r_[True, np.zeros(n - 1, bool)], policy="topup",
                         costs=Costs(0, 0, 0), terms=MarginTerms(rate=0.0))
     assert c.attrs["liquidations"] == 0 and np.isclose(c["w_50"].iloc[-1] * c["equity"].iloc[-1], 0.5)
+
+
+def test_equal_value_margin_position():
+    from research_index.strategies6 import combined_margin
+    f = frame(crash_rebound())
+    p, _ = combined_margin(f, y_bottom=1 / 1.4, kind="dd", x=25)
+    i = int(np.argmax(p["y"].to_numpy()))
+    assert np.isclose(p["base"][i] - 0.4 * p["y"][i], p["y"][i])     # 0050 市值 ＝ 正 2 市值

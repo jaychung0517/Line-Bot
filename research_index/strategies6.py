@@ -33,3 +33,14 @@ def combined_margin_cash(f, fund=MarginTerms().fund, **kw):
     y = np.clip(e - 1, 0, 1)
     base = np.where(e > 1, 2 - e + fund * y, e)
     return pd.DataFrame({"base": base, "y": y}), _flags(e)
+
+
+def combined_margin(f, y_bottom=1 / 1.4, fund=MarginTerms().fund, kind="dd", x=25, target=20.0, cap=1.5):
+    """B＋I＋底部，加碼一律用融資：底部期間融資正 2 ＝ y_bottom（等值版 1/1.4：0050 與正 2 市值相同），
+    其餘時間照 I 的曝險以融資補足（y ＝ (曝險 − 1) ÷ (2 − fund)）。"""
+    e_i = exposure_of(b_lever_vol(f, target, cap)[0])
+    b = _b_state(f)
+    on = bottom_episodes(f, kind, x) & b
+    y = np.where(on, y_bottom, np.clip((e_i - 1) / (2 - fund), 0, None))
+    base = (e_i > 0).astype(float)
+    return pd.DataFrame({"base": base, "y": y}), _flags(base) | _flags(y)
