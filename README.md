@@ -42,6 +42,10 @@ V2 探索基準（基準 A：所有通過驗收的流動性爆量紅 K，不加�
 - 規劃：主線回測對每個條件組合同時報告固定 R 倍數停利（1.5R／2R／3R）、EMA 追蹤、分批（E3）、第 3 日進展檢查有無等出場版本，並比較勝率、平均淨 R、尾端與資金效率；出場規則需事先登錄，不能事後挑最佳。
 - 以上為探索數字（`research_v2/labels.py`），尚未經正式回測、樣本外驗證或真實成交檢驗。
 
+### 台股大盤策略四組候選（2026-12-03）
+
+[四組候選完整說明](research_index/reports/index_candidates_20261203.md)：B、B＋I、B＋底部加碼、B＋I＋底部（皆不融資），含規則卡、績效比較、逐年報酬與目前狀態。
+
 ### 台股大盤研究第六輪：B＋I＋底部加碼合併（2026-12-03）
 
 [第六輪總結](research_index/reports/index_r6_summary_20261203.md)、[完整數字](research_index/reports/index_r6_20261203.md)；設計 `docs/superpowers/specs/2026-12-03-index-round6-design.md`。51 組：
