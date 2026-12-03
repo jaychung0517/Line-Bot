@@ -93,9 +93,13 @@ V2 探索基準（基準 A：所有通過驗收的流動性爆量紅 K，不加�
 - EMA200 趨勢濾網（之下轉現金）最大回落降到 −32%，年化 8.5%；依波動調整部位（目標 20%）年化 11.9%、最大回落 −54%。
 - 正 2 上市（2014）前為模擬，與實際年度誤差約 8.8 個百分點。
 
+### 維運原則：排程一律外部觸發（2026-12-03）
+
+GitHub Actions 內建排程（`schedule:` cron）曾延遲數小時，甚至整天沒有觸發。**所有需要準時執行的 workflow 一律改由 cron-job.org 呼叫 `workflow_dispatch` 觸發**，workflow 內不再使用 `schedule:`。設定方式見 [`docs/ops/cron_job_org.md`](docs/ops/cron_job_org.md)。
+
 ### 影子掃描（2026-12-02 起）
 
-每個交易日台灣時間 15:40 自動掃描三條規則，**不發 LINE、不動正式選股程式**：R1C1（第一輪卡 1，主要的選股候選）、R2A／R2B（大盤急跌後的時機訊號，觀察用）。資料沿用正式選股程式的管線，條件判斷與進出場重用研究程式（`research_v2/shadow/`，設計見 `docs/superpowers/specs/2026-12-02-shadow-scan-design.md`）。
+每個交易日台灣時間 15:40 由 cron-job.org 觸發，掃描三條規則，**不發 LINE、不動正式選股程式**：R1C1（第一輪卡 1，主要的選股候選）、R2A／R2B（大盤急跌後的時機訊號，觀察用）。資料沿用正式選股程式的管線，條件判斷與進出場重用研究程式（`research_v2/shadow/`，設計見 `docs/superpowers/specs/2026-12-02-shadow-scan-design.md`）。
 
 - 成績單與紀錄：GitHub 分支 [`shadow-signals`](https://github.com/jaychung0517/Line-Bot/tree/shadow-signals)（`summary.md` 最好讀），Drive 研究資料夾下的「V2_影子掃描」同步一份。
 - 每筆訊號記錄成交狀態、進場價、持有天數、扣成本報酬，以及同期加權指數與等權全市場報酬（分辨選股還是大盤）。
@@ -104,6 +108,7 @@ V2 探索基準（基準 A：所有通過驗收的流動性爆量紅 K，不加�
 - 執行狀態（`runs.csv`）：`OK` 正常；`NO_TODAY_BAR` 今日行情未取得（休市或盤後太晚手動執行），只補跑今天以前的日期；`LOW_COVERAGE` 今日資料覆蓋率 < 80%，今天不產生訊號。
 - 2026-12-02 修正紀錄：Yahoo 價格浮點誤差、Yahoo 在 2026-10-23 放入全市場零量 K 棒，均造成全部事件被判為不乾淨，已修正（價格對齊升降單位、刪除全市場零量日）；修正後 11/16～12/02 產生 151 筆訊號。
 - 2026-12-02 首次手動執行（台灣 21:54）：證交所即時行情日期格式為 `YYYYMMDD`，程式誤用 `YYYY-MM-DD` 比對，被判成沒有今日行情，且因此未補跑歷史日期；已修正（今日資料不足時仍補跑今天以前的日期）。
+- 2026-12-03：GitHub 內建排程（cron）當天完全沒有觸發，已手動補跑；改由 cron-job.org 外部觸發（設定見 `docs/ops/cron_job_org.md`）。
 - **Drive 上傳需要重新授權**：同次執行的 Drive 步驟回報 `invalid_grant`（授權過期或被撤銷）。GitHub 紀錄不受影響；要恢復 Drive 同步，需在使用者本機依 `research_backtest/V13_DRIVE_OAUTH_REAUTH_KEEP_EXISTING_FOLDER_20261118.md` 重新授權。若 Google Cloud 的 OAuth 應用程式仍是「測試中」，授權每 7 天會過期。
 
 ### 主線第二輪：聚焦波段（2026-12-02）
