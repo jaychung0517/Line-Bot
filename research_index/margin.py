@@ -4,7 +4,7 @@ plan：base（不融資時 0050 佔權益比例，1＝全 0050、0＝全現金�
 融資：自備 FUND、借 1−FUND；0050 部位 ＝ base − FUND × y。T 日收盤決定、T+1 收盤成交。
 維持率 ＝ 正 2 市值 ÷ 融資金額；收盤 < CALL → 追繳，DELAY 個交易日後仍 < 初始維持率則依 policy 處理：
   "liquidate"：正 2 全賣還款、剩餘買回 0050，該段（y 回到 0 前）不再融資；
-  "topup"：賣 0050 還款到初始維持率，0050 不夠才斷頭。
+  "topup"：先用現金、再賣 0050 還款到初始維持率，都不夠才斷頭。
 """
 from dataclasses import dataclass
 
@@ -54,8 +54,11 @@ def simulate_margin(returns: pd.DataFrame, plan: pd.DataFrame, trade, policy="li
             call_day = None
             if loan > 0 and vl2 / loan < init_ratio:
                 need = loan - (1 - terms.fund) * vl2               # 還這麼多才回到初始維持率
-                if policy == "topup" and v50 * (1 - costs.fee - costs.etf_tax) >= need:
-                    sell = need / (1 - costs.fee - costs.etf_tax)
+                use_cash = min(max(cash, 0.0), need)               # 補繳先用現金，不夠再賣 0050
+                rest = need - use_cash
+                if policy == "topup" and v50 * (1 - costs.fee - costs.etf_tax) >= rest:
+                    sell = rest / (1 - costs.fee - costs.etf_tax)
+                    cash -= use_cash
                     v50 -= sell
                     loan -= need
                     turn += sell / e if e > 0 else 0
