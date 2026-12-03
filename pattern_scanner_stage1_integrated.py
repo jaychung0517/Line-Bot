@@ -968,7 +968,8 @@ def main():
     # 僅在盤後且上市/上櫃具充分當日行情時保存；盤中同樣推 LINE，但不保存正式歷史。
     # Yahoo 單獨備援無法交叉驗證昨收，正式快照至少需足量的 MIS 今日行情。
     quote_coverage = len(today_rt) / len(items) if items else 0.0
-    if (tw_now.hour, tw_now.minute) >= (14, 10) and SCAN_CONFIRM_MODE == "close":
+    snap_after = tuple(int(x) for x in os.getenv("SNAPSHOT_AFTER", "13:31").split(":"))
+    if (tw_now.hour, tw_now.minute) >= snap_after and SCAN_CONFIRM_MODE == "close":
         saved = save_snapshot(
             trade_date=tw_now.strftime("%Y-%m-%d"),
             run_at=tw_now.isoformat(timespec="seconds"),
@@ -986,3 +987,9 @@ def main():
 
 if __name__ == "__main__":
     main()
+    # 大盤策略 B＋I＋底部：獨立模組（index_strategy.py），只在盤後那次推播；出錯不影響選股。拆開時刪除以下幾行即可。
+    try:
+        import index_strategy
+        print("大盤策略：", index_strategy.run_from_scanner(send_line_push, now_tw(), get_market_closure_reason))
+    except Exception as e:  # noqa: BLE001
+        print(f"大盤策略失敗（不影響選股）：{e}")

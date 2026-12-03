@@ -5,7 +5,8 @@
   positions.csv  每筆訊號的追蹤結果（每次重算）
   runs.csv       每次執行紀錄（掃描了哪些日期、覆蓋率、狀態）
   summary.md     各規則成績與最近訊號
-用法：python -m research_v2.shadow.run --out DIR [--backfill-from 2026-11-14]
+  ext_signals.csv／ext_positions.csv  主選股程式盤後快照與「我的觀察清單」的訊號與追蹤（累積保存）
+用法：python -m research_v2.shadow.run --out DIR [--backfill-from 2026-11-14] [--snapshots snapshots] [--watchlist CSV]
 """
 import argparse
 import datetime
@@ -16,6 +17,8 @@ import pandas as pd
 
 from research_v2.mainline.features import pit_adjusted
 from research_v2.mainline.report_r2 import ew_index
+from research_v2.shadow.external import (merge_signals, snapshot_signals, summary_table, track_external,
+                                        watchlist_signals)
 from research_v2.shadow.rules import RULES, frames_to_panel, funnel, signals_asof
 from research_v2.shadow.track import update_positions
 
@@ -33,7 +36,8 @@ def _read(path: Path, **kw) -> pd.DataFrame:
     return pd.read_csv(path, dtype={"code": str}, **kw) if path.exists() else pd.DataFrame()
 
 
-def run(provider, out_dir: Path, backfill_from: str = BACKFILL_FROM, now=None) -> dict:
+def run(provider, out_dir: Path, backfill_from: str = BACKFILL_FROM, now=None, snapshots_dir=None,
+        watchlist_csv=None) -> dict:
     out = Path(out_dir)
     out.mkdir(parents=True, exist_ok=True)
     now = now or datetime.datetime.now(datetime.timezone.utc)
@@ -85,17 +89,32 @@ def run(provider, out_dir: Path, backfill_from: str = BACKFILL_FROM, now=None) -
     sigs.to_csv(out / "signals.csv", index=False) if len(sigs) else pd.DataFrame(
         columns=["rule", "code", "date", "t_close", "name"]).to_csv(out / "signals.csv", index=False)
     pos = pd.DataFrame()
+    ew = ew_index(pit_adjusted(panel)) if len(panel) else None
     if len(sigs) and len(panel):
-        ew = ew_index(pit_adjusted(panel))
         pos = update_positions(sigs, panel, data.get("taiex"), ew)
         pos["name"] = pos["code"].map(dict(zip(sigs["code"], sigs.get("name", sigs["code"]))))
     pos.to_csv(out / "positions.csv", index=False)
+    ext_old = _read(out / "ext_signals.csv")
+    names = data.get("names", {})
+    ext_new = []
+    if snapshots_dir:
+        ext_new.append(snapshot_signals(snapshots_dir))
+    if watchlist_csv:
+        ext_new.append(watchlist_signals(watchlist_csv, today or (asof or "9999-12-31"), names))
+    ext = merge_signals(ext_old, ext_new)
+    if len(ext) and "name" in ext:
+        ext["name"] = [n if isinstance(n, str) and n else names.get(c, "") for c, n in zip(ext["code"], ext["name"])]
+    ext.to_csv(out / "ext_signals.csv", index=False)
+    ext_pos = pd.DataFrame()
+    if len(ext) and len(panel):
+        ext_pos = track_external(ext, panel, ew)
+    ext_pos.to_csv(out / "ext_positions.csv", index=False)
     run_row = {"run_utc": now.isoformat(timespec="seconds"), "version": RULES_VERSION, "asof": asof, "coverage": data.get("coverage"),
                "status": status, "scanned_dates": len(todo), "scanned_list": ";".join(todo),
                "new_signals": int(len(sig_new)), "note": note}
     runs = pd.concat([runs, pd.DataFrame([run_row])], ignore_index=True)
     runs.to_csv(out / "runs.csv", index=False)
-    (out / "summary.md").write_text(summary(sigs, pos, runs), encoding="utf-8")
+    (out / "summary.md").write_text(summary(sigs, pos, runs, ext_pos), encoding="utf-8")
     return run_row
 
 
@@ -103,11 +122,11 @@ def _f(x, d=2):
     return "—" if x is None or (isinstance(x, float) and not np.isfinite(x)) else f"{x:+.{d}f}%"
 
 
-def summary(sigs: pd.DataFrame, pos: pd.DataFrame, runs: pd.DataFrame) -> str:
+def summary(sigs: pd.DataFrame, pos: pd.DataFrame, runs: pd.DataFrame, ext_pos: pd.DataFrame | None = None) -> str:
     last = runs.iloc[-1] if len(runs) else {}
     L = ["# 影子掃描成績單", "",
          f"最後執行：{last.get('run_utc', '—')}（資料日 {last.get('asof', '—')}，狀態 {last.get('status', '—')}）", "",
-         "> 不發 LINE、不影響正式選股程式。報酬已扣成本（主成本：手續費 2.8 折＋證交稅；保守：全額手續費＋滑價）。"
+         "> 報酬已扣成本（主成本：手續費 2.8 折＋證交稅；保守：全額手續費＋滑價）。"
          "「同期等權全市場」用來判斷賺的是選股還是大盤。", "",
          "## 各規則成績", "", "| 規則 | 訊號 | 已進場 | 已出場 | 已出場平均（保守） | 勝率 | 同期等權全市場 | 持有中 | 持有中平均（保守） | 研究期參考 |",
          "|---|---:|---:|---:|---:|---:|---:|---:|---:|---|"]
@@ -132,6 +151,8 @@ def summary(sigs: pd.DataFrame, pos: pd.DataFrame, runs: pd.DataFrame) -> str:
             L.append(f"| {r['date']} | {r['rule']} | {r['code']} | {r.get('name') or ''} | {STATUS_TXT.get(r['status'], r['status'])} | "
                      f"{r.get('entry_date') or '—'} | {ep} | {int(r['days']) if pd.notna(r.get('days')) else '—'} | "
                      f"{_f(r.get('ret_cons'))} | {_f(r.get('bench_ew'))} | {r.get('exit_reason') or '—'} |")
+    L += ["", "## 主選股程式與我的觀察清單（隔天開盤進場；報酬為保守成本）", ""] + summary_table(
+        ext_pos if ext_pos is not None else pd.DataFrame())
     L += ["", "## 最近 10 次執行", "", "| 執行（UTC） | 資料日 | 狀態 | 覆蓋率 | 掃描日數 | 新訊號 | 備註 |", "|---|---|---|---:|---:|---:|---|"]
     for _, r in runs.tail(10).iloc[::-1].iterrows():
         cov = f"{float(r['coverage']):.0%}" if pd.notna(r.get("coverage")) else "—"
@@ -145,8 +166,10 @@ def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--out", required=True)
     ap.add_argument("--backfill-from", default=BACKFILL_FROM)
+    ap.add_argument("--snapshots", default=None)
+    ap.add_argument("--watchlist", default=None)
     a = ap.parse_args()
-    print(run(ProductionProvider(), Path(a.out), a.backfill_from))
+    print(run(ProductionProvider(), Path(a.out), a.backfill_from, snapshots_dir=a.snapshots, watchlist_csv=a.watchlist))
 
 
 if __name__ == "__main__":
