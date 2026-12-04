@@ -9,6 +9,9 @@ on:
       backfill_from:
         description: "補跑起始日（只掃描尚未掃過的交易日）"
         default: "2026-11-14"
+      resend_weekly:
+        description: "重發本週週報（yes／no）"
+        default: "no"
 
 permissions:
   contents: write
@@ -43,7 +46,7 @@ jobs:
       - name: Install
         run: |
           python -m pip install --upgrade pip
-          python -m pip install -r requirements.txt google-api-python-client google-auth markdown
+          python -m pip install -r requirements.txt google-api-python-client google-auth
 
       - name: Unit tests
         run: python -m pytest -q research_v2/shadow tests/test_index_strategy.py tests/test_shadow_notify.py
@@ -78,11 +81,16 @@ jobs:
         continue-on-error: true
         run: python -m research_v2.shadow.index_log --out shadow_out
 
+      - name: 中文字型（週報 PDF 用）
+        continue-on-error: true
+        run: sudo apt-get update -qq && sudo apt-get install -y -qq fonts-noto-cjk
+
       - name: LINE 通知（R1C1、週報、觀察清單建立）
         continue-on-error: true
         env:
           LINE_CHANNEL_ACCESS_TOKEN: ${{ secrets.LINE_CHANNEL_ACCESS_TOKEN }}
           LINE_USER_ID: ${{ secrets.LINE_USER_ID }}
+          RESEND_WEEKLY: ${{ github.event.inputs.resend_weekly || 'no' }}
           TW_VOLUME_GDRIVE_CLIENT_ID: ${{ secrets.TW_VOLUME_GDRIVE_CLIENT_ID }}
           TW_VOLUME_GDRIVE_CLIENT_SECRET: ${{ secrets.TW_VOLUME_GDRIVE_CLIENT_SECRET }}
           TW_VOLUME_GDRIVE_REFRESH_TOKEN: ${{ secrets.TW_VOLUME_GDRIVE_REFRESH_TOKEN }}

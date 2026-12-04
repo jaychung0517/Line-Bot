@@ -81,11 +81,11 @@ def r1c1_message(out: Path, today: str) -> tuple[str | None, list[str]]:
     live = s[s["key"].map(status).eq("PENDING")]
     if not len(live):
         return None, list(s["key"])
-    L = [f"🎯 R1C1 訊號｜{_md(live['date'].max())} 收盤{_label(today)}"]
+    L = [f"🎯 R1C1 訊號｜{_md(live['date'].max())} 收盤{_label(today)}", ""]
     for _, r in live.sort_values(["date", "code"]).iterrows():
         L.append(f"{r['code']} {r.get('name') if isinstance(r.get('name'), str) else ''} 收 {float(r['t_close']):,.2f}".replace("  ", " "))
-    L += ["明天開盤 ≤ 昨收才買（開高就不買）", "停損 −10%、停利 +20%、最長持有 40 日",
-          f"（影子追蹤中；{R1C1_REF}，保守成本）"]
+    L += ["", "下個交易日開盤 ≤ 這個收盤價才買", "（開高就不買）", "",
+          "停損 −10%｜停利 +20%｜最長 40 日", "", f"影子追蹤中；{R1C1_REF}（保守成本）"]
     return "\n".join(L), list(s["key"])
 
 
@@ -126,10 +126,15 @@ def _rule_lines(pos: pd.DataFrame, sig: pd.DataFrame, start: str, end: str) -> l
         p = pos[pos["rule"] == rule] if len(pos) else pd.DataFrame(columns=["status", "ret_cons", "bench_ew"])
         new = int(((sig["rule"] == rule) & sig["date"].between(start, end)).sum()) if len(sig) else 0
         c, o = p[p["status"] == "CLOSED"], p[p["status"] == "OPEN"]
-        closed = (f"已出場 {len(c)} 筆 勝率 {(c['ret_cons'] > 0).mean():.0%} 平均 {_pct(c['ret_cons'].mean())}"
-                  f"（全市場 {_pct(c['bench_ew'].mean())}）" if len(c) else "已出場 0 筆")
-        L.append(f"・{txt}：本週新增 {new}｜{closed}｜持有中 {len(o)} 筆 平均 {_pct(o['ret_cons'].mean() if len(o) else None)}")
-    return L
+        L += [f"・{txt}", f"　本週新增 {new} 筆",
+              f"　持有中 {len(o)} 筆，平均 {_pct(o['ret_cons'].mean() if len(o) else None)}"]
+        if len(c):
+            L += [f"　已出場 {len(c)} 筆，勝率 {(c['ret_cons'] > 0).mean():.0%}",
+                  f"　平均 {_pct(c['ret_cons'].mean())}（全市場 {_pct(c['bench_ew'].mean())}）"]
+        else:
+            L.append("　已出場 0 筆")
+        L.append("")
+    return L[:-1]
 
 
 def _ext_lines(ext: pd.DataFrame, start: str, end: str) -> list[str]:
@@ -141,11 +146,13 @@ def _ext_lines(ext: pd.DataFrame, start: str, end: str) -> list[str]:
         new = int(p["date"].between(start, end).sum())
         r5 = pd.to_numeric(ent["ret5"], errors="coerce")
         r20, b20 = pd.to_numeric(ent["ret20"], errors="coerce"), pd.to_numeric(ent["bench20"], errors="coerce")
-        part = f"5日 {_pct(r5.mean())}（{int(r5.notna().sum())} 筆）"
+        L += [f"・{src.replace('主程式｜', '主程式 ')}", f"　本週新增 {new}｜累計 {len(p)}"]
+        if r5.notna().any():
+            L.append(f"　5日 {_pct(r5.mean())}（{int(r5.notna().sum())} 筆）")
         if r20.notna().any():
-            part += f"｜20日 {_pct(r20.mean())} vs 全市場 {_pct(b20.mean())}（{int(r20.notna().sum())} 筆）"
-        L.append(f"・{src}：本週新增 {new}｜累計 {len(p)}｜{part}")
-    return L
+            L.append(f"　20日 {_pct(r20.mean())}，全市場 {_pct(b20.mean())}（{int(r20.notna().sum())} 筆）")
+        L.append("")
+    return L[:-1]
 
 
 def _index_lines(log: pd.DataFrame, start: str, end: str) -> list[str]:
@@ -153,63 +160,225 @@ def _index_lines(log: pd.DataFrame, start: str, end: str) -> list[str]:
         return ["・（尚無紀錄）"]
     w = log[log["date"].between(start, end)]
     last = log.iloc[-1]
-    L = [f"・目前：0050 {last['w_0050']:.0%}、正2 {last['w_l2']:.0%}、現金 {last['w_cash']:.0%}"
-         f"（{_md(last['date'])} 收盤 {last['close']:,.0f}）"]
+    L = [f"・目前（{_md(last['date'])} 收盤 {last['close']:,.0f}）",
+         f"　0050 {last['w_0050']:.0%}｜正2 {last['w_l2']:.0%}｜現金 {last['w_cash']:.0%}"]
     ch = w[w["change"].astype(str).str.lower() == "true"]
     if len(ch):
         for _, r in ch.iterrows():
-            L.append(f"・{_md(r['date'])} 調整：0050 {r['w_0050']:.0%}／正2 {r['w_l2']:.0%}／現金 {r['w_cash']:.0%}｜{r['reason']}")
+            L += ["", f"・{_md(r['date'])} 調整", f"　0050 {r['w_0050']:.0%}｜正2 {r['w_l2']:.0%}｜現金 {r['w_cash']:.0%}",
+                  f"　{r['reason']}"]
     else:
-        L.append("・本週沒有調整")
+        L += ["", "・本週沒有調整"]
     return L
 
 
 def weekly_text(out: Path, w: str, today: str, link: str) -> str:
     start, end = _week_range(w)
     pos, sig, ext, log = (_read(out / f) for f in ("positions.csv", "signals.csv", "ext_positions.csv", "index_log.csv"))
-    L = [f"📒 影子週報｜{_md(start)}～{_md(end)}{_label(today)}", "", "【個股規則】報酬為保守成本"]
-    L += _rule_lines(pos, sig, start, end)
-    L += ["", "【主程式選股與我的觀察】隔天開盤進場"] + _ext_lines(ext, start, end)
-    L += ["", "【大盤 B＋I＋底部】"] + _index_lines(log, start, end)
-    L += ["", f"完整報表（PDF）：{link}"]
+    L = [f"📒 影子週報｜{_md(start)}～{_md(end)}{_label(today)}", "",
+         "【大盤 B＋I＋底部】"] + _index_lines(log, start, end)
+    L += ["", "【個股規則】報酬為保守成本", ""] + _rule_lines(pos, sig, start, end)
+    L += ["", "【主程式選股與我的觀察】", "隔天開盤進場，報酬為保守成本", ""] + _ext_lines(ext, start, end)
+    L += ["", "完整報表（PDF）：", link]
     return "\n".join(L)
 
 
+# ---------------------------------------------------------------- 週報 PDF（Chrome 列印；失敗改 Google 文件轉檔）
+STATUS_TXT = {"PENDING": "等待進場", "NO_ENTRY_GAP": "開高未買", "NO_FILL": "未成交", "LIMIT_UP": "漲停未買",
+              "OPEN": "持有中", "CLOSED": "已出場", "NO_DATA": "無資料"}
+EXT_STATUS = {"PENDING": "等待進場", "OPEN": "追蹤中", "CLOSED": "追蹤中", "NO_DATA": "無資料"}
+EXIT_TXT = {"STOP": "停損", "STOP_GAP_OPEN": "停損（跳空）", "STOP_DEFERRED": "停損（延後）", "TARGET": "停利",
+            "TARGET_GAP_OPEN": "停利（跳空）", "MAX_HOLD": "滿 40 日", "TIME": "到期", "HOLD_END": "到期"}
+RUN_TXT = {"OK": "正常", "NO_TODAY_BAR": "沒有今日行情", "LOW_COVERAGE": "今日行情不足", "MARKET_CLOSED": "休市"}
+CSS = """
+@page { size: A4; margin: 12mm 10mm; }
+body { font-family: 'Noto Sans CJK TC', 'Noto Sans TC', 'Microsoft JhengHei', sans-serif; font-size: 9pt; color: #222; }
+h1 { font-size: 16pt; margin: 0 0 4px; } h2 { font-size: 12pt; margin: 16px 0 6px; border-bottom: 2px solid #446; }
+h3 { font-size: 10pt; margin: 10px 0 4px; }
+p.meta, p.note, ul.note { color: #555; font-size: 8.5pt; margin: 2px 0 6px; }
+table { border-collapse: collapse; width: 100%; margin: 4px 0 8px; page-break-inside: auto; }
+tr { page-break-inside: avoid; }
+th, td { border: 1px solid #bbb; padding: 2px 4px; vertical-align: top; }
+th { background: #eef; font-weight: 600; white-space: nowrap; }
+td.d, td.n, td.s { white-space: nowrap; } td.n { text-align: right; }
+td.pos { color: #b00; } td.neg { color: #070; }
+"""
+
+
+def _esc(x) -> str:
+    import html
+    if x is None or (isinstance(x, float) and pd.isna(x)):
+        return ""
+    return html.escape(str(x))
+
+
+def _num(x):
+    try:
+        v = float(x)
+        return None if pd.isna(v) else v
+    except (TypeError, ValueError):
+        return None
+
+
+def _cell(v, kind="s") -> str:
+    """kind：d 日期、n 數字（不換行）、p 百分比（紅漲綠跌）、s 短文字（不換行）、t 長文字（可換行）。"""
+    if kind == "p":
+        x = _num(v)
+        if x is None:
+            return '<td class="n">—</td>'
+        return f'<td class="n {"pos" if x > 0 else "neg" if x < 0 else ""}">{x:+.1f}%</td>'
+    cls = {"d": "d", "n": "n", "s": "s", "t": "t"}[kind]
+    return f'<td class="{cls}">{_esc(v) or ("" if kind == "t" else "—")}</td>'
+
+
+def _table(head: list[tuple[str, str]], rows: list[list]) -> str:
+    h = "".join(f"<th>{_esc(t)}</th>" for t, _ in head)
+    body = "".join("<tr>" + "".join(_cell(v, k) for v, (_, k) in zip(r, head)) + "</tr>" for r in rows)
+    return f"<table><thead><tr>{h}</tr></thead><tbody>{body}</tbody></table>"
+
+
+def _tw(utc) -> str:
+    try:
+        return pd.Timestamp(utc).tz_convert("Asia/Taipei").strftime("%m/%d %H:%M")
+    except Exception:  # noqa: BLE001
+        return str(utc or "")
+
+
 def weekly_html(out: Path, w: str) -> str:
-    import markdown
+    from research_v2.shadow.run import RESEARCH_REF, RULES
     start, end = _week_range(w)
-    md = (out / "summary.md").read_text(encoding="utf-8") if (out / "summary.md").exists() else "# 影子掃描成績單\n"
-    md += f"\n## 大盤 B＋I＋底部紀錄（{start} 起）\n\n"
-    log = _read(out / "index_log.csv")
+    pos, sig, ext, log, runs = (_read(out / f) for f in ("positions.csv", "signals.csv", "ext_positions.csv",
+                                                           "index_log.csv", "runs.csv"))
+    H = [f"<h1>影子週報｜{start}～{end}</h1>"]
+    if len(runs):
+        r = runs.iloc[-1]
+        H.append(f'<p class="meta">最後一次掃描：{_tw(r["run_utc"])}（台灣時間），資料日 {_esc(r["asof"])}，'
+                 f'{RUN_TXT.get(r["status"], r["status"])}。報酬一律扣成本（保守：全額手續費＋證交稅＋一檔滑價）；'
+                 f'紅色為正、綠色為負。</p>')
+
+    # 一、大盤
+    H.append("<h2>一、大盤 B＋I＋底部（最近 20 個交易日）</h2>")
     if len(log):
-        md += "| 日期 | 加權 | 0050 | 正2 | 現金 | 波動20 | 調整原因 | 成交日 | 開盤成交比收盤成交多賺 |\n|---|---:|---:|---:|---:|---:|---|---|---:|\n"
-        for _, r in log.tail(30).iloc[::-1].iterrows():
-            md += (f"| {r['date']} | {r['close']:,.0f} | {r['w_0050']:.0%} | {r['w_l2']:.0%} | {r['w_cash']:.0%} | "
-                   f"{r['vol20']:.0f}% | {r['reason'] if isinstance(r['reason'], str) else ''} | "
-                   f"{r['trade_date'] if isinstance(r.get('trade_date'), str) else ''} | "
-                   f"{_pct(r.get('gap_open_vs_close')) if isinstance(r['reason'], str) else ''} |\n")
-    ext = _read(out / "ext_positions.csv")
+        rows = []
+        for _, r in log.tail(20).iloc[::-1].iterrows():
+            ch = str(r["change"]).lower() == "true"
+            rows.append([r["date"], f"{r['close']:,.0f}", f"{r['w_0050']:.0%}", f"{r['w_l2']:.0%}", f"{r['w_cash']:.0%}",
+                         f"{r['vol20']:.0f}%", r["reason"] if ch else "", r.get("trade_date") if ch else "",
+                         r.get("gap_open_vs_close") if ch else None])
+        H.append(_table([("日期", "d"), ("加權", "n"), ("0050", "n"), ("正2", "n"), ("現金", "n"), ("波動20", "n"),
+                         ("調整原因", "t"), ("成交日", "d"), ("開盤換比收盤換", "p")], rows))
+        H.append('<p class="note">「開盤換比收盤換」：調整日隔天用開盤價換股，比回測假設的收盤價換股多賺（正）或少賺（負）的百分點。</p>')
+    else:
+        H.append('<p class="note">尚無紀錄</p>')
+
+    # 二、個股規則
+    H.append("<h2>二、個股規則（影子追蹤）</h2>")
+    rows = []
+    for rule in RULES:
+        p = pos[pos["rule"] == rule] if len(pos) else pd.DataFrame(columns=["status", "ret_cons", "bench_ew"])
+        n = int((sig["rule"] == rule).sum()) if len(sig) else 0
+        c, o = p[p["status"] == "CLOSED"], p[p["status"] == "OPEN"]
+        rows.append([rule, n, len(p[p["status"].isin(["OPEN", "CLOSED"])]), len(c),
+                     c["ret_cons"].mean() if len(c) else None, f"{(c['ret_cons'] > 0).mean():.0%}" if len(c) else "—",
+                     c["bench_ew"].mean() if len(c) else None, len(o), o["ret_cons"].mean() if len(o) else None])
+    H.append(_table([("規則", "s"), ("訊號", "n"), ("已進場", "n"), ("已出場", "n"), ("出場平均", "p"), ("勝率", "n"),
+                     ("同期全市場", "p"), ("持有中", "n"), ("持有中平均", "p")], rows))
+    H.append('<ul class="note">' + "".join(f"<li><b>{k}</b>：{_esc(v)}。{_esc(RESEARCH_REF[k])}</li>"
+                                           for k, v in RULES.items()) + "</ul>")
+    if len(pos):
+        H.append("<h3>最近 20 筆訊號</h3>")
+        rows = []
+        for _, r in pos.sort_values("date", ascending=False).head(20).iterrows():
+            rows.append([r["date"], r["rule"], r["code"], r.get("name"), STATUS_TXT.get(r["status"], r["status"]),
+                         r.get("entry_date"), f"{r['entry_price']:.2f}" if _num(r.get("entry_price")) else "",
+                         int(r["days"]) if _num(r.get("days")) is not None else "", r.get("ret_cons"), r.get("bench_ew"),
+                         EXIT_TXT.get(r.get("exit_reason"), r.get("exit_reason"))])
+        H.append(_table([("訊號日", "d"), ("規則", "s"), ("代碼", "s"), ("名稱", "s"), ("狀態", "s"), ("進場日", "d"),
+                         ("進場價", "n"), ("天數", "n"), ("報酬", "p"), ("全市場", "p"), ("出場", "s")], rows))
+
+    # 三、主程式與觀察清單
+    H.append("<h2>三、主程式選股與我的觀察（隔天開盤進場）</h2>")
     if len(ext):
-        md += "\n## 主程式選股與我的觀察：每筆明細（最近 80 筆）\n\n"
-        md += "| 訊號日 | 來源 | 代碼 | 名稱 | 備註 | 進場日 | 進場價 | 5日 | 10日 | 20日 | 全市場20日 | 40日規則 |\n|---|---|---|---|---|---|---:|---:|---:|---:|---:|---|\n"
-        for _, r in ext.sort_values("date", ascending=False).head(80).iterrows():
-            ep = f"{r['entry_price']:.2f}" if pd.notna(r.get("entry_price")) else "—"
-            r40 = f"{r['r40_reason']} {_pct(r['r40_ret_cons'])}" if r.get("r40_status") == "CLOSED" else (r.get("r40_status") or "")
-            md += (f"| {r['date']} | {r['source']} | {r['code']} | {r['name'] if isinstance(r['name'], str) else ''} | "
-                   f"{r['note'] if isinstance(r['note'], str) else ''} | {r['entry_date'] if isinstance(r['entry_date'], str) else '—'} | "
-                   f"{ep} | {_pct(r['ret5'])} | {_pct(r['ret10'])} | {_pct(r['ret20'])} | {_pct(r['bench20'])} | {r40} |\n")
-    body = markdown.markdown(md, extensions=["tables"])
-    css = ("body{font-family:'Noto Sans TC',sans-serif;font-size:10pt}table{border-collapse:collapse}"
-           "td,th{border:1px solid #999;padding:2px 4px}th{background:#eee}")
-    return f"<html><head><meta charset='utf-8'><style>{css}</style></head><body>{body}</body></html>"
+        rows = []
+        for src, p in ext.groupby("source", sort=True):
+            ent = p[p["status"].isin(["OPEN", "CLOSED"])]
+            c = ent[ent["r40_status"] == "CLOSED"]
+            rc = pd.to_numeric(c["r40_ret_cons"], errors="coerce")
+            num = lambda col: pd.to_numeric(ent[col], errors="coerce")  # noqa: E731
+            rows.append([src.replace("主程式｜", ""), len(p), len(ent), num("ret5").mean(), num("ret10").mean(),
+                         num("ret20").mean(), int(num("ret20").notna().sum()), num("bench20").mean(), len(c),
+                         rc.mean() if len(c) else None, f"{(rc > 0).mean():.0%}" if len(c) else "—"])
+        H.append(_table([("來源", "s"), ("訊號", "n"), ("已進場", "n"), ("5日", "p"), ("10日", "p"), ("20日", "p"),
+                         ("20日筆數", "n"), ("全市場20日", "p"), ("40日規則出場", "n"), ("40日規則平均", "p"),
+                         ("勝率", "n")], rows))
+        H.append('<p class="note">5／10／20 日：進場後持有固定天數的平均報酬。40 日規則：停損 −10%／停利 +20%／最長 40 日。'
+                 '「我的觀察」以外都是主程式盤後（13:35）選出的型態。</p>')
+        H.append("<h3>每筆明細（最近 80 筆）</h3>")
+        rows = []
+        for _, r in ext.sort_values(["date", "source"], ascending=[False, True]).head(80).iterrows():
+            if r.get("r40_status") == "CLOSED":
+                r40 = f"{EXIT_TXT.get(r.get('r40_reason'), r.get('r40_reason'))} {_num(r['r40_ret_cons']):+.1f}%"
+            else:
+                r40 = EXT_STATUS.get(r["status"], r["status"])
+            rows.append([r["date"], str(r["source"]).replace("主程式｜", ""), r["code"], r.get("name"),
+                         f"{r['entry_price']:.2f}" if _num(r.get("entry_price")) else "", r.get("ret5"), r.get("ret10"),
+                         r.get("ret20"), r.get("bench20"), r40, r.get("note")])
+        H.append(_table([("訊號日", "d"), ("來源", "s"), ("代碼", "s"), ("名稱", "s"), ("進場價", "n"), ("5日", "p"),
+                         ("10日", "p"), ("20日", "p"), ("全市場20日", "p"), ("40日規則", "s"), ("備註", "t")], rows))
+    else:
+        H.append('<p class="note">尚無資料</p>')
+
+    # 四、執行紀錄
+    if len(runs):
+        H.append("<h2>四、最近 10 次掃描</h2>")
+        rows = [[_tw(r["run_utc"]), r["asof"], RUN_TXT.get(r["status"], r["status"]),
+                 f"{float(r['coverage']):.0%}" if _num(r.get("coverage")) is not None else "—",
+                 r["scanned_dates"], r["new_signals"]] for _, r in runs.tail(10).iloc[::-1].iterrows()]
+        H.append(_table([("執行（台灣）", "d"), ("資料日", "d"), ("狀態", "s"), ("行情覆蓋率", "n"), ("掃描交易日數", "n"),
+                         ("新訊號", "n")], rows))
+        H.append('<p class="note">行情覆蓋率：今天抓到收盤行情的股票比例（低於 80% 不產生新訊號）。'
+                 '掃描交易日數：這次掃描的交易日數（之前漏掉的日子會補掃）。</p>')
+    return (f"<!doctype html><html><head><meta charset='utf-8'><title>影子週報 {w}</title><style>{CSS}</style></head>"
+            f"<body>{''.join(H)}</body></html>")
+
+
+def _chrome() -> str | None:
+    import glob
+    import shutil
+    for c in (os.getenv("CHROME_BIN"), shutil.which("google-chrome"), shutil.which("chromium"),
+              shutil.which("chromium-browser"), *sorted(glob.glob("/opt/pw-browsers/chromium-*/chrome-linux*/chrome"))):
+        if c and Path(c).exists():
+            return c
+    return None
+
+
+def html_to_pdf_bytes(html: str) -> bytes:
+    import subprocess
+    import tempfile
+    chrome = _chrome()
+    if not chrome:
+        raise RuntimeError("找不到 Chrome")
+    with tempfile.TemporaryDirectory() as d:
+        src, dst = Path(d) / "r.html", Path(d) / "r.pdf"
+        src.write_text(html, encoding="utf-8")
+        subprocess.run([chrome, "--headless=new", "--no-sandbox", "--disable-gpu", "--no-pdf-header-footer",
+                        f"--print-to-pdf={dst}", src.as_uri()], check=True, capture_output=True, timeout=120)
+        return dst.read_bytes()
 
 
 def make_pdf(out: Path, w: str, parent: str | None) -> str:
     if not parent:
         return GITHUB_SUMMARY
+    name = f"影子週報_{w}.pdf"
     try:
         from research_v2.shadow import drive
-        return drive.html_to_pdf(drive.service_from_env(), weekly_html(out, w), parent, f"影子週報_{w}.pdf")
+        svc = drive.service_from_env()
+        html = weekly_html(out, w)
+        try:
+            return drive.upload_pdf(svc, html_to_pdf_bytes(html), parent, name)
+        except Exception as e:  # noqa: BLE001
+            print(f"Chrome 轉 PDF 失敗，改用 Google 文件轉檔：{e}")
+            return drive.html_to_pdf(svc, html, parent, name)
     except Exception as e:  # noqa: BLE001
         print(f"週報 PDF 失敗，改附 GitHub 連結：{e}")
         return GITHUB_SUMMARY
@@ -247,6 +416,8 @@ def run(out: Path, now: dt.datetime, parent: str | None = None, send=send_line, 
     sent_p = out / "weekly_sent.txt"
     sent = sent_p.read_text().strip() if sent_p.exists() else ""
     w = due_week(now.date(), sent)
+    if os.getenv("RESEND_WEEKLY") == "yes":           # 手動重發本週週報（例如修改排版後確認）
+        w = week_id(now.date())
     if w:
         link = pdf(out, w, parent)
         if send(weekly_text(out, w, today, link)):
