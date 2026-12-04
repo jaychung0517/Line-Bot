@@ -71,6 +71,19 @@ def export_csv(service, fid: str) -> str:
     return data.decode("utf-8") if isinstance(data, bytes) else str(data)
 
 
+def upload_pdf(service, pdf: bytes, parent: str, name: str, media=_bytes_media) -> str:
+    """PDF 存到 V2_影子掃描／週報（同名就地更新），回傳連結。"""
+    files = service.files()
+    folder = ensure_folder(files, ensure_folder(files, parent, SUBFOLDER), REPORT_FOLDER)
+    fid = _find(files, folder, name)
+    if fid:
+        f = files.update(fileId=fid, media_body=media(pdf, "application/pdf"), fields="id,webViewLink").execute()
+    else:
+        f = files.create(body={"name": name, "parents": [folder]}, media_body=media(pdf, "application/pdf"),
+                         fields="id,webViewLink").execute()
+    return f.get("webViewLink") or f"https://drive.google.com/file/d/{f['id']}/view"
+
+
 def html_to_pdf(service, html: str, parent: str, name: str, media=_bytes_media) -> str:
     """HTML 先轉成暫存 Google 文件，再匯出 PDF 存到 V2_影子掃描／週報（同名就地更新），刪掉暫存文件，回傳 PDF 連結。"""
     files = service.files()
@@ -81,13 +94,7 @@ def html_to_pdf(service, html: str, parent: str, name: str, media=_bytes_media) 
         pdf = files.export(fileId=doc, mimeType="application/pdf").execute()
     finally:
         files.delete(fileId=doc).execute()
-    fid = _find(files, folder, name)
-    if fid:
-        f = files.update(fileId=fid, media_body=media(pdf, "application/pdf"), fields="id,webViewLink").execute()
-    else:
-        f = files.create(body={"name": name, "parents": [folder]}, media_body=media(pdf, "application/pdf"),
-                         fields="id,webViewLink").execute()
-    return f.get("webViewLink") or f"https://drive.google.com/file/d/{f['id']}/view"
+    return upload_pdf(service, pdf, parent, name, media)
 
 
 def upload_files(service, paths: list[Path], parent: str, subfolder: str = SUBFOLDER, media_cls=None) -> dict:

@@ -85,3 +85,27 @@ def test_rescan_when_rule_version_changes(tmp_path):
     r = read(tmp_path, "runs.csv")
     assert r.iloc[-1]["scanned_dates"] == 3 and len(read(tmp_path, "signals.csv")) == 1
     assert "漏斗" in str(r.iloc[-1]["note"])
+
+
+class FakeExtra(Fake):
+    def load(self, extra_codes=None):
+        self.asked = extra_codes
+        d = dict(self.data)
+        n = len(self.d)
+        d["extra_frames"] = {"3021.TWO": frame(np.full(n, 20.0), self.d)} if "3021" in (extra_codes or []) else {}
+        return d
+
+
+def test_tracked_code_outside_pool_gets_data(tmp_path):
+    import json
+    f = FakeExtra()
+    last = f.d[-30].strftime("%Y-%m-%d")
+    snaps = tmp_path / "snaps"
+    snaps.mkdir()
+    (snaps / f"{last}.json").write_text(json.dumps({"date": last, "status": "confirmed", "records": [
+        {"stock_code": "3021", "stock_name": "鴻名", "section": "fvg"}]}), encoding="utf-8")
+    out = tmp_path / "out"
+    run(f, out, backfill_from=f.d[-3].strftime("%Y-%m-%d"), snapshots_dir=snaps)
+    e = read(out, "ext_positions.csv")
+    assert f.asked == ["3021"] and e.iloc[0]["status"] == "OPEN"
+    assert "3021" not in set(read(out, "signals.csv")["code"].astype(str))

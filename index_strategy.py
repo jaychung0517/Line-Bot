@@ -169,40 +169,50 @@ def _label(date: str) -> str:
     return f"{int(date[5:7])}/{int(date[8:10])}"
 
 
+SYM = {">=": "≥", ">": ">", "<": "<", "<=": "≤"}
+
+
 def messages(st: pd.DataFrame, source: str) -> tuple[str, str | None]:
-    """回傳（每日狀態, 需要動作訊息或 None）。st 最後一列為今天。"""
+    """回傳（每日狀態, 需要動作訊息或 None）。st 最後一列為今天。手機閱讀：短行、段落之間空一行。"""
     r = st.iloc[-1]
     trial = "（試行）" if r["date"] <= TRIAL_UNTIL else ""
-    L = [f"📊 {NAME}｜{_label(r['date'])} 收盤{trial}",
-         f"加權 {r['close']:,.0f}（EMA20 {r['ema20']:,.0f}、EMA60 {r['ema60']:,.0f}、EMA200 {r['ema200']:,.0f}）",
+    L = [f"📊 {NAME}｜{_label(r['date'])} 收盤{trial}", "",
+         f"加權 {r['close']:,.0f}",
+         f"EMA20 {r['ema20']:,.0f}｜EMA60 {r['ema60']:,.0f}｜EMA200 {r['ema200']:,.0f}", "",
          f"目前配置：{alloc_text(r)}",
-         f"B：{'持有中' if r['b'] else '出場中'}（{_since(st, 'b')} 起）"]
+         f"B：{'持有中' if r['b'] else '出場中'}（{_label(_since(st, 'b'))} 起）"]
     if r["on"]:
-        L.append(f"底部：加碼期間（前高 {r['peak']:,.0f}、停損 {r['low']:,.0f}）"
-                 + ("" if r["b"] else "；B 買回時直接 100% 正2"))
+        L.append(f"底部：加碼期間（前高 {r['peak']:,.0f}、停損 {r['low']:,.0f}）")
+        if not r["b"]:
+            L.append("　B 買回時直接 100% 正2")
     elif r["armed"]:
         L.append(f"底部：已跌滿 25%，等待站回 EMA20（這段低點 {r['low']:,.0f}）")
     else:
         L.append(f"底部：未成立（一年高點 {r['hi252']:,.0f}，距高點 {(r['close'] / r['hi252'] - 1) * 100:.1f}%）")
     lvl = "偏高，I 不加碼" if r["want"] <= 1.0 + 1e-9 else f"I 目標 {r['want']:.2f} 倍"
-    L.append(f"波動 {r['vol20']:.1f}%（{lvl}；{'站上' if r['bull'] else '低於'} EMA200）")
-    for t in triggers(st):
-        near = "⚡接近 " if abs(t["price"] / r["close"] - 1) <= NEAR else ""
-        sym = {">=": "≥", ">": ">", "<": "<", "<=": "≤"}[t["dir"]]
-        L.append(f"👉 {near}明天收盤 {sym} {t['price']:,.0f} → {t['text']}")
-    L.append(f"資料：{r['date']} 收盤（{source}）")
+    L.append(f"波動 {r['vol20']:.1f}%（{lvl}）")
+    L.append(f"指數{'站上' if r['bull'] else '低於'} EMA200")
+    tr = triggers(st)
+    if tr:
+        L += ["", "下個交易日收盤："]
+        for t in tr:
+            near = "⚡接近 " if abs(t["price"] / r["close"] - 1) <= NEAR else ""
+            L.append(f"👉 {near}{SYM[t['dir']]} {t['price']:,.0f}")
+            L.append(f"　→ {t['text']}")
+    L += ["", f"資料：{_label(r['date'])} 收盤（{source}）"]
     status = "\n".join(L)
     if len(st) < 2 or abs(st["expo"].iloc[-1] - st["expo"].iloc[-2]) < 1e-9:
         return status, None
     p = st.iloc[-2]
-    A = [f"⚠️ 需要調整｜下一個交易日開盤{trial}",
+    A = [f"⚠️ 需要調整｜下一個交易日開盤{trial}", "",
          f"目標配置：{alloc_text(r)}",
-         f"原本配置：{alloc_text(p)}",
+         f"原本配置：{alloc_text(p)}", "",
          f"原因：{reason_text(st)}"]
-    nxt = [f"{'≥' if t['dir'] == '>=' else ('>' if t['dir'] == '>' else ('<' if t['dir'] == '<' else '≤'))}"
-           f" {t['price']:,.0f} {t['text']}" for t in triggers(st)]
-    if nxt:
-        A.append("之後：" + "｜".join(nxt))
+    if tr:
+        A += ["", "之後（收盤價）："]
+        for t in tr:
+            A.append(f"👉 {SYM[t['dir']]} {t['price']:,.0f}")
+            A.append(f"　→ {t['text']}")
     return status, "\n".join(A)
 
 

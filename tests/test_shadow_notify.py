@@ -63,8 +63,9 @@ def test_weekly_and_watchlist(tmp_path):
                   pdf=lambda out, w, parent: f"PDF-{w}")
     assert done[0] == "watchlist" and "https://sheet" in sent[0]
     wk = sent[-1]
-    assert "影子週報｜11/30～12/4" in wk and "PDF-2026-W49" in wk and "我的觀察：本週新增 1" in wk
-    assert "12/3 調整：0050 0%／正2 100%" in wk and "R2A 低檔爆量（大盤偏弱）：本週新增 1" in wk
+    assert "影子週報｜11/30～12/4" in wk and "PDF-2026-W49" in wk and "・我的觀察\n　本週新增 1" in wk
+    assert "・12/3 調整\n　0050 0%｜正2 100%" in wk and "R2A 低檔爆量（大盤偏弱）\n　本週新增 1 筆" in wk
+    assert "\n\n\n" not in wk
     assert (tmp_path / "weekly_sent.txt").read_text() == "2026-W49"
     html = sn.weekly_html(tmp_path, "2026-W49")
-    assert "<table>" in html and "聯發科" in html and "站回 EMA60" in html
+    assert "<table>" in html and "聯發科" in html and "站回 EMA60" in html and "nan" not in html
