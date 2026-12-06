@@ -206,7 +206,7 @@ def _laoyu_html(out: Path) -> list[str]:
     except Exception as e:  # noqa: BLE001
         print(f"週報老余 PDF 段落失敗：{e}")
         return []
-    H = ["<h2>四、老余破底翻（標準／ICT）</h2>",
+    H = ["<h2>四、老余破底翻（標準／ICT／互換）</h2>",
          '<p class="note">訊號日收盤進場；停損＝下紅圈；到一比一（右紅圈＋1R）先賣一半，隔天起停損移到進場價＋成本，'
          '剩下一半用下表各種方式出場。停損的單每種出場結果相同。報酬為保守成本。樣本少時「最好的一種」可能只是運氣。</p>']
     for kind, label in lt.LABEL.items():

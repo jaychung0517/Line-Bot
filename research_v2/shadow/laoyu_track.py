@@ -1,4 +1,4 @@
-"""老余破底翻（標準／ICT）的影子追蹤（規格 docs/superpowers/specs/2026-12-06-laoyu-breakdown-design.md §6）。
+"""老余破底翻（標準／ICT／互換）的影子追蹤（規格 docs/superpowers/specs/2026-12-06-laoyu-breakdown-design.md §6）。
 
 資料：主程式盤後寫的 laoyu_signals/laoyu_YYYY-MM-DD.jsonl（只收 close-confirmed）。
 追蹤：

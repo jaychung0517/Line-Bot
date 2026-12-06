@@ -105,8 +105,8 @@ def build(bt: Path) -> str:
     L += ["## 三、資金模擬（最多同時 10 檔、每檔 10%）", "",
           "| 型態 | 版本 | 年化報酬 | 最大回撤 | 交易筆數（中位數） |", "|---|---|---:|---:|---:|"]
     cagr_m, mdd_m = curve_stats(ew_c)
-    for k, lab in [("std", LABEL["std"]), ("ict", LABEL["ict"]), ("both", "兩型態合併")]:
-        p = t if k == "both" else t[t["pattern"] == k]
+    for k, lab in [("std", LABEL["std"]), ("ict", LABEL["ict"]), ("both", "標準＋ICT合併")]:
+        p = t[t["pattern"].isin(["std", "ict"])] if k == "both" else t[t["pattern"] == k]
         if k == "both":
             p = p.sort_values("pattern", ascending=False).drop_duplicates(["code", "signal_date"])   # 同日兩型態算一筆
         for name, g, v in (("原規則＋一比一全出", p, "ALL1"), ("**組合規則**", p[combo(p)], "SWING")):

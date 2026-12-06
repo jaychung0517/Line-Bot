@@ -14,6 +14,8 @@ BOOKMARK = [(0, 140), (120, 138), (160, 100), (172, 110), (185, 100.5), (192, 10
             (216, 100.9), (240, 125)]
 ICT_ONLY = [(0, 140), (120, 138), (170, 112), (178, 118), (190, 100), (200, 121), (206, 109), (230, 130)]
 NO_MSS = [(0, 140), (120, 138), (170, 112), (178, 120), (190, 100), (200, 117), (206, 108), (230, 130)]
+SWAP = [(0, 140), (120, 138), (160, 106), (170, 115), (185, 100), (200, 128), (208, 115.3), (230, 135)]
+SWAP_LOST = [(0, 140), (120, 138), (160, 106), (170, 115), (185, 100), (200, 128), (208, 109), (230, 135)]
 DEEP = [(0, 140), (120, 138), (160, 100), (172, 110), (185, 100.5), (192, 107), (200, 85), (210, 108),
         (216, 101.5), (240, 125)]
 
@@ -95,7 +97,8 @@ def test_interface_report_detail_and_save(tmp_path):
     block = ly.report_block()
     assert block.splitlines()[0] == "🔍 標準破底翻 (1)"
     assert "• 1234 測試   [" in block and "/ 1:4.8]" in block and "🔍 ICT破底翻 (1)" in block
-    assert ly.report_block(records=[]).splitlines() == ["🔍 標準破底翻 (0)", "無符合標的", "", "🔍 ICT破底翻 (0)", "無符合標的"]
+    assert ly.report_block(records=[]).splitlines() == ["🔍 標準破底翻 (0)", "無符合標的", "", "🔍 ICT破底翻 (0)", "無符合標的",
+                                                       "", "🔍 互換 (0)", "無符合標的"]
     msg = ly.detail_message("2025-10-31")
     assert msg.splitlines()[0] == "🔍 10/31" and "【標準破底翻】" in msg and "停損" in msg
     assert ly.detail_message("2025-10-31", records=[]) is None
@@ -111,6 +114,7 @@ def test_interface_report_detail_and_save(tmp_path):
 def test_preview_messages():
     m = ly.preview_messages()
     assert len(m) == 2 and "範例" in m[0] and "🔍 標準破底翻 (2)" in m[0] and "【ICT破底翻】" in m[1]
+    assert "🔍 互換 (1)" in m[0] and "【互換】" in m[1] and "回測藍圈 57.50" in m[1]
 
 
 def _walk(seed, n=400):
@@ -139,3 +143,16 @@ def test_combo_flag_recorded_not_filtering():
     assert ly.combo_ok({"pos52": 0.9}) is None
     rs = detect_laoyu(build(BOOKMARK).iloc[:218])
     assert len(rs) == 2 and all(r["combo_ok"] == ly.combo_ok(r) for r in rs)
+
+
+def test_swap_retest_of_blue():
+    """互換：右紅圈高於藍圈，回到藍圈附近停頓才發；回檔太深（收盤跌破藍圈−容忍）不發。書籤形狀回到舊支撐，不是互換。"""
+    for seed in (1, 2, 3):
+        hs = hits(build(SWAP, seed=seed))
+        assert [r["pattern"] for _, r in hs] == ["swap"], seed       # 回檔 45% 沒到 50%：不是 ICT
+        r = hs[0][1]
+        assert r["label"] == "互換" and r["strategy"] == "laoyu_swap" and r["right_high"] - r["blue_high"] > r["atr"]
+        assert r["zone_bottom"] < r["blue_high"] < r["zone_top"] and abs(r["stop"] - r["break_low"]) < 1e-3
+        assert r["blue_close_break"] is True and r["signal_id"].startswith("laoyu_swap:")
+    assert not any(r["pattern"] == "swap" for _, r in hits(build(SWAP_LOST)))
+    assert not any(r["pattern"] == "swap" for _, r in hits(build(BOOKMARK)))

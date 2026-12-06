@@ -126,8 +126,8 @@ def build(bt: Path, data: Path) -> str:
 
     L += ["", "## 五、資金模擬（最多同時 10 檔、每檔 10%；空頭不接訊號、放現金）", "",
           "| 型態 | 版本 | 年化報酬 | 最大回撤 | 符合的訊號 |", "|---|---|---:|---:|---:|"]
-    for k, lab in [("std", LABEL["std"]), ("ict", LABEL["ict"]), ("both", "兩型態合併")]:
-        p = t if k == "both" else t[t["pattern"] == k]
+    for k, lab in [("std", LABEL["std"]), ("ict", LABEL["ict"]), ("both", "標準＋ICT合併")]:
+        p = t[t["pattern"].isin(["std", "ict"])] if k == "both" else t[t["pattern"] == k]
         if k == "both":
             p = p.sort_values("pattern", ascending=False).drop_duplicates(["code", "signal_date"])
         c = p[combo(p)]
