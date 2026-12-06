@@ -366,7 +366,7 @@ def detail_message(trade_date: str, records: list | None = None, max_per_section
     recs = BUFFER if records is None else records
     if not recs:
         return None
-    L = [f"🔍 老余破底翻｜{int(trade_date[5:7])}/{int(trade_date[8:10])} 收盤{title_note}"]
+    L = [f"🔍 {int(trade_date[5:7])}/{int(trade_date[8:10])}{title_note}"]
     for kind in ("std", "ict"):
         items = sorted((r for r in recs if r["pattern"] == kind), key=lambda r: -r["rr"])
         if not items:

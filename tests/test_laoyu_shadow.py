@@ -97,7 +97,7 @@ def test_interface_report_detail_and_save(tmp_path):
     assert "• 1234 測試   [" in block and "/ 1:4.8]" in block and "🔍 ICT破底翻 (1)" in block
     assert ly.report_block(records=[]).splitlines() == ["🔍 標準破底翻 (0)", "無符合標的", "", "🔍 ICT破底翻 (0)", "無符合標的"]
     msg = ly.detail_message("2025-10-31")
-    assert msg.startswith("🔍 老余破底翻｜10/31 收盤") and "【標準破底翻】" in msg and "停損" in msg
+    assert msg.splitlines()[0] == "🔍 10/31" and "【標準破底翻】" in msg and "停損" in msg
     assert ly.detail_message("2025-10-31", records=[]) is None
     sent = []
     assert "筆" in ly.run_close("2025-10-31", "2025-10-31T13:35:00+08:00", sent.append, folder=str(tmp_path))
