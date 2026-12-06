@@ -13,6 +13,13 @@ from crt_tbs import CRTConfig, detect_crt_tbs
 from momentum_strategy import detect_momentum
 from snapshot_store import save_snapshot
 
+# 老余破底翻（標準／ICT）：獨立模組 laoyu_shadow.py，出錯不影響選股。拆開時刪除標有「老余」的幾段即可。
+try:
+    import laoyu_shadow
+except Exception as _e:  # noqa: BLE001
+    print(f"[老余破底翻] 停用：{_e}")
+    laoyu_shadow = None
+
 SCAN_DETAILS = {}
 SCAN_CONFIRM_MODE = "close"
 SNAPSHOT_BUFFER = []
@@ -795,6 +802,8 @@ def main():
     global SCAN_CONFIRM_MODE, SNAPSHOT_BUFFER
     SCAN_DETAILS.clear()
     SNAPSHOT_BUFFER = []
+    if laoyu_shadow:  # 老余
+        laoyu_shadow.reset()
     tw_now = now_tw()
 
     # 週末直接判斷；平日則先查 TWSE 官方年度休市表。
@@ -925,7 +934,8 @@ def main():
                         print(f"{ticker} 歷史昨收 {hist_prev} 與證交所昨收 {mis_prev} 不符，略過")
                     continue
             ok += 1
-            for key, ratio, line in scan_stock(code, name, df, tw_now, delay):
+            main_hits = scan_stock(code, name, df, tw_now, delay)
+            for key, ratio, line in main_hits:
                 sections[key].append((ratio, line))
                 detail = SCAN_DETAILS.get((code, key), {})
                 SNAPSHOT_BUFFER.append({
@@ -942,6 +952,14 @@ def main():
                     "quote_date": df.index[-1].date().isoformat(),
                     "quote_source": "MIS" if code in today_rt else "Yahoo",
                 })
+            if laoyu_shadow and laoyu_shadow.enabled():  # 老余：只記錄、不影響上面的選股結果
+                try:
+                    laoyu_shadow.scan(code, name, df, mode=SCAN_CONFIRM_MODE,
+                                      est_volume=estimate_volume(df, tw_now, delay),
+                                      extra={"main_spring_hit": any(k == "spring" for k, _, _ in main_hits),
+                                             "quote_source": "MIS" if code in today_rt else "Yahoo"})
+                except Exception as e:  # noqa: BLE001
+                    print(f"[老余破底翻] {code} 略過：{e}")
         except Exception as e:
             print(f"{ticker} 處理失敗: {e}")
 
@@ -962,6 +980,11 @@ def main():
         return
 
     report = build_report(sections, tw_now, is_est, early, source_note)
+    if laoyu_shadow and laoyu_shadow.enabled():  # 老余：兩個區塊附加在報告最後
+        try:
+            report += "\n\n" + laoyu_shadow.report_block(MAX_PER_SECTION)
+        except Exception as e:  # noqa: BLE001
+            print(f"[老余破底翻] 區塊失敗（不影響選股）：{e}")
     print(report)
     send_line_push(report)
 
@@ -984,6 +1007,14 @@ def main():
             print(f"已保存盤後選股快照：{saved}")
         else:
             print(f"本次未更新正式快照：掃描覆蓋率 {ok}/{len(items)}、MIS覆蓋率 {len(today_rt)}/{len(items)}，或已有較新快照")
+        # 老余：盤後且覆蓋率達快照門檻時存紀錄；當天第一次才發詳細訊息
+        laoyu_cov = min(ok / len(items), quote_coverage) if items else 0.0
+        if laoyu_shadow and laoyu_shadow.enabled() and laoyu_cov >= SNAPSHOT_MIN_COVERAGE:
+            try:
+                print("[老余破底翻]", laoyu_shadow.run_close(tw_now.strftime("%Y-%m-%d"),
+                                                           tw_now.isoformat(timespec="seconds"), send_line_push))
+            except Exception as e:  # noqa: BLE001
+                print(f"[老余破底翻] 盤後紀錄失敗（不影響選股）：{e}")
 
 if __name__ == "__main__":
     main()

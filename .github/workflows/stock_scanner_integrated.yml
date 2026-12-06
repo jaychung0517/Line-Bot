@@ -86,14 +86,16 @@ jobs:
 
       - name: Persist final close snapshots
         # 程式僅盤後 13:31 後（SNAPSHOT_AFTER）且行情覆蓋率達門檻時產生 snapshots/ 日期檔。
+        # 老余破底翻的 laoyu_signals/ 同樣只在盤後產生，一起保存。
         run: |
-          if [ -z "$(git status --porcelain -- snapshots/)" ]; then
+          if [ -z "$(git status --porcelain -- snapshots/ laoyu_signals/)" ]; then
             echo "無快照變更（盤中、休市或掃描覆蓋率不足），略過 commit。"
             exit 0
           fi
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
           git add -A snapshots/
+          [ -d laoyu_signals ] && git add -A laoyu_signals/  # 老余破底翻盤後紀錄（影子追蹤用）
           git commit -m "scanner: persist final session snapshots ${TZ:-Asia/Taipei}"
           BRANCH="${{ github.event.repository.default_branch }}"
           git push origin "HEAD:$BRANCH"

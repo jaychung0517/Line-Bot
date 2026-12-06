@@ -12,6 +12,9 @@ on:
       resend_weekly:
         description: "重發本週週報（yes／no）"
         default: "no"
+      preview_laoyu:
+        description: "只發老余破底翻 LINE 格式預覽，不掃描（yes／no）"
+        default: "no"
 
 permissions:
   contents: write
@@ -21,7 +24,29 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
+  laoyu_preview:
+    if: github.event.inputs.preview_laoyu == 'yes'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+      - run: python -m pip install -r requirements.txt
+      - name: LINE 格式預覽（範例資料）
+        env:
+          LINE_CHANNEL_ACCESS_TOKEN: ${{ secrets.LINE_CHANNEL_ACCESS_TOKEN }}
+          LINE_USER_ID: ${{ secrets.LINE_USER_ID }}
+        run: |
+          python - <<'PY'
+          import laoyu_shadow, shadow_notify
+          ok = all(shadow_notify.send_line(m) for m in laoyu_shadow.preview_messages())
+          raise SystemExit(0 if ok else 1)
+          PY
+
   shadow:
+    if: github.event.inputs.preview_laoyu != 'yes'
     runs-on: ubuntu-latest
     timeout-minutes: 120
     steps:
@@ -49,7 +74,7 @@ jobs:
           python -m pip install -r requirements.txt google-api-python-client google-auth
 
       - name: Unit tests
-        run: python -m pytest -q research_v2/shadow tests/test_index_strategy.py tests/test_shadow_notify.py
+        run: python -m pytest -q research_v2/shadow tests/test_index_strategy.py tests/test_shadow_notify.py tests/test_laoyu_shadow.py
 
       - name: Taiwan date
         id: d
@@ -75,7 +100,7 @@ jobs:
           HISTORY_CACHE: shadow_history_cache.pkl
           STOCK_POOL_CACHE_FILE: shadow_stock_pool.json
           CLOSED_NOTICE_FILE: shadow_closed_notice.txt
-        run: python -m research_v2.shadow.run --out shadow_out --backfill-from "${{ github.event.inputs.backfill_from || '2026-11-14' }}" --snapshots snapshots --watchlist shadow_out/watchlist_raw.csv
+        run: python -m research_v2.shadow.run --out shadow_out --backfill-from "${{ github.event.inputs.backfill_from || '2026-11-14' }}" --snapshots snapshots --watchlist shadow_out/watchlist_raw.csv --laoyu laoyu_signals
 
       - name: 大盤 B＋I＋底部紀錄
         continue-on-error: true
@@ -113,7 +138,7 @@ jobs:
           TW_VOLUME_GDRIVE_REFRESH_TOKEN: ${{ secrets.TW_VOLUME_GDRIVE_REFRESH_TOKEN }}
         run: |
           files=""
-          for f in summary.md signals.csv positions.csv runs.csv ext_signals.csv ext_positions.csv index_log.csv; do
+          for f in summary.md signals.csv positions.csv runs.csv ext_signals.csv ext_positions.csv index_log.csv laoyu_positions.csv; do
             [ -f "shadow_out/$f" ] && files="$files shadow_out/$f"
           done
           python -m research_v2.shadow.drive --parent "${{ vars.TW_VOLUME_GDRIVE_FOLDER_ID }}" $files
