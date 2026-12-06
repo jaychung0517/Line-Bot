@@ -179,8 +179,51 @@ def weekly_text(out: Path, w: str, today: str, link: str) -> str:
          "【大盤 B＋I＋底部】"] + _index_lines(log, start, end)
     L += ["", "【個股規則】報酬為保守成本", ""] + _rule_lines(pos, sig, start, end)
     L += ["", "【主程式選股與我的觀察】", "隔天開盤進場，報酬為保守成本", ""] + _ext_lines(ext, start, end)
+    L += _laoyu_lines(out, start, end)
     L += ["", "完整報表（PDF）：", link]
     return "\n".join(L)
+
+
+def _laoyu_lines(out: Path, start: str, end: str) -> list[str]:
+    """老余破底翻：訊號日收盤進場、到一比一賣一半（沒有紀錄檔就不顯示）。"""
+    if not (out / "laoyu_positions.csv").exists():
+        return []
+    try:
+        from research_v2.shadow import laoyu_track
+        pos = _read(out / "laoyu_positions.csv")
+        return ["", "【老余破底翻】收盤進場，一比一先賣一半", ""] + laoyu_track.weekly_lines(pos, start, end)
+    except Exception as e:  # noqa: BLE001
+        print(f"週報老余段落失敗：{e}")
+        return []
+
+
+def _laoyu_html(out: Path) -> list[str]:
+    if not (out / "laoyu_positions.csv").exists():
+        return []
+    try:
+        from research_v2.shadow import laoyu_track as lt
+        pos = _read(out / "laoyu_positions.csv")
+    except Exception as e:  # noqa: BLE001
+        print(f"週報老余 PDF 段落失敗：{e}")
+        return []
+    H = ["<h2>四、老余破底翻（標準／ICT）</h2>",
+         '<p class="note">訊號日收盤進場；停損＝下紅圈；到一比一（右紅圈＋1R）先賣一半，隔天起停損移到進場價＋成本，'
+         '剩下一半用下表各種方式出場。停損的單每種出場結果相同。報酬為保守成本。樣本少時「最好的一種」可能只是運氣。</p>']
+    for kind, label in lt.LABEL.items():
+        rows = [[lt.VARIANT_TXT[v], n, m, "—" if w is None else f"{w:.0%}"] for v, n, m, w in lt.variant_stats(pos, kind)]
+        H += [f"<h3>{label}</h3>", _table([("剩下一半的出場", "s"), ("已結束", "n"), ("平均", "p"), ("勝率", "n")], rows)]
+    if len(pos):
+        p = pos[pos["entry_mode"] == "close"].sort_values("date", ascending=False).head(40)
+        rows = [[r["date"], lt.LABEL.get(r["pattern"], r["pattern"]), r["code"], r.get("name"),
+                 f"{_num(r['entry']):.2f}" if _num(r.get("entry")) is not None else "",
+                 f"{_num(r['stop']):.2f}" if _num(r.get("stop")) is not None else "",
+                 f"{_num(r['target']):.2f}" if _num(r.get("target")) is not None else "",
+                 lt.PHASE_TXT.get(r["phase"], r["phase"]), r.get("ret_ALL1"), r.get("ret_EMA10"),
+                 lt.PAUSE_TXT.get(r.get("pause_type"), r.get("pause_type"))] for _, r in p.iterrows()]
+        H += ["<h3>最近 40 筆</h3>", _table([("訊號日", "d"), ("型態", "s"), ("代碼", "s"), ("名稱", "s"), ("進場", "n"),
+                                           ("停損", "n"), ("目標", "n"), ("狀態", "s"), ("一比一全出", "p"),
+                                           ("留一半EMA10", "p"), ("停頓K", "s")], rows)]
+    return H
 
 
 # ---------------------------------------------------------------- 週報 PDF（Chrome 列印；失敗改 Google 文件轉檔）
@@ -328,9 +371,11 @@ def weekly_html(out: Path, w: str) -> str:
     else:
         H.append('<p class="note">尚無資料</p>')
 
-    # 四、執行紀錄
+    H += _laoyu_html(out)
+
+    # 五、執行紀錄
     if len(runs):
-        H.append("<h2>四、最近 10 次掃描</h2>")
+        H.append("<h2>五、最近 10 次掃描</h2>")
         rows = [[_tw(r["run_utc"]), r["asof"], RUN_TXT.get(r["status"], r["status"]),
                  f"{float(r['coverage']):.0%}" if _num(r.get("coverage")) is not None else "—",
                  r["scanned_dates"], r["new_signals"]] for _, r in runs.tail(10).iloc[::-1].iterrows()]

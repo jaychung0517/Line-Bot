@@ -1,0 +1,121 @@
+import json
+
+import numpy as np
+import pandas as pd
+
+from research_v2.shadow.laoyu_track import (ROUND_TRIP, load_records, simulate, track_laoyu, variant_stats,
+                                            weekly_lines)
+from research_v2.shadow.rules import frames_to_panel
+from research_v2.shadow.testkit import dates
+
+# 訊號日 i=0：進場 90、停損 80、目標 120、1R 20（使用者範例）
+E, S, T, R = 90.0, 80.0, 120.0, 20.0
+
+
+def arrays(closes, lows=None, highs=None, opens=None):
+    c = np.array(closes, float)
+    o = np.array(opens if opens is not None else np.r_[c[0], c[:-1]], float)
+    h = np.array(highs if highs is not None else np.maximum(o, c) + 0.5, float)
+    lo = np.array(lows if lows is not None else np.minimum(o, c) - 0.5, float)
+    A = np.full(len(c), 2.0)
+    ema = {n: pd.Series(c).ewm(span=n, adjust=False).mean().to_numpy() for n in (5, 10, 20)}
+    return o, h, lo, c, A, ema
+
+
+def test_stop_first_all_variants_same():
+    o, h, lo, c, A, ema = arrays([90, 88, 84, 79, 85])
+    r = simulate(o, h, lo, c, A, ema, 0, E, S, T, R)
+    assert r["phase"] == "STOP"
+    assert {v[0] for v in r["variants"].values()} == {"CLOSED"}
+    assert {v[1][0][1] for v in r["variants"].values()} == {S}
+
+
+def test_target_then_variants():
+    closes = [90, 100, 110, 119, 121, 130, 135, 141, 138, 132, 128, 125, 124, 123, 122]
+    o, h, lo, c, A, ema = arrays(closes)
+    r = simulate(o, h, lo, c, A, ema, 0, E, S, T, R)
+    assert r["phase"] == "TARGET" and r["target_j"] == 4
+    v = r["variants"]
+    assert v["ALL1"] == ("CLOSED", [(1.0, T)], 4, "TARGET")
+    assert v["T2R"][1] == [(0.5, T), (0.5, 140.0)] and v["T2R"][3] == "T2R"    # 右紅圈 100＋2R
+    assert v["EMA5"][3] == "EMA5" and v["EMA5"][2] < v["EMA10"][2] and v["EMA20"][0] == "OPEN"   # 均線越長抱越久
+    for k in ("EMA5", "LOW3", "ATR"):
+        st, sells, j, why = v[k]
+        assert st == "CLOSED" and sells[0] == (0.5, T) and sells[1][1] == o[j]   # 收盤觸發 → 隔天開盤賣
+
+
+def test_breakeven_starts_day_after_target():
+    #           i   1    2    3(達標後當天跌回)  4      5
+    closes = [90, 110, 119, 95, 96, 70]
+    lows = [89, 105, 115, 89.0, 95, 69]
+    highs = [91, 111, 121, 122, 97, 97]
+    o, h, lo, c, A, ema = arrays(closes, lows, highs)
+    r = simulate(o, h, lo, c, A, ema, 0, E, S, T, R)
+    assert r["target_j"] == 2
+    st, sells, j, why = r["variants"]["T2R"]
+    assert why == "BREAKEVEN" and j == 3 and abs(sells[1][1] - min(o[3], E * (1 + ROUND_TRIP))) < 1e-9
+
+
+def test_pending_open_and_no_entry():
+    o, h, lo, c, A, ema = arrays([90])
+    assert simulate(o, h, lo, c, A, ema, 0, E, S, T, R)["phase"] == "PENDING"
+    o, h, lo, c, A, ema = arrays([90, 95, 97])
+    r = simulate(o, h, lo, c, A, ema, 0, E, S, T, R)
+    assert r["phase"] == "OPEN" and r["variants"]["EMA10"][0] == "OPEN"
+    o, h, lo, c, A, ema = arrays([90, 85], opens=[90, 79])
+    assert simulate(o, h, lo, c, A, ema, 0, E, S, T, R, entry_mode="open")["phase"] == "NO_ENTRY"
+
+
+def _write(folder, day, recs):
+    folder.mkdir(exist_ok=True)
+    lines = [json.dumps({"_type": "run", "trade_date": day})] + [json.dumps(r, ensure_ascii=False) for r in recs]
+    (folder / f"laoyu_{day}.jsonl").write_text("\n".join(lines) + "\n", encoding="utf-8")
+
+
+def test_load_and_track(tmp_path):
+    d = dates(30)
+    closes = np.r_[np.full(10, 90.0), np.linspace(92, 130, 20)]
+    df = pd.DataFrame({"Open": closes, "High": closes + 1, "Low": closes - 1, "Close": closes, "Volume": 2e6}, index=d)
+    day = d[9].strftime("%Y-%m-%d")
+    rec = dict(pattern="std", stock_code="1234", stock_name="測試", signal_date=day, status="close-confirmed",
+               entry=90.0, stop=80.0, target_1to1=120.0, one_r=20.0, rr=3.0, right_high=100.0, pause_type="red_wick")
+    _write(tmp_path / "ly", day, [rec, {**rec, "status": "intraday-provisional", "pattern": "ict"}])
+    rc = load_records(tmp_path / "ly")
+    assert len(rc) == 1 and rc.iloc[0]["code"] == "1234"
+    pos = track_laoyu(rc, frames_to_panel({"1234.TW": df}))
+    assert list(pos["entry_mode"]) == ["close", "open"]
+    assert set(pos["phase"]) == {"TARGET"} and pos.iloc[0]["ret_ALL1"] > 30
+    st = dict((v, n) for v, n, _, _ in variant_stats(pos, "std"))
+    assert st["ALL1"] == 1
+    txt = "\n".join(weekly_lines(pos, day, day))
+    assert "・標準破底翻" in txt and "本週新增 1" in txt and "一比一全出" in txt
+    assert track_laoyu(load_records(tmp_path / "none"), pd.DataFrame()).empty
+
+
+def test_run_integration(tmp_path):
+    from research_v2.shadow.run import run
+    from research_v2.shadow.test_run import Fake
+    f = Fake()
+    day = f.d[-20].strftime("%Y-%m-%d")
+    c = float(f.data["frames"]["2002.TW"]["Close"].iloc[-20])
+    rec = dict(pattern="ict", stock_code="2002", stock_name="測試二", signal_date=day, status="close-confirmed",
+               entry=c, stop=c - 5, target_1to1=c + 10, one_r=7.5, rr=2.0, right_high=c + 2.5, pause_type="engulf")
+    _write(tmp_path / "ly", day, [rec])
+    out = tmp_path / "out"
+    run(f, out, backfill_from=f.d[-3].strftime("%Y-%m-%d"), laoyu_dir=tmp_path / "ly")
+    ext = pd.read_csv(out / "ext_positions.csv", dtype={"code": str})
+    assert "主程式｜ICT破底翻" in set(ext["source"])
+    lp = pd.read_csv(out / "laoyu_positions.csv", dtype={"code": str})
+    assert len(lp) == 2 and set(lp["phase"]) == {"OPEN"}          # 價格持平 30：沒停損也沒達標
+    assert "老余破底翻" in (out / "summary.md").read_text(encoding="utf-8")
+
+
+def test_weekly_report_has_laoyu_section(tmp_path):
+    import shadow_notify as sn
+    test_run_integration(tmp_path)
+    out = tmp_path / "out"
+    w = sn.week_id(pd.Timestamp(pd.read_csv(out / "laoyu_positions.csv")["date"].iloc[0]).date())
+    txt = sn.weekly_text(out, w, "2099-01-01", "LINK")
+    assert "【老余破底翻】" in txt and "・ICT破底翻" in txt
+    html = sn.weekly_html(out, w)
+    assert "四、老余破底翻" in html and "五、最近 10 次掃描" in html
