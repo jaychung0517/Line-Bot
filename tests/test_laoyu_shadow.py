@@ -111,3 +111,22 @@ def test_interface_report_detail_and_save(tmp_path):
 def test_preview_messages():
     m = ly.preview_messages()
     assert len(m) == 2 and "範例" in m[0] and "🔍 標準破底翻 (2)" in m[0] and "【ICT破底翻】" in m[1]
+
+
+def _walk(seed, n=400):
+    rng = np.random.default_rng(seed)
+    c = 100 * np.exp(np.cumsum(rng.normal(0, 0.02, n)))
+    o = np.r_[c[0], c[:-1]] * (1 + rng.normal(0, 0.004, n))
+    h = np.maximum(o, c) * (1 + np.abs(rng.normal(0, 0.008, n)))
+    lo = np.minimum(o, c) * (1 - np.abs(rng.normal(0, 0.008, n)))
+    return pd.DataFrame(dict(Open=o, High=h, Low=lo, Close=c, Volume=1e6), index=pd.bdate_range("2020-01-01", periods=n))
+
+
+def test_same_structure_signals_only_once():
+    """同一個下紅圈＋右紅圈只能發一次（回測發現：兩點一線有多組配對時會換一組再發）。"""
+    for seed in (12, 19, 22, 32, 35, 36, 38):
+        seen = set()
+        for t, r in hits(_walk(seed), start=130):
+            k = (r["pattern"], r["break_low_date"], r["right_high_date"])
+            assert k not in seen, (seed, k, r["signal_date"])
+            seen.add(k)
