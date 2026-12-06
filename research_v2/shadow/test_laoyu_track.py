@@ -119,3 +119,30 @@ def test_weekly_report_has_laoyu_section(tmp_path):
     assert "【老余破底翻】" in txt and "・ICT破底翻" in txt
     html = sn.weekly_html(out, w)
     assert "四、老余破底翻" in html and "五、最近 10 次掃描" in html
+
+
+def test_combo_split_in_reports(tmp_path):
+    import shadow_notify as sn
+    from research_v2.shadow.laoyu_track import summary_lines
+    d = dates(30)
+    closes = np.r_[np.full(10, 90.0), np.linspace(92, 130, 20)]
+    df = pd.DataFrame({"Open": closes, "High": closes + 1, "Low": closes - 1, "Close": closes, "Volume": 2e6}, index=d)
+    day = d[9].strftime("%Y-%m-%d")
+    base = dict(pattern="std", stock_name="測試", signal_date=day, status="close-confirmed", entry=90.0, stop=80.0,
+                target_1to1=120.0, one_r=20.0, rr=3.0, right_high=100.0, pause_type="red_wick")
+    _write(tmp_path / "ly", day, [{**base, "stock_code": "1234", "pos52": 0.7, "above_ema21": True},   # 舊紀錄：自己算
+                                  {**base, "stock_code": "5678", "pos52": 0.3, "above_ema21": True, "combo_ok": False}])
+    rc = load_records(tmp_path / "ly")
+    assert dict(zip(rc["code"], rc["combo"])) == {"1234": True, "5678": False}
+    pos = track_laoyu(rc, frames_to_panel({"1234.TW": df, "5678.TW": df}))
+    out = tmp_path / "out"
+    out.mkdir()
+    pos.to_csv(out / "laoyu_positions.csv", index=False)
+    pos = pd.read_csv(out / "laoyu_positions.csv", dtype={"code": str})          # 走一次 CSV：布林變字串也要認得
+    assert [n for v, n, _, _ in variant_stats(pos, "std", combo=True) if v == "ALL1"] == [1]
+    assert [n for v, n, _, _ in variant_stats(pos.drop(columns="combo"), "std", combo=True) if v == "ALL1"] == [0]
+    txt = "\n".join(weekly_lines(pos, day, day))
+    assert "位階≥50%＋收在EMA21上：本週 1｜累計 1" in txt and "符合：一比一全出" in txt and "不符合：一比一全出" in txt
+    assert any("符合位階≥50%" in x and "跌破擺動低點" in x for x in summary_lines(pos))
+    html = "\n".join(sn._laoyu_html(out))
+    assert "組合標記分開統計" in html and "✓" in html

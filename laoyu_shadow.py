@@ -21,7 +21,7 @@ from pathlib import Path
 import numpy as np
 import pandas as pd
 
-MODULE_VERSION = "laoyu v1.1 (2026-12-06)"   # v1.1：同一結構只發一次
+MODULE_VERSION = "laoyu v1.2 (2026-12-06)"   # v1.1：同一結構只發一次；v1.2：加 combo_ok 標記（只記錄不擋）
 LABEL = {"std": "標準破底翻", "ict": "ICT破底翻"}
 STRATEGY = {"std": "laoyu_std", "ict": "laoyu_ict"}
 PAUSE_TXT = {"black_wick": "長下影黑K", "red_wick": "有下影紅K", "big_red": "大紅K", "doji_wick": "長下影十字線",
@@ -151,6 +151,18 @@ def _quality(o, h, l, c, v, t, p, est_volume):
                 pos52=round(float((c[t] - lo) / (hi - lo) if hi > lo else 0.5), 3),
                 above_ema21=bool(c[t] > ema[t]),
                 ema21_slope10=round(float(ema[t] / ema[t - 10] - 1), 4))
+
+
+COMBO_POS52 = 0.5
+COMBO_TXT = "位階≥50%＋收在EMA21上"
+
+
+def combo_ok(r: dict) -> bool | None:
+    """組合標記（十年回測建議）：52 週位階 ≥ 50% 且收盤在 EMA21 之上。只記錄不擋；欄位缺漏回傳 None。"""
+    pos, above = r.get("pos52"), r.get("above_ema21")
+    if pos is None or above is None:
+        return None
+    return bool(float(pos) >= COMBO_POS52 and bool(above))
 
 
 def _fierce(o, c, a, b, p):
@@ -306,6 +318,7 @@ def detect_laoyu(df: pd.DataFrame, p: LaoyuParams | None = None, mode: str = "cl
             for k2, v2 in geo.items():
                 rec[k2 + "_date" if k2 in ("p1", "p2", "blue_idx", "zone_enter") else k2] = (
                     _date(idx, v2) if k2 in ("p1", "p2", "blue_idx", "zone_enter") else v2)
+            rec["combo_ok"] = combo_ok(rec)
             rec["signal_id"] = f"{rec['strategy']}:{rec['signal_date']}"
             found[kind] = rec
         if len(found) == 2:
