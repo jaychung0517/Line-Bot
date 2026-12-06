@@ -145,4 +145,33 @@ def test_combo_split_in_reports(tmp_path):
     assert "位階≥50%＋收在EMA21上：本週 1｜累計 1" in txt and "符合：一比一全出" in txt and "不符合：一比一全出" in txt
     assert any("符合位階≥50%" in x and "跌破擺動低點" in x for x in summary_lines(pos))
     html = "\n".join(sn._laoyu_html(out))
-    assert "組合標記分開統計" in html and "✓" in html
+    assert "組合標記與大盤 B 多空分開統計" in html and "✓" in html
+
+
+def test_market_b_state_and_split(tmp_path):
+    from research_v2.shadow.laoyu_track import market_b, summary_lines
+    d = dates(130)
+    up = np.r_[np.linspace(100, 130, 100), np.linspace(130, 100, 30)]       # 上漲 100 天後急跌 → 轉空
+    tx = pd.DataFrame({"date": d.strftime("%Y-%m-%d"), "close": up})
+    m = market_b(tx)
+    days = list(tx["date"])
+    assert days[30] not in m                              # 前 60 根不給狀態
+    assert m[days[99]] is True and m[days[129]] is False
+    assert market_b(None) == {}
+    closes = np.r_[np.full(10, 90.0), np.linspace(92, 130, 120)]
+    df = pd.DataFrame({"Open": closes, "High": closes + 1, "Low": closes - 1, "Close": closes, "Volume": 2e6}, index=d)
+    base = dict(pattern="std", stock_name="測試", status="close-confirmed", entry=90.0, stop=80.0, target_1to1=120.0,
+                one_r=20.0, rr=3.0, right_high=100.0, pause_type="red_wick", pos52=0.8, above_ema21=True)
+    for k, i in (("1111", 99), ("2222", 125), ("3333", 5)):
+        _write(tmp_path / "ly", days[i], [{**base, "stock_code": k, "signal_date": days[i], "entry": closes[i],
+                                          "stop": closes[i] - 10, "target_1to1": closes[i] + 15}])
+    rc = load_records(tmp_path / "ly")
+    pos = track_laoyu(rc, frames_to_panel({f"{k}.TW": df for k in ("1111", "2222", "3333")}), tx)
+    got = dict(zip(pos.loc[pos["entry_mode"] == "close", "code"], pos.loc[pos["entry_mode"] == "close", "market_b"]))
+    assert got["1111"] is True and got["2222"] is False and got["3333"] is None
+    closed = pos.assign(st_ALL1="CLOSED", ret_ALL1=1.0)
+    n = {mk: [x for v, x, _, _ in variant_stats(closed, "std", market=mk) if v == "ALL1"][0] for mk in (True, False, None)}
+    assert n == {True: 1, False: 1, None: 3}              # 沒有大盤資料的那筆多空兩邊都不算
+    txt = "\n".join(weekly_lines(pos, days[0], days[-1]))
+    assert "大盤B多頭：本週 1｜累計 1" in txt
+    assert any("大盤B空頭" in x for x in summary_lines(pos))

@@ -138,7 +138,7 @@ def run(provider, out_dir: Path, backfill_from: str = BACKFILL_FROM, now=None, s
     laoyu_pos = None
     if laoyu_dir and laoyu_track:
         try:
-            laoyu_pos = laoyu_track.track_laoyu(laoyu_rec, panel_all)
+            laoyu_pos = laoyu_track.track_laoyu(laoyu_rec, panel_all, data.get("taiex"))
             laoyu_pos.to_csv(out / "laoyu_positions.csv", index=False)
         except Exception as e:  # noqa: BLE001
             print(f"老余破底翻追蹤失敗：{e}")
