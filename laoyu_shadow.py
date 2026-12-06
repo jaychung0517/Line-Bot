@@ -21,7 +21,7 @@ from pathlib import Path
 import numpy as np
 import pandas as pd
 
-MODULE_VERSION = "laoyu v1.0 (2026-12-06)"
+MODULE_VERSION = "laoyu v1.1 (2026-12-06)"   # v1.1：同一結構只發一次
 LABEL = {"std": "標準破底翻", "ict": "ICT破底翻"}
 STRATEGY = {"std": "laoyu_std", "ict": "laoyu_ict"}
 PAUSE_TXT = {"black_wick": "長下影黑K", "red_wick": "有下影紅K", "big_red": "大紅K", "doji_wick": "長下影十字線",
@@ -182,6 +182,9 @@ def _yellow(o, h, l, c, a, t, p, h_idx, touch_level, close_floor):
     return enter, pt
 
 
+SETTLED = "settled"   # 結構成立但今天不發（已發過／還沒到黃圈）：不再找別組配對或更早的結構，避免同一結構重複發
+
+
 def _structures(h, l, t, p):
     """候選 (下紅圈 b, 右紅圈 h_idx)，由近到遠。"""
     out = []
@@ -235,7 +238,7 @@ def _detect_std(o, h, l, c, a, t, p, b, h_idx):
                 continue
             y = _yellow(o, h, l, c, a, t, p, h_idx, zt + p.touch_atr * a[h_idx], zb)
             if y is None:
-                continue
+                return SETTLED                       # 第一組成立的兩點一線就是這個結構的支撐區
             return dict(zone_enter=y[0], pause_type=y[1], p1=i1, p2=i2, zone_bottom=round(float(zb), 4),
                         zone_top=round(float(zt), 4), blue_high=round(float(h[i1:i2].max()), 4),
                         break_depth_atr=round(float(depth / A), 3))
@@ -255,7 +258,7 @@ def _detect_ict(o, h, l, c, a, t, p, b, h_idx):
     lvl = h[h_idx] - p.zone_level * (h[h_idx] - l[b])
     y = _yellow(o, h, l, c, a, t, p, h_idx, lvl, None)   # 下紅圈失效已由 _structures 檢查
     if y is None:
-        return None
+        return SETTLED
     return dict(zone_enter=y[0], pause_type=y[1], blue_idx=blue, blue_high=round(float(h[blue]), 4),
                 zone_50=round(float(lvl), 4), mss_by=p.mss_by)
 
@@ -284,10 +287,11 @@ def detect_laoyu(df: pd.DataFrame, p: LaoyuParams | None = None, mode: str = "cl
             if kind in found:
                 continue
             geo = fn(o, h, l, c, a, t, p, b, h_idx)
-            if not geo:
+            if geo is None:
                 continue
             plan = _exit_plan(c[t], l[b], h[h_idx])
-            if plan["rr"] < p.min_rr:
+            if geo is SETTLED or plan["rr"] < p.min_rr:
+                found[kind] = None                   # 最近的成立結構今天不發 → 這個型態今天就不發
                 continue
             leg = h[h_idx] - l[b]
             deep = float((h[h_idx] - l[h_idx + 1:t + 1].min()) / leg)
@@ -306,7 +310,7 @@ def detect_laoyu(df: pd.DataFrame, p: LaoyuParams | None = None, mode: str = "cl
             found[kind] = rec
         if len(found) == 2:
             break
-    return [found[k] for k in ("std", "ict") if k in found]
+    return [found[k] for k in ("std", "ict") if found.get(k)]
 
 
 # ------------------------------------------------------------------ 主程式介面
