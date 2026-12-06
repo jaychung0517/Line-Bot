@@ -206,18 +206,20 @@ def _laoyu_html(out: Path) -> list[str]:
     except Exception as e:  # noqa: BLE001
         print(f"週報老余 PDF 段落失敗：{e}")
         return []
-    H = ["<h2>四、老余破底翻（標準／ICT）</h2>",
+    H = ["<h2>四、老余破底翻（標準／ICT／互換）</h2>",
          '<p class="note">訊號日收盤進場；停損＝下紅圈；到一比一（右紅圈＋1R）先賣一半，隔天起停損移到進場價＋成本，'
          '剩下一半用下表各種方式出場。停損的單每種出場結果相同。報酬為保守成本。樣本少時「最好的一種」可能只是運氣。</p>']
     for kind, label in lt.LABEL.items():
         rows = [[lt.VARIANT_TXT[v], n, m, "—" if w is None else f"{w:.0%}"] for v, n, m, w in lt.variant_stats(pos, kind)]
         H += [f"<h3>{label}</h3>", _table([("剩下一半的出場", "s"), ("已結束", "n"), ("平均", "p"), ("勝率", "n")], rows)]
         rows = []
-        for scope, cb in ((f"符合{lt.COMBO_TXT}", True), ("不符合", False)):
-            for v, n, m, w in lt.variant_stats(pos, kind, combo=cb):
+        for scope, cb, mk in ((f"符合{lt.COMBO_TXT}", True, None), ("不符合", False, None),
+                              (lt.MARKET_TXT, None, True), ("大盤B空頭", None, False),
+                              (f"符合組合＋{lt.MARKET_TXT}", True, True)):
+            for v, n, m, w in lt.variant_stats(pos, kind, combo=cb, market=mk):
                 if v in ("ALL1", "SWING"):
                     rows.append([scope, lt.VARIANT_TXT[v], n, m, "—" if w is None else f"{w:.0%}"])
-        H += [f'<p class="note">{label}｜組合標記分開統計（十年回測建議：只做符合的、留一半用跌破擺動低點出場）</p>',
+        H += [f'<p class="note">{label}｜組合標記與大盤 B 多空分開統計（十年回測：組合＋大盤 B 多頭較好，留一半用跌破擺動低點出場）</p>',
               _table([("範圍", "s"), ("出場", "s"), ("已結束", "n"), ("平均", "p"), ("勝率", "n")], rows)]
     if len(pos):
         p = pos[pos["entry_mode"] == "close"].sort_values("date", ascending=False).head(40)
@@ -227,10 +229,12 @@ def _laoyu_html(out: Path) -> list[str]:
                  f"{_num(r['target']):.2f}" if _num(r.get("target")) is not None else "",
                  lt.PHASE_TXT.get(r["phase"], r["phase"]), r.get("ret_ALL1"), r.get("ret_EMA10"),
                  lt.PAUSE_TXT.get(r.get("pause_type"), r.get("pause_type")),
-                 "✓" if c else ""] for (_, r), c in zip(p.iterrows(), lt._combo_mask(p))]
+                 "✓" if c else "", "多" if up else ("空" if dn else "")]
+                for (_, r), c, up, dn in zip(p.iterrows(), lt._combo_mask(p), lt._flag(p, "market_b", True),
+                                             lt._flag(p, "market_b", False))]
         H += ["<h3>最近 40 筆</h3>", _table([("訊號日", "d"), ("型態", "s"), ("代碼", "s"), ("名稱", "s"), ("進場", "n"),
                                            ("停損", "n"), ("目標", "n"), ("狀態", "s"), ("一比一全出", "p"),
-                                           ("留一半EMA10", "p"), ("停頓K", "s"), ("組合", "s")], rows)]
+                                           ("留一半EMA10", "p"), ("停頓K", "s"), ("組合", "s"), ("大盤", "s")], rows)]
     return H
 
 

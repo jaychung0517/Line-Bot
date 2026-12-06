@@ -13,7 +13,7 @@ from crt_tbs import CRTConfig, detect_crt_tbs
 from momentum_strategy import detect_momentum
 from snapshot_store import save_snapshot
 
-# 老余破底翻（標準／ICT）：獨立模組 laoyu_shadow.py，出錯不影響選股。拆開時刪除標有「老余」的幾段即可。
+# 老余破底翻（標準／ICT／互換）：獨立模組 laoyu_shadow.py，出錯不影響選股。拆開時刪除標有「老余」的幾段即可。
 try:
     import laoyu_shadow
 except Exception as _e:  # noqa: BLE001

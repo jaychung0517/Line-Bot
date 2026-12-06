@@ -6,7 +6,7 @@
   runs.csv       每次執行紀錄（掃描了哪些日期、覆蓋率、狀態）
   summary.md     各規則成績與最近訊號
   ext_signals.csv／ext_positions.csv  主選股程式盤後快照與「我的觀察清單」的訊號與追蹤（累積保存）
-  laoyu_positions.csv  老余破底翻（標準／ICT）的結構出場追蹤（每次重算；訊號也併入 ext_*）
+  laoyu_positions.csv  老余破底翻（標準／ICT／互換）的結構出場追蹤（每次重算；訊號也併入 ext_*）
 用法：python -m research_v2.shadow.run --out DIR [--backfill-from 2026-11-14] [--snapshots snapshots] [--watchlist CSV]
       [--laoyu laoyu_signals]
 """
@@ -138,7 +138,7 @@ def run(provider, out_dir: Path, backfill_from: str = BACKFILL_FROM, now=None, s
     laoyu_pos = None
     if laoyu_dir and laoyu_track:
         try:
-            laoyu_pos = laoyu_track.track_laoyu(laoyu_rec, panel_all)
+            laoyu_pos = laoyu_track.track_laoyu(laoyu_rec, panel_all, data.get("taiex"))
             laoyu_pos.to_csv(out / "laoyu_positions.csv", index=False)
         except Exception as e:  # noqa: BLE001
             print(f"老余破底翻追蹤失敗：{e}")

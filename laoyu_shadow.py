@@ -1,11 +1,14 @@
 # -*- coding: utf-8 -*-
-"""老余破底翻：標準破底翻／ICT破底翻（日K、無未來函數）。規格 docs/superpowers/specs/2026-12-06-laoyu-breakdown-design.md
+"""老余破底翻：標準破底翻／ICT破底翻／互換（日K、無未來函數）。規格 docs/superpowers/specs/2026-12-06-laoyu-breakdown-design.md
 
 獨立模組，由主程式呼叫（同 index_strategy.py 的做法）；任何錯誤都吞掉，不影響原本選股。
   標準破底翻 laoyu_std：兩點一線支撐區 → 破底（下紅圈）→ 收回 → 右紅圈 → 回測支撐區（黃圈）出現停頓K。
   ICT破底翻  laoyu_ict：下紅圈為近 40 根新低 → 收盤站上藍圈（結構轉換）→ 回到 50% 以下（折價區）出現停頓K；
                         最低價跌破下紅圈就作廢。
-  兩者都不要求爆量（只記錄）。
+  互換       laoyu_swap：下紅圈為近 40 根新低（同 ICT）→ 右紅圈高於藍圈（至少 1 ATR）→ 回測藍圈
+                        （藍圈與黃圈「兩點一線」：最低價回到藍圈＋0.5 ATR 以內、收盤不跌破藍圈−容忍）出現停頓K。
+                        壓力變支撐。藍圈＝下紅圈前最近的擺動高點（同 ICT 的藍圈）。
+  三者都不要求爆量（只記錄）。
 出場（使用者定義）：1R＝右紅圈高點−下紅圈低點；一比一目標＝右紅圈高點＋1R；停損＝下紅圈低點。
   例：高 100、低 80、進場 90 → 目標 120、風險 10、報酬 30 → 1:3。
 
@@ -21,9 +24,9 @@ from pathlib import Path
 import numpy as np
 import pandas as pd
 
-MODULE_VERSION = "laoyu v1.2 (2026-12-06)"   # v1.1：同一結構只發一次；v1.2：加 combo_ok 標記（只記錄不擋）
-LABEL = {"std": "標準破底翻", "ict": "ICT破底翻"}
-STRATEGY = {"std": "laoyu_std", "ict": "laoyu_ict"}
+MODULE_VERSION = "laoyu v1.3 (2026-12-06)"   # v1.1：同一結構只發一次；v1.2：加 combo_ok 標記；v1.3：加互換
+LABEL = {"std": "標準破底翻", "ict": "ICT破底翻", "swap": "互換"}
+STRATEGY = {"std": "laoyu_std", "ict": "laoyu_ict", "swap": "laoyu_swap"}
 PAUSE_TXT = {"black_wick": "長下影黑K", "red_wick": "有下影紅K", "big_red": "大紅K", "doji_wick": "長下影十字線",
              "inside": "內包K", "engulf": "紅K吞噬"}
 
@@ -59,6 +62,8 @@ class LaoyuParams:
     b_new_low_lookback: int = 40
     mss_by: str = "close"          # 收盤站上藍圈才算結構轉換
     zone_level: float = 0.50       # 回到 50%（等價位）以下才算進入黃圈
+
+    # 互換（藍圈壓力變支撐；容忍沿用兩點一線的 tol_atr／tol_pct，進區沿用 touch_atr，右紅圈高出沿用 a_rally_min_atr）
 
     # 停頓K
     max_zone_wait: int = 5         # 進入黃圈後最多等幾根
@@ -257,13 +262,18 @@ def _detect_std(o, h, l, c, a, t, p, b, h_idx):
     return None
 
 
-def _detect_ict(o, h, l, c, a, t, p, b, h_idx):
+def _blue(h, l, t, p, b):
+    """下紅圈須為近 N 根新低；藍圈＝下紅圈前最近一個已確認的擺動高點。不成立回傳 None。"""
     if l[b] > l[max(0, b - p.b_new_low_lookback):b + 1].min():
-        return None                                  # 下紅圈須為近 N 根新低
-    piv_hi = [j for j in _pivot_highs(h, p.piv_l, p.piv_r, t, start=b - p.b_new_low_lookback) if j < b]
-    if not piv_hi:
         return None
-    blue = piv_hi[-1]
+    piv_hi = [j for j in _pivot_highs(h, p.piv_l, p.piv_r, t, start=b - p.b_new_low_lookback) if j < b]
+    return piv_hi[-1] if piv_hi else None
+
+
+def _detect_ict(o, h, l, c, a, t, p, b, h_idx):
+    blue = _blue(h, l, t, p, b)
+    if blue is None:
+        return None
     rally = c[b + 1:h_idx + 1] if p.mss_by == "close" else h[b + 1:h_idx + 1]
     if rally.max() <= h[blue]:
         return None                                  # 沒有結構轉換
@@ -275,9 +285,29 @@ def _detect_ict(o, h, l, c, a, t, p, b, h_idx):
                 zone_50=round(float(lvl), 4), mss_by=p.mss_by)
 
 
+def _detect_swap(o, h, l, c, a, t, p, b, h_idx):
+    """互換：右紅圈高於藍圈，回檔到藍圈附近（與藍圈兩點一線，不必同價）出現停頓K。"""
+    blue = _blue(h, l, t, p, b)
+    if blue is None:
+        return None
+    bh, A = h[blue], a[h_idx]
+    if h[h_idx] - bh < p.a_rally_min_atr * A:
+        return None                                  # 右紅圈要明顯高於藍圈，回檔才有「回測」
+    tol = max(p.tol_atr * A, p.tol_pct * bh)
+    floor = bh - tol
+    y = _yellow(o, h, l, c, a, t, p, h_idx, bh + p.touch_atr * A, floor)
+    if y is None:
+        return SETTLED
+    rally = c[b + 1:h_idx + 1]
+    return dict(zone_enter=y[0], pause_type=y[1], blue_idx=blue, blue_high=round(float(bh), 4),
+                zone_bottom=round(float(floor), 4), zone_top=round(float(bh + p.touch_atr * A), 4),
+                blue_close_break=bool(rally.max() > bh),
+                yellow_vs_blue=round(float((l[y[0]:t + 1].min() - bh) / A), 3))
+
+
 def detect_laoyu(df: pd.DataFrame, p: LaoyuParams | None = None, mode: str = "close",
                  est_volume: float | None = None) -> list:
-    """df：日K（Open/High/Low/Close/Volume），最後一根是今天。回傳 0～2 筆（標準、ICT 各最多一筆）。
+    """df：日K（Open/High/Low/Close/Volume），最後一根是今天。回傳 0～3 筆（標準、ICT、互換各最多一筆）。
     回測時對 df.iloc[:t+1] 逐日呼叫即可，不會偷看未來。"""
     p = p or PARAMS
     if df is None:
@@ -295,7 +325,7 @@ def detect_laoyu(df: pd.DataFrame, p: LaoyuParams | None = None, mode: str = "cl
     for b, h_idx in _structures(h, l, t, p):
         if h[h_idx] - l[b] < p.min_rally_atr * a[b]:
             continue
-        for kind, fn in (("std", _detect_std), ("ict", _detect_ict)):
+        for kind, fn in (("std", _detect_std), ("ict", _detect_ict), ("swap", _detect_swap)):
             if kind in found:
                 continue
             geo = fn(o, h, l, c, a, t, p, b, h_idx)
@@ -321,9 +351,9 @@ def detect_laoyu(df: pd.DataFrame, p: LaoyuParams | None = None, mode: str = "cl
             rec["combo_ok"] = combo_ok(rec)
             rec["signal_id"] = f"{rec['strategy']}:{rec['signal_date']}"
             found[kind] = rec
-        if len(found) == 2:
+        if len(found) == len(LABEL):
             break
-    return [found[k] for k in ("std", "ict") if found.get(k)]
+    return [found[k] for k in LABEL if found.get(k)]
 
 
 # ------------------------------------------------------------------ 主程式介面
@@ -359,10 +389,10 @@ def _pos_text(r):
 
 
 def report_block(max_per_section: int = 10, records: list | None = None) -> str:
-    """附加在主程式報告最後的兩個區塊（格式同主程式：• 代碼 名稱   [位階 / 1:RR]）。"""
+    """附加在主程式報告最後的區塊（每個型態一塊；格式同主程式：• 代碼 名稱   [位階 / 1:RR]）。"""
     recs = BUFFER if records is None else records
     lines = []
-    for kind in ("std", "ict"):
+    for kind in LABEL:
         items = sorted((r for r in recs if r["pattern"] == kind), key=lambda r: -r["rr"])
         n = len(items)
         title = f"🔍 {LABEL[kind]}"
@@ -384,7 +414,7 @@ def detail_message(trade_date: str, records: list | None = None, max_per_section
     if not recs:
         return None
     L = [f"🔍 {int(trade_date[5:7])}/{int(trade_date[8:10])}{title_note}"]
-    for kind in ("std", "ict"):
+    for kind in LABEL:
         items = sorted((r for r in recs if r["pattern"] == kind), key=lambda r: -r["rr"])
         if not items:
             continue
@@ -393,6 +423,8 @@ def detail_message(trade_date: str, records: list | None = None, max_per_section
             k = PAUSE_TXT.get(r.get("pause_type"), r.get("pause_type") or "")
             if kind == "ict" and r.get("retrace") is not None:
                 k += f"｜回檔 {r['retrace'] * 100:.0f}%" + ("（OTE）" if str(r.get("retrace_band")).startswith("OTE") else "")
+            if kind == "swap" and r.get("blue_high") is not None:
+                k += f"｜回測藍圈 {_px(r['blue_high'])}"
             L += [f"{r['stock_code']} {r['stock_name']} 收 {_px(r['entry'])}",
                   f"停損 {_px(r['stop'])}｜目標 {_px(r['target_1to1'])}｜1:{r['rr']:.1f}", k, ""]
         if len(items) > max_per_section:
@@ -441,7 +473,9 @@ def preview_messages() -> list:
           dict(pattern="std", stock_code="0002", stock_name="範例二", pos52=0.22, rr=2.4, entry=45.3, stop=42.1,
                target_1to1=53.0, pause_type="doji_wick", retrace=0.6, retrace_band="50–62%"),
           dict(pattern="ict", stock_code="0003", stock_name="範例三", pos52=0.41, rr=3.6, entry=152.5, stop=144.0,
-               target_1to1=183.0, pause_type="engulf", retrace=0.70, retrace_band="OTE 62–79%")]
+               target_1to1=183.0, pause_type="engulf", retrace=0.70, retrace_band="OTE 62–79%"),
+          dict(pattern="swap", stock_code="0004", stock_name="範例四", pos52=0.66, rr=1.8, entry=58.2, stop=52.0,
+               target_1to1=69.4, pause_type="red_wick", blue_high=57.5)]
     head = "【格式預覽｜範例資料，不是今天的訊號】\n\n"
-    main = (head + "📊【盤後收盤】(主程式原本內容不變，以下兩區塊附加在最後)\n…\n\n" + report_block(records=ex))
+    main = (head + "📊【盤後收盤】(主程式原本內容不變，以下區塊附加在最後)\n…\n\n" + report_block(records=ex))
     return [main, head + detail_message("2026-12-08", records=ex)]

@@ -79,13 +79,13 @@ def build(bt: Path) -> str:
                 "vol5", "rr", "above_ema21"]]
     tr = tr.merge(meta, on=["code", "pattern", "signal_date"], how="left")
     first, last = sig["signal_date"].min(), sig["signal_date"].max()
-    L = ["# 老余破底翻（標準／ICT）十年回測", "",
+    L = ["# 老余破底翻（標準／ICT／互換）十年回測", "",
          f"> 資料：V2 研究資料集（2016-01～2026-11，官方還原係數），普通股；訊號期間 {first}～{last}。",
          "> 規則：直接呼叫上線程式 `laoyu_shadow.detect_laoyu`（偵測）與 `laoyu_track.simulate`（出場），與影子追蹤完全相同。",
          "> 股票池：訊號日前一天成交量 ≥ 200 張（同主程式預篩）。報酬已扣成本；「保守」＝全額手續費＋證交稅＋一檔滑價，"
          "「主成本」＝手續費 2.8 折＋證交稅。", "> 出場：停損＝下紅圈；到一比一（右紅圈＋1R）先賣一半，隔天起停損移到進場價＋成本；"
          "剩下一半依各列方式出場（最長再 60 日）；未達標最長 40 日。", "",
-         "## 一、訊號數量", "", "| 型態 | 訊號 | 股票數 | 每年平均 | 同日兩型態都符合 |", "|---|---:|---:|---:|---:|"]
+         "## 一、訊號數量", "", "| 型態 | 訊號 | 股票數 | 每年平均 | 同日多個型態都符合 |", "|---|---:|---:|---:|---:|"]
     both = sig.groupby(["code", "signal_date"])["pattern"].nunique()
     n_both = int((both == 2).sum())
     years = (pd.Timestamp(last) - pd.Timestamp(first)).days / 365.25

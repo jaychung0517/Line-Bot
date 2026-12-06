@@ -1,4 +1,4 @@
-"""老余破底翻（標準／ICT）十年回測：偵測與出場都直接呼叫上線程式，規則與影子追蹤完全相同。
+"""老余破底翻（標準／ICT／互換）十年回測：偵測與出場都直接呼叫上線程式，規則與影子追蹤完全相同。
 
 偵測：laoyu_shadow.detect_laoyu（對每天的 df.iloc[:t+1] 呼叫，最近 300 根，無未來函數），用官方還原係數的還原價。
 出場：research_v2.shadow.laoyu_track.simulate（停損＝下紅圈；一比一先賣一半、隔天起停損移到成本；剩下一半 8 種出場）。
@@ -25,7 +25,8 @@ WINDOW = 300
 MIN_PREV_VOL = 200_000
 KEEP = ["pattern", "signal_date", "entry", "stop", "target_1to1", "one_r", "rr", "right_high", "break_low", "pause_type",
         "retrace", "retrace_band", "retrace_close", "fierce_break", "has_surge", "surge", "pos52", "above_ema21",
-        "ema21_slope10", "is_red", "close_pos", "break_depth_atr", "zone_enter_date", "break_low_date", "right_high_date"]
+        "ema21_slope10", "is_red", "close_pos", "break_depth_atr", "zone_enter_date", "break_low_date", "right_high_date",
+        "blue_high", "blue_close_break", "yellow_vs_blue"]
 
 
 def scan_code(args):
