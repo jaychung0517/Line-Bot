@@ -130,3 +130,12 @@ def test_same_structure_signals_only_once():
             k = (r["pattern"], r["break_low_date"], r["right_high_date"])
             assert k not in seen, (seed, k, r["signal_date"])
             seen.add(k)
+
+
+def test_combo_flag_recorded_not_filtering():
+    assert ly.combo_ok({"pos52": 0.5, "above_ema21": True}) is True
+    assert ly.combo_ok({"pos52": 0.49, "above_ema21": True}) is False
+    assert ly.combo_ok({"pos52": 0.9, "above_ema21": False}) is False
+    assert ly.combo_ok({"pos52": 0.9}) is None
+    rs = detect_laoyu(build(BOOKMARK).iloc[:218])
+    assert len(rs) == 2 and all(r["combo_ok"] == ly.combo_ok(r) for r in rs)

@@ -212,6 +212,13 @@ def _laoyu_html(out: Path) -> list[str]:
     for kind, label in lt.LABEL.items():
         rows = [[lt.VARIANT_TXT[v], n, m, "—" if w is None else f"{w:.0%}"] for v, n, m, w in lt.variant_stats(pos, kind)]
         H += [f"<h3>{label}</h3>", _table([("剩下一半的出場", "s"), ("已結束", "n"), ("平均", "p"), ("勝率", "n")], rows)]
+        rows = []
+        for scope, cb in ((f"符合{lt.COMBO_TXT}", True), ("不符合", False)):
+            for v, n, m, w in lt.variant_stats(pos, kind, combo=cb):
+                if v in ("ALL1", "SWING"):
+                    rows.append([scope, lt.VARIANT_TXT[v], n, m, "—" if w is None else f"{w:.0%}"])
+        H += [f'<p class="note">{label}｜組合標記分開統計（十年回測建議：只做符合的、留一半用跌破擺動低點出場）</p>',
+              _table([("範圍", "s"), ("出場", "s"), ("已結束", "n"), ("平均", "p"), ("勝率", "n")], rows)]
     if len(pos):
         p = pos[pos["entry_mode"] == "close"].sort_values("date", ascending=False).head(40)
         rows = [[r["date"], lt.LABEL.get(r["pattern"], r["pattern"]), r["code"], r.get("name"),
@@ -219,10 +226,11 @@ def _laoyu_html(out: Path) -> list[str]:
                  f"{_num(r['stop']):.2f}" if _num(r.get("stop")) is not None else "",
                  f"{_num(r['target']):.2f}" if _num(r.get("target")) is not None else "",
                  lt.PHASE_TXT.get(r["phase"], r["phase"]), r.get("ret_ALL1"), r.get("ret_EMA10"),
-                 lt.PAUSE_TXT.get(r.get("pause_type"), r.get("pause_type"))] for _, r in p.iterrows()]
+                 lt.PAUSE_TXT.get(r.get("pause_type"), r.get("pause_type")),
+                 "✓" if c else ""] for (_, r), c in zip(p.iterrows(), lt._combo_mask(p))]
         H += ["<h3>最近 40 筆</h3>", _table([("訊號日", "d"), ("型態", "s"), ("代碼", "s"), ("名稱", "s"), ("進場", "n"),
                                            ("停損", "n"), ("目標", "n"), ("狀態", "s"), ("一比一全出", "p"),
-                                           ("留一半EMA10", "p"), ("停頓K", "s")], rows)]
+                                           ("留一半EMA10", "p"), ("停頓K", "s"), ("組合", "s")], rows)]
     return H
 
 

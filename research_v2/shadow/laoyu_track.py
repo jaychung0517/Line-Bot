@@ -14,7 +14,7 @@ from pathlib import Path
 import numpy as np
 import pandas as pd
 
-from laoyu_shadow import LABEL, PAUSE_TXT, _atr, _pivot_lows
+from laoyu_shadow import COMBO_TXT, LABEL, PAUSE_TXT, _atr, _pivot_lows, combo_ok
 from research_v2.mainline.exits import COST_CONS, net_pct
 from research_v2.mainline.features import pit_adjusted
 from research_v2.qa_rules import tick_of
@@ -26,7 +26,7 @@ VARIANT_TXT = {"ALL1": "一比一全出", "T2R": "第二目標2R", "EMA5": "跌�
 PHASE_TXT = {"PENDING": "等待進場", "NO_ENTRY": "未進場", "NO_DATA": "無資料", "OPEN": "持有中", "STOP": "停損",
              "TARGET": "達一比一", "MAX_HOLD": "滿40日"}
 REC_COLS = ["pattern", "code", "date", "name", "entry", "stop", "target", "one_r", "rr", "right_high", "pause_type",
-            "retrace", "retrace_band"]
+            "retrace", "retrace_band", "combo"]
 MAX_FIRST, MAX_REST, ATR_MULT = 40, 60, 2.5
 ROUND_TRIP = 2 * COST_CONS.fee + COST_CONS.tax          # 保本停損＝進場價×(1＋來回成本)
 
@@ -45,7 +45,8 @@ def load_records(folder) -> pd.DataFrame:
                          "name": r.get("stock_name", ""), "entry": r["entry"], "stop": r["stop"],
                          "target": r["target_1to1"], "one_r": r["one_r"], "rr": r["rr"], "right_high": r["right_high"],
                          "pause_type": r.get("pause_type"), "retrace": r.get("retrace"),
-                         "retrace_band": r.get("retrace_band")})
+                         "retrace_band": r.get("retrace_band"),
+                         "combo": r["combo_ok"] if r.get("combo_ok") is not None else combo_ok(r)})
     df = pd.DataFrame(rows, columns=REC_COLS)
     return df.drop_duplicates(["pattern", "code", "date"]).sort_values(["date", "pattern", "code"]).reset_index(drop=True)
 
@@ -186,11 +187,20 @@ def _pct(x):
     return "—" if x is None or not np.isfinite(x) else f"{x:+.1f}%"
 
 
-def variant_stats(pos: pd.DataFrame, pattern: str, mode: str = "close") -> list[tuple]:
-    """[(代號, 已結束筆數, 平均報酬, 勝率)]；停損的單每種出場都算同一個結果。"""
+def _combo_mask(p: pd.DataFrame) -> pd.Series:
+    """combo 欄（舊 CSV 沒有就全部當不符合）；CSV 讀回來可能是字串。"""
+    if "combo" not in p:
+        return pd.Series(False, index=p.index)
+    return p["combo"].map(lambda x: str(x).strip().lower() in ("true", "1", "1.0"))
+
+
+def variant_stats(pos: pd.DataFrame, pattern: str, mode: str = "close", combo: bool | None = None) -> list[tuple]:
+    """[(代號, 已結束筆數, 平均報酬, 勝率)]；停損的單每種出場都算同一個結果。combo＝True/False 只算符合／不符合組合標記的。"""
     if not len(pos):
         return [(v, 0, None, None) for v in VARIANTS]
     p = pos[(pos["pattern"] == pattern) & (pos["entry_mode"] == mode)]
+    if combo is not None:
+        p = p[_combo_mask(p) == combo]
     res = []
     for v in VARIANTS:
         c = pd.to_numeric(p.loc[p[f"st_{v}"] == "CLOSED", f"ret_{v}"], errors="coerce").dropna()
@@ -214,13 +224,33 @@ def weekly_lines(pos: pd.DataFrame, start: str, end: str) -> list[str]:
             if rest:
                 m, v, n = max(rest)
                 L.append(f"　留一半最佳 {VARIANT_TXT[v]} {_pct(m)}（{n} 筆）")
+        L += _combo_lines(p, kind, start, end)
         L.append("")
     return L[:-1]
 
 
+def _combo_lines(p: pd.DataFrame, kind: str, start: str, end: str) -> list[str]:
+    """組合標記（位階≥50%＋EMA21上）分開統計：符合的看一比一全出與留一半擺動低點，不符合的看一比一全出。"""
+    if not len(p):
+        return []
+    m = _combo_mask(p)
+    yes = {v: (n, x) for v, n, x, _ in variant_stats(p, kind, combo=True)}
+    no = {v: (n, x) for v, n, x, _ in variant_stats(p, kind, combo=False)}
+    L = [f"　{COMBO_TXT}：本週 {int((m & p['date'].between(start, end)).sum())}｜累計 {int(m.sum())}"]
+    if yes["ALL1"][0]:
+        L.append(f"　　符合：一比一全出 {_pct(yes['ALL1'][1])}｜留一半擺動低點 {_pct(yes['SWING'][1])}"
+                 f"（{yes['ALL1'][0]}／{yes['SWING'][0]} 筆）")
+    if no["ALL1"][0]:
+        L.append(f"　　不符合：一比一全出 {_pct(no['ALL1'][1])}（{no['ALL1'][0]} 筆）")
+    return L
+
+
 def summary_lines(pos: pd.DataFrame) -> list[str]:
-    L = ["| 型態 | 出場方式 | 已結束 | 平均（保守） | 勝率 |", "|---|---|---:|---:|---:|"]
+    L = ["| 型態 | 範圍 | 出場方式 | 已結束 | 平均（保守） | 勝率 |", "|---|---|---|---:|---:|---:|"]
     for kind, label in LABEL.items():
-        for v, n, m, w in variant_stats(pos, kind):
-            L.append(f"| {label} | {VARIANT_TXT[v]} | {n} | {_pct(m)} | {'—' if w is None else f'{w:.0%}'} |")
+        for scope, cb in (("全部", None), (f"符合{COMBO_TXT}", True), ("不符合", False)):
+            for v, n, m, w in variant_stats(pos, kind, combo=cb):
+                if cb is not None and v not in ("ALL1", "SWING"):
+                    continue
+                L.append(f"| {label} | {scope} | {VARIANT_TXT[v]} | {n} | {_pct(m)} | {'—' if w is None else f'{w:.0%}'} |")
     return L
