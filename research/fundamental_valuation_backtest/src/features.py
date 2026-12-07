@@ -167,7 +167,8 @@ def stock_features(price, mf, qf, sh, eval_dates, version="A", pct=(25, 50, 80),
 
 
 def compute_features(panel: dict, cal: pd.DatetimeIndex, eval_dates, cfg: dict, version: str | None = None,
-                     extra_lag_days: int = 0, stock_ids=None) -> pd.DataFrame:
+                     extra_lag_days: int = 0, stock_ids=None, board_start: dict | None = None) -> pd.DataFrame:
+    """board_start：{代號: 上市櫃起始日}，之前（興櫃）的股價不用於本益比歷史與評估。"""
     fcfg, ucfg, pcfg = cfg["features"], cfg["universe"], cfg["pit"]
     version = version or fcfg["eps_version"]
     mr, inc, sh, px = panel["month_revenue"], panel["income"], panel["shares"], panel["price"]
@@ -184,7 +185,12 @@ def compute_features(panel: dict, cal: pd.DatetimeIndex, eval_dates, cfg: dict, 
         qf = quarterly_features(inc_g.get_group(sid), cal, pcfg, extra_lag_days)
         if mf.empty or qf.empty:
             continue
-        f = stock_features(px_g.get_group(sid), mf, qf, sh_g.get_group(sid), eval_dates, version,
+        p = px_g.get_group(sid)
+        if board_start and pd.notna(board_start.get(sid)):
+            p = p[ns(p["date"]) >= board_start[sid]]
+            if p.empty:
+                continue
+        f = stock_features(p, mf, qf, sh_g.get_group(sid), eval_dates, version,
                            tuple(fcfg["pe_percentiles"]), ucfg["pe_lookback_years"], fcfg["pe_min_history_years"],
                            fcfg.get("pe_min_valid_days", 375))
         if not f.empty:
