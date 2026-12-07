@@ -97,6 +97,10 @@ V2 探索基準（基準 A：所有通過驗收的流動性爆量紅 K，不加�
 
 GitHub Actions 內建排程（`schedule:` cron）曾延遲數小時，甚至整天沒有觸發。**所有需要準時執行的 workflow 一律改由 cron-job.org 呼叫 `workflow_dispatch` 觸發**，workflow 內不再使用 `schedule:`。設定方式見 [`docs/ops/cron_job_org.md`](docs/ops/cron_job_org.md)。
 
+### 族群熱度與績效（2026-12-07）
+
+使用者問：訊號股票所屬產業當時若是「熱門」（資金集中度 ≥ 1.5 倍平常且產業漲幅勝過大盤），績效會不會比較好？用 2017–2026 研究資料檢驗（`research_v2/mainline/study_heat.py`，報告 `research_v2/reports/heat_20261207.md`）：**沒有變好，反而略差**（全部爆量事件熱門組 20 日 −0.83%，普通組 +0.03%；R1C1、R2A、R2B 熱門組也都低於普通組）。建議先不把熱門標記加入週報與通知（待使用者決定）。限制：官方產業分類，非概念族群。
+
 ### 大盤策略 B＋I＋底部通知（2026-12-03 起）
 
 主程式 13:35（收盤後）那次執行時呼叫獨立模組 `index_strategy.py`（`ENABLE_INDEX_STRATEGY=1` 開啟；拆開時刪掉主程式最後幾行即可，出錯不影響選股）：用 1999 年以來加權指數完整歷史重算，每天一則狀態（目前配置、各觸發價、⚡接近），需要調整時另發一則（只寫 0050／正2／現金比例，隔天開盤執行）。同一天只發一次。規則與研究見 `research_index/reports/index_candidates_20261203.md`。
