@@ -7,3 +7,9 @@ __pycache__/
 # 基本面估值回測：原始資料不進 git（存 Actions cache／artifact／Drive）
 research/fundamental_valuation_backtest/data/raw/
 research/fundamental_valuation_backtest/data/state/
+# fvb 資料品質大型明細（可由 quality.py 重產）
+research/fundamental_valuation_backtest/results/data_quality/revenue_reconciliation.csv
+research/fundamental_valuation_backtest/results/data_quality/corporate_crosscheck.csv
+research/fundamental_valuation_backtest/results/data_quality/corporate_events.csv
+research/fundamental_valuation_backtest/results/data_quality/unexplained_gaps.csv
+research/fundamental_valuation_backtest/data/derived/

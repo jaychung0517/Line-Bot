@@ -2,8 +2,8 @@
 
 上市櫃起始日（board_start）
 - 現存公司：官方公司基本資料的上市日期（TWSE OpenAPI t187ap03_L）或上櫃日期（TPEx t187ap03_O）。
-  上櫃轉上市者，官方只給上市日；若 FinMind 下市櫃名單在上市日前後 30 天內有同代號紀錄（＝自上櫃下櫃轉上市），
-  則起始日改用 FinMind 第一筆股價日（上櫃期間也算上市櫃）。
+  上櫃轉上市者，官方只給上市日；若上市日之前該代號已出現在櫃買中心除權息結果表（官方證據），
+  起始日改為最早一筆櫃買除權息日（保守：實際上櫃日可能更早）；FinMind 下市櫃名單在上市日前後 30 天內有紀錄者，用第一筆股價日。
 - 下市公司：沒有官方上市日，用 FinMind 第一筆股價日（可能含興櫃期間，品質報告量化）。
 - 起始日之前的股價（興櫃）不進股票池、不算上市櫃年數，本益比歷史也從起始日起算（features.compute_features 的 board_start）。
 
@@ -89,17 +89,31 @@ def stock_master(panel: dict, official_dir: Path | None) -> pd.DataFrame:
         return any(abs((d - r["listed"]).days) <= 30 for d in dlg.get(r["stock_id"], []))
 
     m["transfer_from_tpex"] = m.apply(transferred, axis=1)
+    # 上櫃轉上市（官方證據）：TWSE 上市日之前，該代號已出現在櫃買中心除權息結果表 → 以最早一筆櫃買除權息日為起始（保守）
+    tpex_first = pd.Series(dtype="datetime64[ns]")
+    if official_dir is not None:
+        from .corporate import official_events
+        ev = official_events(Path(official_dir))
+        if len(ev):
+            ev = ev[ev["market"] == "tpex"].assign(date=lambda x: pd.to_datetime(x["date"]))
+            tpex_first = ev.groupby("stock_id")["date"].min()
+    m["tpex_first_exright"] = m["stock_id"].map(tpex_first)
+    m["tpex_before_twse"] = (m["market"] == "twse") & m["tpex_first_exright"].notna() & \
+        (m["tpex_first_exright"] < m["listed"])
     src = np.where(m["listed"].isna(), "first_price",
-                   np.where(m["transfer_from_tpex"], "first_price(上櫃轉上市)", "official"))
+                   np.where(m["transfer_from_tpex"], "first_price(上櫃轉上市)",
+                            np.where(m["tpex_before_twse"], "tpex_exright(上櫃轉上市)", "official")))
     m["board_start_source"] = src
-    m["board_start"] = np.where(src == "official", m["listed"], m["first_price"])
+    m["board_start"] = np.where(src == "official", m["listed"],
+                                np.where(m["tpex_before_twse"] & ~m["transfer_from_tpex"], m["tpex_first_exright"],
+                                         m["first_price"]))
     m["board_start"] = pd.to_datetime(m["board_start"])
     # 官方上市日早於 FinMind 第一筆股價（2005 以前上市）→ 以官方為準不影響；取兩者較晚者作為「有股價且已上市櫃」
     m["board_start"] = m[["board_start", "first_price"]].max(axis=1)
     last_dl = dl.sort_values("date").groupby("stock_id")["date"].last()
     m["delist_date"] = m["stock_id"].map(last_dl)
-    current = set(info.loc[info["type"].isin(["twse", "tpex"]), "stock_id"])
-    m["delisted"] = ~m["stock_id"].isin(current)
+    # 是否已下市：股價在資料終點前 20 天以上就停止（TaiwanStockInfo 含歷史列，不能用來判斷現存）
+    m["delisted"] = m["last_price"] < m["last_price"].max() - pd.Timedelta(days=20)
     return m.reset_index(drop=True)
 
 

@@ -49,7 +49,7 @@ class Context:
         off = self.panel_dir / "official"
         self.master = universe.stock_master(self.panel, off if off.is_dir() else None)
         self.events = corporate.all_events(self.panel, off if off.is_dir() else None)
-        self.factors = corporate.factor_table(self.events)
+        self.factors = corporate.factor_table(self.events, self.panel["price"])
         ids = self.master["stock_id"].tolist()
         start = self.cal[self.cal.searchsorted(pd.Timestamp(cfg["period"]["backtest_start"])) - 300]
         self.mcal = self.cal[self.cal >= start]

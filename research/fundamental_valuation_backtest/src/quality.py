@@ -78,7 +78,7 @@ def report(panel_dir: Path, cfg: dict) -> str:
           f"- 有股價的普通股：{len(master):,} 檔；其中目前已不在上市櫃清單（下市或轉板）：{int(master['delisted'].sum()):,} 檔",
           f"- {cfg['fetch']['delisted_since']} 後下市的普通股代號（FinMind 下市名單）：{dl_ord['stock_id'].nunique():,} 檔，"
           f"有抓到股價：{dl_ord['stock_id'].isin(got).sum():,} 檔",
-          f"- 金融保險（排除）：{int(master['financial'].sum()):,} 檔（下市股無產業別，靠無毛利科目自然排除）", "",
+          "- 金融保險：抓取時已依產業別排除（不在資料內）；下市股無產業別者，因無毛利科目在進場條件自然排除", "",
           "上市櫃起始日來源：", ""]
     for k, v in master["board_start_source"].value_counts().items():
         L.append(f"- {k}：{v:,} 檔")
@@ -90,11 +90,15 @@ def report(panel_dir: Path, cfg: dict) -> str:
     # ---------- 缺值與異常
     px = panel["price"]
     px_o = px[px["stock_id"].map(universe.is_ordinary_code)]
+    bs = px_o["stock_id"].map(dict(zip(master["stock_id"], master["board_start"])))
+    on_board = pd.to_datetime(px_o["date"]) >= bs
     zero = (px_o["close"] <= 0).mean()
     rng_bad = ((px_o["open"] > px_o["high"]) | (px_o["open"] < px_o["low"]) | (px_o["close"] > px_o["high"]) |
                (px_o["close"] < px_o["low"])) & (px_o["close"] > 0)
     L += ["## 3. 股價缺值與異常", "",
-          f"- 股價列數：{len(px_o):,}；收盤價 <= 0：{pct(zero)}；開／收超出高低範圍：{int(rng_bad.sum()):,} 列", ""]
+          f"- 股價列數：{len(px_o):,}；收盤價 <= 0：{pct(zero)}；開／收超出高低範圍：{int(rng_bad.sum()):,} 列",
+          f"- 只看上市櫃起始日之後（排除興櫃期間）：{int(on_board.sum()):,} 列；收盤價 <= 0：{pct((px_o.loc[on_board, 'close'] <= 0).mean())}；"
+          f"開／收超出高低範圍：{int((rng_bad & on_board).sum()):,} 列", ""]
     mr = panel["month_revenue"]
     L += [f"- 月營收列數：{len(mr):,}；營收 <= 0：{int((mr['revenue'] <= 0).sum()):,}", ""]
 
@@ -140,16 +144,23 @@ def report(panel_dir: Path, cfg: dict) -> str:
     pxx = px_o[px_o["close"] > 0][["stock_id", "date", "close"]].copy()
     pxx["date"] = pd.to_datetime(pxx["date"])
     pxx = pxx.sort_values(["stock_id", "date"])
-    fac = corporate.factor_table(ev)
+    fac = corporate.factor_table(ev, px_o)
     pxx = pxx.merge(fac, on=["stock_id", "date"], how="left")
     pxx["factor"] = pxx["factor"].fillna(1.0)
     pxx["r"] = pxx["close"] / (pxx.groupby("stock_id")["close"].shift() * pxx["factor"]) - 1
     lim = np.where(pxx["date"] < pd.Timestamp("2015-06-01"), 0.07, 0.10)
     gap = pxx[pxx["r"].abs() > lim + 0.01]
+    gap = gap.merge(master[["stock_id", "board_start"]], on="stock_id", how="left")
     gap.to_csv(OUT / "unexplained_gaps.csv", index=False)
-    L += ["## 7. 還原後仍超過漲跌幅的日報酬（可能漏掉的公司行動或停牌後恢復）", "",
-          f"- 共 {len(gap):,} 筆，涉及 {gap['stock_id'].nunique():,} 檔；"
-          f"2010 年以後 {int((gap['date'] >= '2010-01-01').sum()):,} 筆（明細 unexplained_gaps.csv）", ""]
+    yrs = pd.Timedelta(days=int(365.25 * cfg["universe"]["min_listed_years"]))
+    win = gap[(gap["date"] >= gap["board_start"] + yrs) & (gap["date"] >= cfg["period"]["backtest_start"]) &
+              (gap["date"] <= cfg["period"]["backtest_end"])]
+    L += ["## 7. 還原後仍超過漲跌幅的日報酬", "",
+          f"- 全部（含興櫃期間、上市初期無漲跌幅的前 5 日）：{len(gap):,} 筆、{gap['stock_id'].nunique():,} 檔",
+          f"- **可交易期間**（上市櫃滿 3 年後、回測期間內）：{len(win):,} 筆、{win['stock_id'].nunique():,} 檔；"
+          f"絕對值中位數 {win['r'].abs().median():.1%}；超過 30%：{int((win['r'].abs() > .3).sum()):,} 筆"
+          f"（向上 {int((win['r'] > .3).sum())}、向下 {int((win['r'] < -.3).sum())}）",
+          "- 多數為停牌數日後恢復交易（累積多日漲跌幅）；向下大跌保留（保守），向上大跳空已中性化或以股數推定減資", ""]
     md = "\n".join(L) + "\n"
     (OUT / "data_quality_report.md").write_text(md, encoding="utf-8")
     return md

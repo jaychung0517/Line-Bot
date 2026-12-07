@@ -7,8 +7,9 @@
 來源
   官方：TWSE 除權息 TWT49U、TPEx 除權息 exDailyQ、TWSE 減資 TWTAUU（2011 起）、TPEx 減資 revivt
   FinMind：面額變更 TaiwanStockParValueChange、分割 TaiwanStockSplitPrice
-  推定（官方減資表缺的年份）：股價跳空超過漲跌幅限制、無官方事件，且已發行股數在前後 30 天內減少 >= 5%
-    → factor = 股數後 ÷ 股數前 的倒數關係：參考價 = 前收盤 × 股數前 ÷ 股數後（假設無退還現金，保守）
+  推定（官方減資表缺的年份）：股價跳空超過漲跌幅限制、無官方事件，且已發行股數在前後 90 天內減少 >= 5%
+    → 參考價 = 前收盤 × 股數前 ÷ 股數後（假設無退還現金，保守）
+  中性化：無股數證據、停牌 >= 3 個交易日後向上跳空 > 30% → 係數 = 當日收盤 ÷ 前收盤（當天報酬視為 0）
 """
 from __future__ import annotations
 
@@ -57,9 +58,16 @@ def official_events(official_dir: Path) -> pd.DataFrame:
         ix = {k: i for i, k in enumerate(fields)}
         if not data or c_code not in ix:
             continue
+        # 除權息：優先用「減除股利參考價」（只扣配股配息，不含現金增資認購權；持有人不認購現增 → 保守）
+        alt = ix.get("減除股利參考價") if kind == "dividend" else None
         for r in data:
+            ref = _num(r[ix[c_ref]])
+            if alt is not None:
+                a = _num(r[alt])
+                if a > 0:
+                    ref = a
             rows.append((mkt, kind, str(r[ix[c_code]]).strip(), _roc(r[ix[c_date]]), _num(r[ix[c_prev]]),
-                         _num(r[ix[c_ref]]), f.name))
+                         ref, f.name))
     return pd.DataFrame(rows, columns=["market", "kind", "stock_id", "date", "prev_close", "ref_price", "source"])
 
 
@@ -84,26 +92,43 @@ def infer_reductions(price: pd.DataFrame, shares: pd.DataFrame, known: pd.DataFr
     px["prev"] = px.groupby("stock_id")["close"].shift()
     px["prev_date"] = px.groupby("stock_id")["date"].shift()
     lim = np.where(px["date"] < pd.Timestamp(switch), limit_pre, limit_post)
+    cal = pd.DatetimeIndex(sorted(px["date"].unique()))
+    px["halt_days"] = cal.searchsorted(px["date"]) - cal.searchsorted(px["prev_date"].fillna(px["date"])) - 1
     jump = px[(px["close"] / px["prev"] - 1) > lim + 0.005].copy()
-    kn = set(zip(known["stock_id"], pd.to_datetime(known["date"])))
+    ka = factor_table(known.assign(factor=1.0), price)          # 已知事件對齊到恢復交易日
+    kn = set(zip(ka["stock_id"], pd.to_datetime(ka["date"])))
     jump = jump[[(s, d) not in kn for s, d in zip(jump["stock_id"], jump["date"])]]
     sh = shares.copy()
     sh["date"] = pd.to_datetime(sh["date"])
     sh = sh.sort_values("date")
-    rows = []
+    # 官方減資前後 120 天內不再推定（避免官方事件與推定事件重複）
+    kr = known[known["kind"].isin(["reduction", "par_value", "split"])].copy()
+    kr["date"] = pd.to_datetime(kr["date"])
+    kred = {k: v["date"].values for k, v in kr.groupby("stock_id")}
+    rows, used = [], set()
     g = dict(tuple(sh.groupby("stock_id")))
     for r in jump.itertuples():
+        kd = kred.get(r.stock_id)
+        if kd is not None and (np.abs((kd - np.datetime64(r.date)) / np.timedelta64(1, "D")) <= 120).any():
+            continue
         s = g.get(r.stock_id)
-        if s is None:
-            continue
-        before = s[s["date"] <= r.prev_date]["shares_issued"]
-        after = s[(s["date"] > r.prev_date) & (s["date"] <= r.date + pd.Timedelta(days=30))]["shares_issued"]
-        if before.empty or after.empty:
-            continue
-        b, a = before.iloc[-1], after.min()
-        if a < b * 0.95:
-            rows.append(("", "reduction_inferred", r.stock_id, r.date.strftime("%Y-%m-%d"), r.prev, r.prev * b / a,
-                         "推定：跳空＋股數減少"))
+        before = s[s["date"] <= r.prev_date]["shares_issued"] if s is not None else pd.Series(dtype=float)
+        after = s[(s["date"] > r.prev_date) & (s["date"] <= r.date + pd.Timedelta(days=90))]["shares_issued"] \
+            if s is not None else pd.Series(dtype=float)
+        if not before.empty and not after.empty:
+            b, a = before.iloc[-1], after.min()          # 事件前最後股數 vs 事件後 90 天內最少股數
+            key = (r.stock_id, after.idxmin())
+            j, f = r.close / r.prev, b / a
+            # 股數減少且跳空幅度與減資比例相符（0.8～1.25 倍；恢復交易首日以參考價計漲跌幅），同一次股數減少只用一次
+            if a < b * 0.95 and f * 0.8 <= j <= f * 1.25 and key not in used:
+                used.add(key)
+                rows.append(("", "reduction_inferred", r.stock_id, r.date.strftime("%Y-%m-%d"), r.prev,
+                             r.prev * b / a, "推定：跳空＋前後 90 天內股數減少"))
+                continue
+        # 無股數證據：停牌 >= 3 個交易日後、向上跳空 > 30% → 中性化（當天報酬視為 0，不讓疑似減資變成假獲利）
+        if r.halt_days >= 3 and r.close / r.prev - 1 > 0.30:
+            rows.append(("", "gap_neutralized", r.stock_id, r.date.strftime("%Y-%m-%d"), r.prev, r.close,
+                         "中性化：停牌後大幅跳空，無官方事件"))
     return pd.DataFrame(rows, columns=["market", "kind", "stock_id", "date", "prev_close", "ref_price", "source"])
 
 
@@ -123,10 +148,20 @@ def all_events(panel: dict, official_dir: Path | None) -> pd.DataFrame:
     return ev.reset_index(drop=True)
 
 
-def factor_table(ev: pd.DataFrame) -> pd.DataFrame:
-    """每股每事件日的係數（同日多事件相乘）。"""
-    f = ev.groupby(["stock_id", "date"], as_index=False)["factor"].prod()
-    f["date"] = pd.to_datetime(f["date"])
+def factor_table(ev: pd.DataFrame, price: pd.DataFrame | None = None) -> pd.DataFrame:
+    """每股每事件日的係數（同日多事件相乘）。
+    給 price 時，事件日對齊到該股「當天或之後第一個有收盤價的交易日」（減資停牌期間的基準日 → 恢復交易日）。"""
+    e = ev[["stock_id", "date", "factor"]].copy()
+    e["date"] = pd.to_datetime(e["date"]).astype("datetime64[ns]")
+    if price is not None:
+        px = price.loc[price["close"] > 0, ["stock_id", "date"]].copy()
+        px["date"] = pd.to_datetime(px["date"]).astype("datetime64[ns]")
+        px = px.drop_duplicates().sort_values("date")
+        px["tdate"] = px["date"]
+        e = pd.merge_asof(e.sort_values("date"), px, on="date", by="stock_id", direction="forward")
+        e["date"] = e["tdate"]
+        e = e.dropna(subset=["date"]).drop(columns="tdate")
+    f = e.groupby(["stock_id", "date"], as_index=False)["factor"].prod()
     return f
 
 
