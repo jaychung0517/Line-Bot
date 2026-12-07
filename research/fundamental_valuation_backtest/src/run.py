@@ -222,6 +222,125 @@ def stage1(ctx: Context, cfg_path: Path):
     return run_id, best.index[:2].tolist()
 
 
+def _row(tid, params, summ):
+    return {"test_id": tid, **params, **summ}
+
+
+def _key(r):
+    """樣本內排序：資訊比率為主，最大回撤（較淺者）為輔。"""
+    return (r["ir"] if pd.notna(r["ir"]) else -9, r["mdd"])
+
+
+def stage2(ctx: Context, cfg_path: Path, stage1_dir: Path):
+    """一次只改一個因子（OFAT），控制測試數。基準設定＝階段 1：EPS A、營收門檻 10%、無選用條件、C0。"""
+    sel = json.loads((stage1_dir / "stage1_selection.json").read_text())["selected"]
+    s1 = pd.read_csv(stage1_dir / "stage1_table.csv")
+    run_id, d = new_run_dir("2", cfg_path, ctx.panel_dir)
+    period = tuple(ctx.cfg["period"]["in_sample"])
+    # X4 的基底：X3a、X3b 中樣本內較好者
+    x3 = s1[s1["exit"].isin(["X3a", "X3b"])].sort_values(["ir", "mdd"], ascending=[False, False]).iloc[0]["exit"]
+    rows = []
+    n3 = int(s1[s1["exit"] == x3].sort_values(["ir", "mdd"], ascending=[False, False]).iloc[0]["n"])
+    x4_settings = (n3, {})          # 若 X3 不在選出的兩個出場方式內，X4 用階段 1 的基準設定
+
+    def go(x, n, note, **kw):
+        params, summ, res, b = run_combo(ctx, period, x, n, base_x3=x3, **kw)
+        tid = register("2", run_id, params, summ, note)
+        save_combo(d, f"t{tid}", params, summ, res, b)
+        rows.append(_row(tid, params, summ) | {"note": note})
+        print(f"  [{tid}] {x} N={n} {note}: IR {summ['ir']:.2f} 年化 {summ['cagr']:.2%} MDD {summ['mdd']:.1%}")
+        return rows[-1]
+
+    for x in sel:
+        n = int(s1[s1["exit"] == x].sort_values(["ir", "mdd"], ascending=[False, False]).iloc[0]["n"])
+        base = s1[(s1["exit"] == x) & (s1["n"] == n)].iloc[0].to_dict()
+        best = {"eps_version": "A", "rev_thr": ctx.cfg["entry"]["rev3m_yoy_min"], "opt_filter": None}
+        cands = {"eps_version": [("B", go(x, n, "EPS 版本 B", eps_version="B"))]}
+        cands["rev_thr"] = [(t, go(x, n, f"營收門檻 {t:.0%}", rev_thr=t)) for t in (0.0, 0.2)]
+        cands["opt_filter"] = [(f, go(x, n, f"選用條件 {f}", opt_filter=f)) for f in ("F1", "F2", "F3")]
+        for k, lst in cands.items():
+            top = max(lst, key=lambda z: _key(z[1]))
+            if _key(top[1]) > _key(base):
+                best[k] = top[0]
+        if any(best[k] != v for k, v in (("eps_version", "A"), ("rev_thr", ctx.cfg["entry"]["rev3m_yoy_min"]),
+                                          ("opt_filter", None))):
+            go(x, n, f"組合 {best}", **best)
+        if x == x3:
+            x4_settings = (n, best)
+    for stop in ("X4a", "X4b"):                       # 停損是否有幫助：X3（樣本內較佳者）＋停損
+        go(stop, x4_settings[0], f"{stop}（基底 {x3}）", **x4_settings[1])
+    tab = pd.DataFrame(rows)
+    tab.to_csv(d / "stage2_table.csv", index=False)
+    allr = pd.concat([s1.assign(note="階段 1"), tab], ignore_index=True)
+    allr = allr.assign(k_ir=allr["ir"].fillna(-9)).sort_values(["k_ir", "mdd"], ascending=[False, False])
+    main_, backup = allr.iloc[0].to_dict(), allr[allr["exit"] != allr.iloc[0]["exit"]].iloc[0].to_dict()
+    lock(ctx.cfg, main_, backup, x3, run_id)
+    return run_id
+
+
+def _combo_cfg(r: dict) -> dict:
+    return dict(exit=r["exit"], n=int(r["n"]), eps_version=r["eps_version"], rev_thr=float(r["rev_thr"]),
+                opt_filter=None if r.get("filter") in (None, "無") or pd.isna(r.get("filter")) else r["filter"],
+                test_id=int(r["test_id"]), is_ir=float(r["ir"]), is_cagr=float(r["cagr"]))
+
+
+def lock(cfg: dict, main_: dict, backup: dict, x3: str, run_id: str):
+    locked = {**cfg, "locked": {"from_run": run_id, "locked_at_utc": datetime.now(timezone.utc).isoformat()[:19],
+                                "base_x3": x3, "main": _combo_cfg(main_), "backup": _combo_cfg(backup)}}
+    p = ROOT / "config_locked.yaml"
+    p.write_text("# 階段 2 結束後鎖定。階段 3 只讀這個檔，不得修改；若要修改必須另開版本並標註為新的樣本內研究。\n"
+                 + yaml.safe_dump(locked, allow_unicode=True, sort_keys=False), encoding="utf-8")
+    print("已鎖定：", locked["locked"])
+
+
+def passes(summ_oos: dict, slip2: dict, full: dict, scfg: dict) -> dict:
+    c = {"1 年化超額 >= 2pp": summ_oos["excess"] >= scfg["excess_annual_return_min"],
+         "2 資訊比率 >= 0.3": (summ_oos["ir"] or -9) >= scfg["info_ratio_min"],
+         "3 最大回撤 <= 0050 × 1.2": summ_oos["mdd"] >= summ_oos["bench_mdd"] * scfg["max_dd_ratio_max"],
+         "4 四個子期間至少 3 段贏 0050": full["subperiod_wins"] >= scfg["subperiods_win_min"],
+         "5 滑價 0.2% 仍贏 0050": slip2["excess"] > 0,
+         "6 拿掉貢獻最大個股仍贏 0050": (summ_oos.get("drop_top_cagr_without_top", -9) or -9) >
+         (summ_oos.get("drop_top_bench_cagr", 9) or 9)}
+    return {"criteria": c, "pass": all(c.values())}
+
+
+def stage3(ctx: Context, cfg_path: Path):
+    lk = ctx.cfg.get("locked")
+    if not lk:
+        raise SystemExit("找不到鎖定參數：階段 3 必須用 config_locked.yaml")
+    flag = RESULTS / "stage3_done.flag"
+    if flag.is_file():
+        raise SystemExit("階段 3 已執行過（只跑一次）。若要重跑必須另開版本。")
+    run_id, d = new_run_dir("3", cfg_path, ctx.panel_dir)
+    oos, full = tuple(ctx.cfg["period"]["out_of_sample"]), (ctx.cfg["period"]["in_sample"][0],
+                                                           ctx.cfg["period"]["out_of_sample"][1])
+    out = {}
+    for role in ("main", "backup"):
+        c = lk[role]
+        kw = dict(eps_version=c["eps_version"], rev_thr=c["rev_thr"], opt_filter=c["opt_filter"], base_x3=lk["base_x3"])
+        res_role = {}
+        for tag, per, extra in [("oos_C0", oos, {}), ("oos_C1", oos, {"cash_mode": "C1"}),
+                                ("oos_slip0.2", oos, {"slippage": 0.002}), ("oos_slip0.3", oos, {"slippage": 0.003}),
+                                ("oos_nodiscount", oos, {"commission_discount": 1.0}),
+                                ("oos_lag30", oos, {"extra_lag": ctx.cfg["pit"]["extra_lag_days_sensitivity"]}),
+                                ("oos_300k_integer", oos, {"capital": ctx.cfg["portfolio"]["small_capital"],
+                                                           "integer_shares": True}),
+                                ("full_C0", full, {})]:
+            if role == "backup" and tag not in ("oos_C0", "oos_C1", "full_C0", "oos_slip0.2"):
+                continue
+            params, summ, res, b = run_combo(ctx, per, c["exit"], c["n"], **kw, **extra)
+            tid = register("3", run_id, params, summ, f"{role} {tag}")
+            save_combo(d, f"{role}_{tag}", params, summ, res, b)
+            res_role[tag] = summ
+            print(f"  {role} {tag}: 年化 {summ['cagr']:.2%} vs 0050 {summ['bench_cagr']:.2%} IR {summ['ir']:.2f}")
+        res_role["verdict"] = passes(res_role["oos_C0"], res_role["oos_slip0.2"], res_role["full_C0"],
+                                     ctx.cfg["success"])
+        out[role] = res_role
+    (d / "stage3_verdict.json").write_text(json.dumps(out, ensure_ascii=False, indent=1, default=str))
+    flag.write_text(run_id)
+    return run_id, out
+
+
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--stage", required=True, choices=["1", "2", "3"])
@@ -230,11 +349,19 @@ def main():
     a = ap.parse_args()
     cfg_path = Path(a.config)
     cfg = yaml.safe_load(cfg_path.read_text(encoding="utf-8"))
+    if a.stage == "3":
+        cfg_path = ROOT / "config_locked.yaml"
+        cfg = yaml.safe_load(cfg_path.read_text(encoding="utf-8"))
     ctx = Context(cfg, Path(a.panel))
     if a.stage == "1":
         stage1(ctx, cfg_path)
+    elif a.stage == "2":
+        s1 = sorted(RESULTS.glob("*_stage1"))
+        if not s1:
+            raise SystemExit("找不到階段 1 結果")
+        stage2(ctx, cfg_path, s1[-1])
     else:
-        raise SystemExit("階段 2／3 尚未實作（等階段 1 結果）")
+        stage3(ctx, cfg_path)
 
 
 if __name__ == "__main__":

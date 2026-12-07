@@ -112,11 +112,15 @@ class Costs:
     def buy(self, px: float, budget: float, integer: bool):
         """回傳（股數、成交價、總支出）。"""
         ex = px * (1 + self.slip)
+        if budget <= self.min or ex <= 0:
+            return 0.0, ex, 0.0
         q = budget / (ex * (1 + self.rate))
+        if q * ex * self.rate < self.min:          # 適用最低手續費
+            q = (budget - self.min) / ex
         if integer:
             q = math.floor(q)
-        while q > 0 and q * ex + self.commission(q * ex) > budget + 1e-6:
-            q = q - 1 if integer else q * 0.999
+            while q > 0 and q * ex + self.commission(q * ex) > budget + 1e-6:
+                q -= 1
         if q <= 0:
             return 0.0, ex, 0.0
         return q, ex, q * ex + self.commission(q * ex)

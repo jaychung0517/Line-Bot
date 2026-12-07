@@ -124,3 +124,10 @@ def test_limit_down_sell_deferred():
     assert t["exit_date"] == cal[3] and t["reason"] == "X4a 災難停損"
     g = (100_000 / (100 * 1.001 * (1 + RATE))) * 86 * (1 - SLIP)
     assert t["proceeds"] == pytest.approx(g - comm(g) - g * TAX, rel=1e-9)
+
+
+def test_buy_with_budget_below_min_commission_terminates():
+    c = E.Costs(CFG["costs"])
+    assert c.buy(100, 15, integer=False)[0] == 0
+    q, ex, spend = c.buy(100, 5_000, integer=False)       # 手續費 4.3 → 最低 20
+    assert spend == pytest.approx(5_000) and q == pytest.approx((5_000 - 20) / 100.1)
