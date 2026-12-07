@@ -82,6 +82,7 @@ features:
   eps_version: "A"                 # A：TTM；B：近 3 月年化
   pe_percentiles: [25, 50, 80]
   pe_min_history_years: 3
+  pe_min_valid_days: 375           # 本益比區間至少 375 個有效交易日（約 1.5 年）
   pe_source: "self"                # 自算歷史本益比（與預估 EPS 同一定義），FinMind 本益比只做核對
 
 # ---------------------------------------------------------------- 進場
