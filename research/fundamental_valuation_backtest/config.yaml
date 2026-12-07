@@ -105,6 +105,8 @@ exit:
   x0_rank_multiple: 3
   x2_gm_change_max_drop: -0.02
   x3a_trailing_drop: 0.15
+  x3_keep_valuation_exit: false    # X3／X4 不含 X2 的 ④ 估值過高出場（2026-12-07 使用者同意），讓到價後的移動停利發揮
+  price_exits_use_adjusted: true   # 均線、移動停利、停損一律用還原價（避免除權息跳空誤觸）
   x3b_ma_days: 60
   x4a_stop: 0.80
   x4b_lookback_days: 60

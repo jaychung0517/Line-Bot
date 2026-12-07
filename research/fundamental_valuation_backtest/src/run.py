@@ -152,7 +152,7 @@ def run_combo(ctx: Context, period: tuple[str, str], exit_method: str, n: int, e
                   capital=capital or cfg["portfolio"]["initial_capital"], integer_shares=integer_shares,
                   base_x3=base_x3 if exit_method.startswith("X4") else "", slippage=ccfg["slippage"],
                   commission_discount=ccfg["commission_discount"], extra_lag=extra_lag,
-                  keep_val=rcfg["exit"].get("x3_keep_valuation_exit", True))
+                  keep_val=rcfg["exit"].get("x3_keep_valuation_exit", False))
     return params, summ, res, b
 
 

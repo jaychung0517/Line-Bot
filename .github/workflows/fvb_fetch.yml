@@ -1,6 +1,9 @@
 # 基本面估值回測：FinMind＋官方來源分批抓取（研究用，與正式選股／LINE 推播無關）
-# 一次執行依序跑 4 段 job，每個最多約 5.5 小時、每小時最多 570 次請求；抓完的 job 會在 1 分鐘內結束。
-# 原始資料存在 Actions cache（fvb-raw-*），可中斷續傳；最後打包成精簡面板上傳 artifact。
+# 一次執行依序跑 6 段 job（不靠排程，沒有排程延遲問題），每段最多約 5.4 小時、每小時最多 570 次請求；
+# 已抓完時每段約 1–2 分鐘就結束。
+# 不會重複抓：manifest 記錄已抓檔案（含「查無資料」）；concurrency 保證同時只有一個執行；請求時間紀錄跨段延續。
+# 原始資料存在 Actions cache（fvb-raw-*）；cache 不見時先從 Google Drive 備份還原。
+# 抓完後：打包精簡面板 → artifact（下載用）＋原始資料與面板備份到 Drive（MD5 核對）。
 name: fvb_fetch
 
 on:
@@ -9,6 +12,7 @@ on:
     paths:
       - research/fundamental_valuation_backtest/src/fetch.py
       - research/fundamental_valuation_backtest/src/pack.py
+      - research/fundamental_valuation_backtest/src/drive.py
       - .github/workflows/fvb_fetch.yml
   workflow_dispatch:
     inputs:
@@ -29,24 +33,33 @@ env:
 
 jobs:
   fetch:
-    # 依序執行 4 段（max-parallel: 1），每段從上一段的 cache 續傳
+    # 依序執行 6 段（max-parallel: 1），每段從上一段的 cache 續傳
     strategy:
       max-parallel: 1
       fail-fast: false
       matrix:
-        part: [1, 2, 3, 4]
+        part: [1, 2, 3, 4, 5, 6]
     runs-on: ubuntu-latest
     timeout-minutes: 350
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
         with: {python-version: "3.12"}
-      - run: pip install -q pandas pyarrow pyyaml requests
-      - uses: actions/cache/restore@v4
+      - run: pip install -q pandas pyarrow pyyaml requests google-api-python-client google-auth
+      - id: cache
+        uses: actions/cache/restore@v4
         with:
           path: fvb_data
           key: fvb-raw-${{ github.run_id }}-${{ github.run_attempt }}-part${{ matrix.part }}
           restore-keys: fvb-raw-
+      - name: cache 不見時從 Drive 還原
+        if: steps.cache.outputs.cache-matched-key == ''
+        continue-on-error: true
+        env:
+          TW_VOLUME_GDRIVE_CLIENT_ID: ${{ secrets.TW_VOLUME_GDRIVE_CLIENT_ID }}
+          TW_VOLUME_GDRIVE_CLIENT_SECRET: ${{ secrets.TW_VOLUME_GDRIVE_CLIENT_SECRET }}
+          TW_VOLUME_GDRIVE_REFRESH_TOKEN: ${{ secrets.TW_VOLUME_GDRIVE_REFRESH_TOKEN }}
+        run: python -m research.fundamental_valuation_backtest.src.drive restore --data fvb_data --parent "${{ vars.TW_VOLUME_GDRIVE_FOLDER_ID }}"
       - name: 抓取（token 只經由環境變數傳入）
         env:
           FINMIND_API_TOKEN: ${{ secrets.FINMIND_API_TOKEN }}
@@ -74,7 +87,7 @@ jobs:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
         with: {python-version: "3.12"}
-      - run: pip install -q pandas pyarrow pyyaml requests
+      - run: pip install -q pandas pyarrow pyyaml requests google-api-python-client google-auth
       - uses: actions/cache/restore@v4
         with:
           path: fvb_data
@@ -86,3 +99,17 @@ jobs:
           name: fvb-panel
           path: fvb_data/panel
           retention-days: 5
+      - name: 備份到 Google Drive（只在抓取完成時；MD5 核對）
+        continue-on-error: true
+        env:
+          TW_VOLUME_GDRIVE_CLIENT_ID: ${{ secrets.TW_VOLUME_GDRIVE_CLIENT_ID }}
+          TW_VOLUME_GDRIVE_CLIENT_SECRET: ${{ secrets.TW_VOLUME_GDRIVE_CLIENT_SECRET }}
+          TW_VOLUME_GDRIVE_REFRESH_TOKEN: ${{ secrets.TW_VOLUME_GDRIVE_REFRESH_TOKEN }}
+        run: python -m research.fundamental_valuation_backtest.src.drive backup --data fvb_data --parent "${{ vars.TW_VOLUME_GDRIVE_FOLDER_ID }}"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: fvb-drive-backup
+          path: fvb_data/state/drive_backup.json
+          retention-days: 30
+          if-no-files-found: ignore

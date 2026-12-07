@@ -131,3 +131,13 @@ def test_buy_with_budget_below_min_commission_terminates():
     assert c.buy(100, 15, integer=False)[0] == 0
     q, ex, spend = c.buy(100, 5_000, integer=False)       # 手續費 4.3 → 最低 20
     assert spend == pytest.approx(5_000) and q == pytest.approx((5_000 - 20) / 100.1)
+
+
+def test_x3_valuation_exit_toggle():
+    from research.fundamental_valuation_backtest.src.exits import ExitRule, Position
+    row = {"neg_yoy_streak": 0, "rev3m_yoy": 0.1, "gm_chg": 0.0, "eps": 5.0, "fwd_pe": 30.0, "pe_p80": 20.0}
+    p = Position("A", 0, 1.0, 0, 100.0, 100.0)
+    xc = dict(CFG["exit"])
+    assert ExitRule("X2", xc, 10).on_eval(p, row, 1) == "X2④ 估值過高"          # X2 一定保留 ④
+    assert ExitRule("X3a", {**xc, "x3_keep_valuation_exit": False}, 10).on_eval(p, row, 1) is None
+    assert ExitRule("X3a", {**xc, "x3_keep_valuation_exit": True}, 10).on_eval(p, row, 1) == "X2④ 估值過高"

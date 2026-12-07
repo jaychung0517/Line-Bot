@@ -12,7 +12,8 @@ X3b X2 ＋ 收盤首次達目標價後啟動：收盤跌破 60 日均線
 X4a X3（樣本內較佳者）＋ 收盤 <= 進場價 × 0.80
 X4b X3（同上）＋ 收盤跌破進場前 60 個交易日最低價
 
-x3_keep_valuation_exit：X3 是否保留 X2 的 ④（交接檔字面為保留；保留時，達目標價後在下一個評估日多半就因 ④ 出場）。
+x3_keep_valuation_exit：X3／X4 是否保留 X2 的 ④。交接檔字面為保留，但保留時達目標價後下一個評估日多半就因 ④ 出場；
+  2026-12-07 與使用者確認改為不保留（config 預設 false）。X2 本身一定保留 ④。
 """
 from __future__ import annotations
 
@@ -44,7 +45,7 @@ class ExitRule:
         self.c = xcfg
         self.n = n_max
         self.base_x3 = base_x3 if method.startswith("X4") else method
-        self.keep_val = xcfg.get("x3_keep_valuation_exit", True)
+        self.keep_val = xcfg.get("x3_keep_valuation_exit", False)
 
     # ---------------------------------------------------------- 每日（收盤）
     def daily(self, p: Position, adj_close: float, ma60_adj: float) -> str | None:
