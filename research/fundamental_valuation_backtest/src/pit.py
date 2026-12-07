@@ -24,7 +24,7 @@ IFRS_START = pd.Timestamp("2013-01-01")
 def load_panel(panel_dir: Path) -> dict[str, pd.DataFrame]:
     p = Path(panel_dir)
     out = {}
-    for name in ("price", "month_revenue", "income", "shares", "per", "inst"):
+    for name in ("price", "month_revenue", "income", "shares", "per", "inst", "margin", "foreign"):
         f = p / f"{name}.parquet"
         if f.is_file():
             out[name] = pd.read_parquet(f)

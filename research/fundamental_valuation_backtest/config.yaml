@@ -20,7 +20,8 @@ fetch:
     - TaiwanStockFinancialStatements  # 綜合損益表（第 4 季已是單季）
     - TaiwanStockShareholding     # NumberOfSharesIssued：每日已發行股數（取代資產負債表算股數）
   per_stock_datasets_phase2:
-    - TaiwanStockInstitutionalInvestorsBuySell   # 外資買賣超，2012-05 起才有資料
+    - TaiwanStockInstitutionalInvestorsBuySell   # 三大法人買賣超（外資、投信、自營），2012-05-02 起才有資料
+    - TaiwanStockMarginPurchaseShortSale         # 融資融券餘額，2005 起
   # 不分個股的資料集
   global_datasets:
     - TaiwanStockInfo
@@ -89,7 +90,16 @@ features:
 entry:
   rev3m_yoy_min: 0.10              # 參數：0 / 0.10 / 0.20
   gm_change_min: -0.01             # 毛利率變化 >= -1 個百分點
-  optional_filter: null            # null / F1 / F2 / F3
+  optional_filter: null            # null / F1 / F2 / F3 / F4 / F5
+  # 籌碼面選用條件（2026-12-08 使用者要求加入；在看到任何籌碼結果之前定義）
+  #   F1 外資 20 日持股增加 > 0：TaiwanStockShareholding 外資持股股數（2005 起，涵蓋整個樣本內）
+  #   F4 投信 20 日買超 > 0：三大法人買賣超（2012-05-02 起；之前沒有資料 → 條件不套用）
+  #   F5 融資餘額 20 日未增加（<= 0）：融資融券（2005 起；不能融資的股票餘額為 0 → 通過）
+  #   都除以已發行股數；只用評估日「前一個交易日」（含）以前的資料（法人／融資資料晚上才公布，保守）
+  chip:
+    lookback_days: 20
+    data_lag_days: 1
+    inst_start: "2012-05-02"
 
 # ---------------------------------------------------------------- 投組
 portfolio:

@@ -17,8 +17,8 @@ on:
   workflow_dispatch:
     inputs:
       mode:
-        description: "full（主要資料）或 phase2（外資買賣超）"
-        default: full
+        description: "full（主要資料）或 phase2（三大法人＋融資融券）"
+        default: phase2
 
 concurrency:
   group: fvb-fetch-${{ github.ref }}
@@ -29,7 +29,7 @@ permissions:
 
 env:
   FVB_DATA_DIR: ${{ github.workspace }}/fvb_data
-  MODE: ${{ inputs.mode || 'full' }}
+  MODE: ${{ inputs.mode || 'phase2' }}   # 主要資料已抓完；push 觸發時抓第二階段
 
 jobs:
   fetch:

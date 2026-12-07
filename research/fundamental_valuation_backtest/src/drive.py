@@ -110,6 +110,10 @@ def backup(data: Path, parent: str, cfg: dict) -> list[dict]:
     if not st.is_file() or not json.loads(st.read_text()).get("complete"):
         print("抓取尚未完成，不備份")
         return []
+    st2 = data / "state" / "fetch_status_phase2.json"          # 第二階段開始後，抓完才備份（避免半成品覆蓋）
+    if st2.is_file() and not json.loads(st2.read_text()).get("complete"):
+        print("第二階段（法人／融資）尚未完成，不備份")
+        return []
     raw_name, panel_name = names(cfg)
     svc = service()
     out = []

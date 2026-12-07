@@ -197,3 +197,53 @@ def compute_features(panel: dict, cal: pd.DatetimeIndex, eval_dates, cfg: dict, 
             f["stock_id"] = sid
             out.append(f)
     return pd.concat(out, ignore_index=True) if out else pd.DataFrame()
+
+
+# ------------------------------------------------------------------ 籌碼面（選用條件 F1／F4／F5）
+def chip_features(panel: dict, cal: pd.DatetimeIndex, eval_dates, ccfg: dict) -> pd.DataFrame:
+    """評估日 d 的籌碼指標，只用 d 的前 data_lag_days 個交易日（含）以前的資料。
+    foreign_20d：外資持股股數 20 日變化 ÷ 已發行股數（Shareholding，2005 起）
+    trust_20d  ：投信 20 日買賣超 ÷ 已發行股數（三大法人，inst_start 起；之前 trust_avail = False）
+    margin_20d ：融資餘額（張×1000）20 日變化 ÷ 已發行股數"""
+    L, lag = int(ccfg["lookback_days"]), int(ccfg["data_lag_days"])
+    cal = pd.DatetimeIndex(cal)
+    ev = pd.DatetimeIndex(pd.to_datetime(pd.Series(eval_dates)).values)
+
+    def piv(df, col, fill=None):
+        x = df.assign(date=pd.to_datetime(df["date"]).astype("datetime64[ns]"))
+        p = x.pivot_table(index="date", columns="stock_id", values=col, aggfunc="last").reindex(cal)
+        return p.ffill() if fill is None else p.fillna(fill)
+
+    def at_eval(p, name):
+        p = p.shift(lag).reindex(ev)
+        p.index.name = "date"
+        return p.stack(future_stack=True).rename(name)
+
+    out = []
+    if "shares" not in panel:
+        return pd.DataFrame(columns=["stock_id", "date"])
+    sh = piv(panel["shares"], "shares_issued")
+    if "foreign" in panel:
+        fs = piv(panel["foreign"], "foreign_shares")
+        out.append(at_eval((fs - fs.shift(L)) / sh.reindex(columns=fs.columns), "foreign_20d"))
+    if "inst" in panel:
+        x = panel["inst"]
+        x = x[x["name"].astype(str) == "Investment_Trust"]
+        x = x.assign(net=x["buy"] - x["sell"])
+        x = x.groupby(["stock_id", "date"], as_index=False)["net"].sum()
+        tr = piv(x, "net", fill=0.0).reindex(columns=sh.columns, fill_value=0.0).rolling(L).sum()
+        start = pd.Timestamp(ccfg["inst_start"])
+        pos = np.arange(len(cal)) - lag - (L - 1)              # 評估日用到的最早一天
+        early = (pos < 0) | (cal[np.clip(pos, 0, None)] < start)
+        tr.loc[early] = np.nan
+        out.append(at_eval(tr / sh, "trust_20d"))
+        av = pd.Series(~early, index=cal).shift(lag, fill_value=False).reindex(ev)
+    if "margin" in panel:
+        mb = piv(panel["margin"], "margin_bal") * 1000.0
+        out.append(at_eval((mb - mb.shift(L)) / sh.reindex(columns=mb.columns), "margin_20d"))
+    if not out:
+        return pd.DataFrame(columns=["stock_id", "date"])
+    df = pd.concat(out, axis=1).reset_index()
+    if "inst" in panel:
+        df["trust_avail"] = df["date"].map(av).astype(bool)
+    return df

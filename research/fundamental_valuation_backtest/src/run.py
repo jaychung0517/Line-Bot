@@ -89,25 +89,13 @@ class Context:
         e21[ok] = md.ema21_adj[ti[ok], ji[ok]]
         df["above_ma60"] = a > m60
         df["above_ema21"] = a > e21
-        if "inst" in self.panel:
-            df = df.merge(self.foreign_20d(), on=["stock_id", "date"], how="left")
-        else:
-            df["foreign_20d"] = np.nan
+        ch = F.chip_features(self.panel, self.cal, self.ev["date"], self.cfg["entry"]["chip"])
+        df = df.merge(ch, on=["stock_id", "date"], how="left") if len(ch) else df
+        for c in ("foreign_20d", "trust_20d", "margin_20d"):
+            if c not in df:
+                df[c] = np.nan
+        df["trust_avail"] = df["trust_avail"].fillna(False).astype(bool) if "trust_avail" in df else False
         return df
-
-    def foreign_20d(self) -> pd.DataFrame:
-        """外資 20 日買超（股數）÷ 已發行股數；只用評估日（含）以前 20 個交易日。"""
-        x = self.panel["inst"]
-        x = x[x["name"].astype(str).str.startswith("Foreign_Investor")]
-        x = x.assign(net=x["buy"] - x["sell"], date=pd.to_datetime(x["date"]))
-        x = x.groupby(["stock_id", "date"])["net"].sum().reset_index()
-        piv = x.pivot(index="date", columns="stock_id", values="net").reindex(self.cal).fillna(0).rolling(20).sum()
-        sh = self.panel["shares"].assign(date=lambda s: pd.to_datetime(s["date"]))
-        shp = sh.pivot_table(index="date", columns="stock_id", values="shares_issued", aggfunc="last") \
-            .reindex(self.cal).ffill().reindex(columns=piv.columns)
-        r = (piv / shp).reindex(pd.DatetimeIndex(self.ev["date"]))
-        r = r.stack().rename("foreign_20d").reset_index().rename(columns={"level_0": "date"})
-        return r
 
     def bench(self, start, end, capital=None):
         capital = capital or self.cfg["portfolio"]["initial_capital"]
@@ -257,7 +245,7 @@ def stage2(ctx: Context, cfg_path: Path, stage1_dir: Path):
         best = {"eps_version": "A", "rev_thr": ctx.cfg["entry"]["rev3m_yoy_min"], "opt_filter": None}
         cands = {"eps_version": [("B", go(x, n, "EPS 版本 B", eps_version="B"))]}
         cands["rev_thr"] = [(t, go(x, n, f"營收門檻 {t:.0%}", rev_thr=t)) for t in (0.0, 0.2)]
-        cands["opt_filter"] = [(f, go(x, n, f"選用條件 {f}", opt_filter=f)) for f in ("F1", "F2", "F3")]
+        cands["opt_filter"] = [(f, go(x, n, f"選用條件 {f}", opt_filter=f)) for f in ("F1", "F2", "F3", "F4", "F5")]
         for k, lst in cands.items():
             top = max(lst, key=lambda z: _key(z[1]))
             if _key(top[1]) > _key(base):
