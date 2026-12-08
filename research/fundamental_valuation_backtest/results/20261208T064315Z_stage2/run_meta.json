@@ -1,0 +1,7 @@
+{
+ "run_id": "20261208T064315Z_stage2",
+ "stage": "2",
+ "git_commit": "8a3e21c27b8f09443d781ff2f5e9d78980416b63",
+ "config": "config.yaml",
+ "panel_manifest_sha256": "eaf7171454adb8bba74916da0dc6ff1b299aa319edc86585baf8ef742060961c"
+}

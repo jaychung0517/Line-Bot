@@ -1,0 +1,137 @@
+# 基本面估值 × 條件式出場回測 V1.0 —— 所有參數集中於此
+# 修改任何參數都要在 progress_log.md 記錄原因；階段 2 結束後鎖定到 config_locked.yaml
+
+version: "1.0"
+
+# ---------------------------------------------------------------- 資料抓取
+fetch:
+  start_date: "2005-01-01"
+  end_date: "2026-12-04"          # 固定終點，確保可重現（2026-12-04 為抓取時最新交易日）
+  delisted_since: "2010-01-01"    # 回測從 2010 起，之前已下市的股票不會進股票池
+  token_env: ["FINMIND_API_TOKEN", "FINMIND_TOKEN"]   # 依序讀取，不寫進程式或 log
+  max_requests_per_hour_token: 570   # FinMind 登入會員 600／小時，保留 30 次餘裕
+  max_requests_per_hour_anon: 270    # 匿名 300／小時
+  max_minutes_per_run: 340           # GitHub Actions 單一 job 上限 6 小時，留緩衝
+  retry: {tries: 4, backoff_seconds: 20}
+  # 每檔股票要抓的資料集（依序；一次請求涵蓋整段期間）
+  per_stock_datasets:
+    - TaiwanStockPrice            # 原始股價：估值、均線、漲跌停、流動性
+    - TaiwanStockMonthRevenue     # 月營收（核心）
+    - TaiwanStockFinancialStatements  # 綜合損益表（第 4 季已是單季）
+    - TaiwanStockShareholding     # NumberOfSharesIssued：每日已發行股數（取代資產負債表算股數）
+  per_stock_datasets_phase2:
+    - TaiwanStockInstitutionalInvestorsBuySell   # 三大法人買賣超（外資、投信、自營），2012-05-02 起才有資料
+    - TaiwanStockMarginPurchaseShortSale         # 融資融券餘額，2005 起
+  # 不分個股的資料集
+  global_datasets:
+    - TaiwanStockInfo
+    - TaiwanStockDelisting
+    - TaiwanStockTradingDate
+    - TaiwanStockParValueChange
+    - TaiwanStockSplitPrice
+  benchmark_requests:
+    - {dataset: TaiwanStockTotalReturnIndex, data_id: TAIEX}
+    - {dataset: TaiwanStockTotalReturnIndex, data_id: TPEx}
+    - {dataset: TaiwanStockPrice, data_id: "0050"}
+    - {dataset: TaiwanStockDividendResult, data_id: "0050"}
+    - {dataset: TaiwanStockDividend, data_id: "0050"}
+  # 本益比資料集只抽樣核對自算本益比，不進主流程
+  per_check_ids: ["2330", "2317", "2454", "3008", "2308"]
+  pilot_ids: ["2330", "2317", "2454", "3008", "2308", "1101", "2603", "6505", "3034", "2412"]
+  official_years: [2005, 2026]       # 官方除權息／減資結果表抓取年份範圍
+
+# ---------------------------------------------------------------- 回測期間
+period:
+  backtest_start: "2010-01-01"
+  backtest_end: "2025-12-31"
+  in_sample: ["2010-01-01", "2018-12-31"]
+  out_of_sample: ["2019-01-01", "2025-12-31"]
+  observe_only: ["2026-01-01", "2026-12-04"]
+  subperiods: [["2010-01-01", "2014-12-31"], ["2015-01-01", "2018-12-31"],
+               ["2019-01-01", "2022-12-31"], ["2023-01-01", "2025-12-31"]]
+
+# ---------------------------------------------------------------- 股票池
+universe:
+  min_listed_years: 3
+  pe_lookback_years: 5
+  min_avg_turnover_20d: 20000000   # 近 20 日平均成交金額（元）
+  min_price: 10
+  exclude_financials: true
+
+# ---------------------------------------------------------------- 時點正確性（可使用日）
+# 依年代區分。2013 年起適用 IFRS 期限；2012 年（含）以前適用舊制期限。
+# 舊制（證交法第 36 條 99 年 6 月版）：年報 3 個月內、半年報 2 個月內、第 1／3 季報 1 個月內。
+# 99 年修正前的年報期限未能確認是否為 4 個月，故舊制年報保守取次年 5/1（同時涵蓋兩種可能）。
+# 可使用日一律取「法定期限次日」。
+pit:
+  month_revenue_day: 11            # 第 M 月營收：M+1 月 11 日（含）起第一個交易日
+  financial_report:
+    ifrs:                          # 財報期間結束日 >= 2013-01-01
+      Q1: "05-16"
+      Q2: "08-15"
+      Q3: "11-15"
+      Q4: "+1y-04-01"              # 次年 4/1
+    pre_ifrs:                      # 財報期間結束日 <= 2012-12-31
+      Q1: "05-01"
+      Q2: "09-01"
+      Q3: "11-01"
+      Q4: "+1y-05-01"              # 次年 5/1
+  extra_lag_days_sensitivity: 30   # 財報重編敏感度：所有財報再延後 30 天
+
+# ---------------------------------------------------------------- 指標
+features:
+  eps_version: "A"                 # A：TTM；B：近 3 月年化
+  pe_percentiles: [25, 50, 80]
+  pe_min_history_years: 3
+  pe_min_valid_days: 375           # 本益比區間至少 375 個有效交易日（約 1.5 年）
+  pe_source: "self"                # 自算歷史本益比（與預估 EPS 同一定義），FinMind 本益比只做核對
+
+# ---------------------------------------------------------------- 進場
+entry:
+  rev3m_yoy_min: 0.10              # 參數：0 / 0.10 / 0.20
+  gm_change_min: -0.01             # 毛利率變化 >= -1 個百分點
+  optional_filter: null            # null / F1 / F2 / F3 / F4 / F5
+  # 籌碼面選用條件（2026-12-08 使用者要求加入；在看到任何籌碼結果之前定義）
+  #   F1 外資 20 日持股增加 > 0：TaiwanStockShareholding 外資持股股數（2005 起，涵蓋整個樣本內）
+  #   F4 投信 20 日買超 > 0：三大法人買賣超（2012-05-02 起；之前沒有資料 → 條件不套用）
+  #   F5 融資餘額 20 日未增加（<= 0）：融資融券（2005 起；不能融資的股票餘額為 0 → 通過）
+  #   都除以已發行股數；只用評估日「前一個交易日」（含）以前的資料（法人／融資資料晚上才公布，保守）
+  chip:
+    lookback_days: 20
+    data_lag_days: 1
+    inst_start: "2012-05-02"
+
+# ---------------------------------------------------------------- 投組
+portfolio:
+  n_max: 10
+  initial_capital: 1000000
+  small_capital: 300000            # 零股、股數取整數
+  cash_mode: "C0"                  # C0：現金 0 報酬；C1：閒置現金買 0050
+  limit_up_retry: true
+
+# ---------------------------------------------------------------- 出場
+exit:
+  method: "X0"                     # X0 / X1 / X2 / X3a / X3b / X4a / X4b
+  x0_rank_multiple: 3
+  x2_gm_change_max_drop: -0.02
+  x3a_trailing_drop: 0.15
+  x3_keep_valuation_exit: false    # X3／X4 不含 X2 的 ④ 估值過高出場（2026-12-07 使用者同意），讓到價後的移動停利發揮
+  price_exits_use_adjusted: true   # 均線、移動停利、停損一律用還原價（避免除權息跳空誤觸）
+  x3b_ma_days: 60
+  x4a_stop: 0.80
+  x4b_lookback_days: 60
+
+# ---------------------------------------------------------------- 交易成本
+costs:
+  commission_rate: 0.001425
+  commission_discount: 0.6
+  commission_min: 20
+  tax_sell: 0.003
+  slippage: 0.001
+
+# ---------------------------------------------------------------- 成功標準（事先訂好，不得事後修改）
+success:
+  excess_annual_return_min: 0.02
+  info_ratio_min: 0.3
+  max_dd_ratio_max: 1.2
+  subperiods_win_min: 3
