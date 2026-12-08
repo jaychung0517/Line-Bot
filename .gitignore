@@ -4,3 +4,4 @@ training_app/data/
 __pycache__/
 *.pyc
 research_0050/price_cache/
+research_straddle/cache/
