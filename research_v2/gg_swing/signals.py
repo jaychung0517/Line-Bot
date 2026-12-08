@@ -290,7 +290,7 @@ def scan_code(code: str, d: pd.DataFrame, version: str, rs: dict, market: dict, 
         m = a["mult"][i]
         out.append({"code": code, "date": dates[i], "version": version, "pattern": sig["pattern"], "also": also,
                     "pivot": sig["pivot"] * m, "stop_ref": sig["stop_ref"] * m, "base_len": sig["base_len"],
-                    "close": a["close"][i] * m, "raw_close": a["raw_close"][i], "rs_pct": r,
+                    "close": a["close"][i] * m, "low": a["low"][i] * m, "raw_close": a["raw_close"][i], "rs_pct": r,
                     "market_up": bool(up), "tailwind": bool(tail), "score": score, "grade": g,
                     **{"g_" + k: v for k, v in items.items()}})
     return out

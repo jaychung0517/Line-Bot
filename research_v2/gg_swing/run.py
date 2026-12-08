@@ -1,4 +1,4 @@
-"""GG 波段回測主程式：訊號 → 逐筆交易（2 版本 × 2 進場 × 6 出場）→ 資金模擬（F／D）。
+"""GG 波段回測主程式：訊號 → 逐筆交易（3 組別 × 2 進場 × 6 出場）→ 資金模擬（F／D）。
 
 用法
   python -m research_v2.gg_swing.run --data V2_ARTIFACT_DIR --inst FVB_PANEL/inst.parquet --lists LISTS_DIR \
@@ -25,6 +25,8 @@ from research_v2.gg_swing import trades as T
 
 COLS = ["code", "date", "open", "high", "low", "close", "volume", "money", "a_open", "a_high", "a_low", "a_close"]
 IS_END = "2021-12-31"
+# 交易組別：v1 原版、v2 修正版、v2s 修正版＋停損變體（結構停損距離 > 8% 時改用訊號日最低價，仍須 ≤ 8%）
+VARIANTS = {"v1": ("v1",), "v2": ("v2", "v2s")}
 
 
 def valid_rows(g: pd.DataFrame) -> pd.DataFrame:
@@ -48,13 +50,18 @@ def process_code(job) -> tuple[list, list]:
             sigs.append(s)
             if s["disposal"]:
                 continue
-            for mode in T.ENTRY_MODES:
-                base = {"code": code, "signal_date": s["date"], "version": ver, "entry_mode": mode}
+            for variant, mode in [(v, m) for v in VARIANTS[ver] for m in T.ENTRY_MODES]:
+                base = {"code": code, "signal_date": s["date"], "version": ver, "variant": variant,
+                        "entry_mode": mode}
                 st, px = T.fill_entry(O, H, L, C, i, mode)
                 if st != "OK":
                     rows.append({**base, "status": st})
                     continue
                 stop, R, note = T.plan_stop(px, s["stop_ref"])
+                if stop is None and variant == "v2s":          # 停損變體：結構停損太遠改用訊號日最低價
+                    stop, R, note = T.plan_stop(px, s["low"])
+                    if stop is not None:
+                        note = "STOP_SIGNAL_LOW" + (f"+{note}" if note else "")
                 if stop is None:
                     rows.append({**base, "status": note, "entry_price": px})
                     continue
@@ -102,7 +109,7 @@ def portfolio_inputs(tr: pd.DataFrame, sig: pd.DataFrame, industry: pd.DataFrame
 
 def run_portfolios(tp: pd.DataFrame, close_wide: pd.DataFrame):
     navs, trades, summary = [], [], {}
-    for (ver, mode, x), g in tp.groupby(["version", "entry_mode", "exit_id"]):
+    for (ver, mode, x), g in tp.groupby(["variant", "entry_mode", "exit_id"]):
         for tiers in (False, True):
             key = f"{ver}_{mode}_{x}_{'D' if tiers else 'F'}"
             nav, done, skips = PF.simulate(g, close_wide, PF.PortfolioRules(tiers=tiers))

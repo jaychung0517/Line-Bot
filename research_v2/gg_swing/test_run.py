@@ -35,14 +35,29 @@ def test_process_code_end_to_end():
     assert {s["version"] for s in sigs if s["date"] == day} == {"v1", "v2"}
     tr = pd.DataFrame(rows)
     t = tr[(tr["signal_date"] == day) & tr["exit_id"].notna()]
-    assert len(t) == 2 * 6                                   # 只有 O8 成交
+    assert len(t) == 3 * 6                                   # 只有 O8 成交；組別 v1／v2／v2s
     lim = tr[(tr["signal_date"] == day) & (tr["entry_mode"] == "L")]
     assert set(lim["status"]) == {"NOT_FILLED"}              # 開盤高於限價且盤中沒回到限價
     assert set(t["exit_id"]) == set(T.EXITS)
-    x3 = t[(t["exit_id"] == "X3") & (t["version"] == "v2") & (t["entry_mode"] == "O8")].iloc[0]
+    x3 = t[(t["exit_id"] == "X3") & (t["variant"] == "v2") & (t["entry_mode"] == "O8")].iloc[0]
     assert x3["exit_reason"] == "TARGET_2R" and x3["net_R"] > 1.5
     fills = json.loads(x3["fills"])
     assert fills[0][0] > day and abs(sum(f[1] for f in fills) - 1) < 1e-9
+
+
+def test_stop_variant_uses_signal_day_low():
+    d = vcp_with_followthrough()[["date", "open", "high", "low", "close", "volume"]].copy()
+    d.loc[190, ["open", "low"]] = [53.5, 53.4]                # 訊號日最低價較高
+    d.loc[191, ["open", "low"]] = [56.3, 56.0]                # 隔日跳空 4.3%：離結構停損 > 8%
+    d = finish(d)
+    _, rows = RUN.process_code(job_for(d))
+    tr = pd.DataFrame(rows)
+    day = d["date"].iloc[190]
+    o8 = tr[(tr["signal_date"] == day) & (tr["entry_mode"] == "O8")]
+    assert set(o8.loc[o8["variant"] == "v2", "status"]) == {"STOP_TOO_FAR"}
+    s1 = o8[o8["variant"] == "v2s"]
+    assert len(s1) == 6 and set(s1["stop_note"]) == {"STOP_SIGNAL_LOW"}
+    assert abs(s1["stop"].iloc[0] - 53.4) < 1e-9
 
 
 def test_disposal_excludes_and_attention_tags():
@@ -62,7 +77,7 @@ def test_portfolio_pipeline():
     assert set(tp["industry"]) == {"半導體業"}
     close_wide = d.set_index("date")[["a_close"]].rename(columns={"a_close": "1234"})
     nav, ptr, summary = RUN.run_portfolios(tp, close_wide)
-    assert len(summary) == 2 * 6 * 2                         # 2 版本 × 6 出場 × F/D（L 未成交）
+    assert len(summary) == 3 * 6 * 2                         # 3 組別 × 6 出場 × F/D（L 未成交）
     assert summary["v2_O8_X3_F"]["n_trades"] >= 1
     assert np.isfinite(summary["v2_O8_X3_F"]["all"]["cagr"])
 
@@ -91,6 +106,6 @@ def test_report_end_to_end(tmp_path):
     out = tmp_path / "r.md"
     REP.write(tmp_path, out, None)
     text = out.read_text()
-    assert "## 二、24 組逐筆結果" in text and "## 五、事先登錄的判定" in text
+    assert "## 二、36 組逐筆結果" in text and "## 五、事先登錄的判定" in text
     assert "**無（除錯用，不可當結論）**" in text
     assert summary["v2_O8_X3_F"]["skips"].get("同產業已滿", 0) >= 1      # 同產業 3 檔只能買 2 檔

@@ -6,6 +6,7 @@
   同一組（版本 × 進場 × 出場）同一檔股票，前一筆尚未出場時的新訊號不重複計算（實際也不會重複買）。
   大盤弱勢（TAIEX < EMA21）只保留 A+（規格規則）；資料結束仍持有（OPEN_END）不列入。
 主要組合（事先登錄）：v2 × L × X0（規格原版出場與進場、套用三項修正）。挑選只看樣本內（2016–2021）。
+組別：v1 原版、v2 修正版、v2s 修正版＋停損變體（結構停損 > 8% 時改用訊號日最低價，仍須 ≤ 8%）。
 """
 from __future__ import annotations
 
@@ -24,7 +25,7 @@ PRIMARY = ("v2", "L", "X0")
 EXIT_TXT = {"X0": "規格原版（EMA21／乖離後 EMA9，進場起生效）", "X1": "均線追蹤到 +2R 後才生效",
             "X2": "EMA21 改 EMA10", "X3": "+2R 全出", "X4": "+2R 後跌破前 5 日低點", "X5": "+2R 賣 1/3、其餘抱滿 15 日"}
 MODE_TXT = {"L": "限價（收盤×1.01）", "O8": "開盤（≤ +8%）"}
-VER_TXT = {"v1": "原版", "v2": "修正版"}
+VER_TXT = {"v1": "原版", "v2": "修正版", "v2s": "修正版＋訊號日低點停損"}
 
 
 def pct(x, d=1):
@@ -37,7 +38,7 @@ def num(x, d=2):
 
 def dedupe(t: pd.DataFrame) -> pd.DataFrame:
     keep = []
-    for _, g in t.sort_values("entry_date").groupby(["version", "entry_mode", "exit_id", "code"], sort=False):
+    for _, g in t.sort_values("entry_date").groupby(["variant", "entry_mode", "exit_id", "code"], sort=False):
         last_exit = ""
         for idx, ent, ex in zip(g.index, g["entry_date"], g["exit_date"]):
             if ent > last_exit:
@@ -50,7 +51,7 @@ def trade_universe(bt: Path) -> tuple[pd.DataFrame, pd.DataFrame]:
     sig = pd.read_parquet(bt / "signals.parquet")
     tr = pd.read_parquet(bt / "trades.parquet")
     t = tr[tr["exit_id"].notna()].merge(
-        sig.drop(columns=["pivot", "stop_ref", "close", "raw_close"]).rename(columns={"date": "signal_date"}),
+        sig.drop(columns=["pivot", "stop_ref", "close", "low", "raw_close"]).rename(columns={"date": "signal_date"}),
         on=["code", "signal_date", "version"], how="left")
     t = t[t["market_up"] | (t["grade"] == "A+")]
     t = t[t["status"] == "CLOSED"]
@@ -126,22 +127,22 @@ def write(bt: Path, out: Path, index_raw: Path | None):
         L.append(f"| {VER_TXT[v]} | {p} | {len(g)} | {g['code'].nunique()} | {int(g['disposal'].sum())} | "
                  f"{int(g['attention'].sum())} |")
     tr = pd.read_parquet(bt / "trades.parquet")
-    st = tr.drop_duplicates(["code", "signal_date", "version", "entry_mode"]).groupby(
-        ["version", "entry_mode", "status"]).size().unstack(fill_value=0)
+    st = tr.drop_duplicates(["code", "signal_date", "variant", "entry_mode"]).groupby(
+        ["variant", "entry_mode", "status"]).size().unstack(fill_value=0)
     L += ["", "進場結果（每個訊號一次）：", "", "| 版本 | 進場 | " + " | ".join(st.columns) + " |",
           "|---|---" + "|---:" * len(st.columns) + "|"]
     L += [f"| {VER_TXT[v]} | {MODE_TXT[m]} | " + " | ".join(str(int(x)) for x in r) + " |"
           for (v, m), r in st.iterrows()] + [""]
 
     # 二、24 組逐筆
-    L += ["## 二、24 組逐筆結果（規格成本）", ""]
+    L += ["## 二、36 組逐筆結果（規格成本）", ""]
     for per in ("樣本內", "樣本外"):
         L += [f"### {per}", ""]
         items = [(f"{VER_TXT[v]}｜{MODE_TXT[m]}｜{x}", g) for (v, m, x), g in
-                 t[t["period"] == per].groupby(["version", "entry_mode", "exit_id"])]
+                 t[t["period"] == per].groupby(["variant", "entry_mode", "exit_id"])]
         L += table("組合", items) + [""]
     L += ["出場代號：" + "；".join(f"{k} {v}" for k, v in EXIT_TXT.items()), ""]
-    is_tab = t[t["period"] == "樣本內"].groupby(["version", "entry_mode", "exit_id"])["net_R"].agg(["mean", "size"])
+    is_tab = t[t["period"] == "樣本內"].groupby(["variant", "entry_mode", "exit_id"])["net_R"].agg(["mean", "size"])
     is_tab = is_tab[is_tab["size"] >= 30]
     best = is_tab["mean"].idxmax() if len(is_tab) else PRIMARY
     L += [f"樣本內平均淨 R 最高（≥ 30 筆）：**{VER_TXT[best[0]]}｜{MODE_TXT[best[1]]}｜{best[2]}**；"
@@ -149,7 +150,7 @@ def write(bt: Path, out: Path, index_raw: Path | None):
 
     # 三、分組（主要組合與樣本內最佳）
     for name, key in (("主要組合", PRIMARY), ("樣本內最佳", best)):
-        g0 = t[(t["version"] == key[0]) & (t["entry_mode"] == key[1]) & (t["exit_id"] == key[2])]
+        g0 = t[(t["variant"] == key[0]) & (t["entry_mode"] == key[1]) & (t["exit_id"] == key[2])]
         L += [f"## 三、分組：{name}（{VER_TXT[key[0]]}｜{MODE_TXT[key[1]]}｜{key[2]}）", ""]
         L += table("樣本", [(p, g) for p, g in g0.groupby("period")]) + [""]
         L += table("型態", [(p, g) for p, g in g0.groupby("pattern")]) + [""]
@@ -183,7 +184,7 @@ def write(bt: Path, out: Path, index_raw: Path | None):
     # 五、判定
     L += ["## 五、事先登錄的判定", ""]
     for name, key in (("主要組合", PRIMARY), ("樣本內最佳", best)):
-        g0 = t[(t["version"] == key[0]) & (t["entry_mode"] == key[1]) & (t["exit_id"] == key[2])]
+        g0 = t[(t["variant"] == key[0]) & (t["entry_mode"] == key[1]) & (t["exit_id"] == key[2])]
         si, so = stats(g0[g0["period"] == "樣本內"]), stats(g0[g0["period"] == "樣本外"])
         ap, bb = stats(g0[g0["grade"] == "A+"]), stats(g0[g0["grade"] == "B"])
         m = summ.get("_".join(key) + "_F", {})
