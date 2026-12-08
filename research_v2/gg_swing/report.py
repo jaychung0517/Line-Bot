@@ -90,21 +90,42 @@ def table(first_col, items) -> list[str]:
     return [HDR.format(first_col), "|---" + "|---:" * 10 + "|"] + [row(k, stats(g)) for k, g in items]
 
 
-def bench_0050(index_raw: Path | None, d0: str, d1: str) -> dict | None:
-    if not index_raw:
-        return None
-    from research_index.series import build
-    df, _ = build(index_raw)
-    s = df.set_index("date")["etf50_adj"].dropna()
+def _curve_metrics(s: pd.Series, d0: str, d1: str) -> dict:
     out = {}
     for name, a, b in (("all", d0, d1), ("is", d0, IS_END), ("oos", IS_END, d1)):
         x = s[(s.index >= a) & (s.index <= b)]
         if len(x) < 20:
             continue
         yrs = (pd.Timestamp(x.index[-1]) - pd.Timestamp(x.index[0])).days / 365.25
-        v = x.to_numpy()
+        v = x.to_numpy(float)
         out[name] = {"cagr": (v[-1] / v[0]) ** (1 / yrs) - 1, "mdd": float((v / np.maximum.accumulate(v) - 1).min())}
     return out
+
+
+def benchmarks(index_raw: Path | None, d0: str, d1: str) -> dict:
+    """0050 含息買進持有、目前使用的大盤策略 B＋I＋底部（跌 25%、底部 2 倍、不融資；與 index_strategy.py 相同）。
+    兩者都用 research_index 的引擎（2000 年起連續模擬，含 2.8 折手續費與 ETF 證交稅），截取同期間。"""
+    if not index_raw:
+        return {}
+    from research_index.series import build
+    from research_index.strategies import buy_hold
+    from research_index.strategies6 import combined_switch
+    from research_index.study import prepare, run_one
+    df, _ = build(index_raw)
+    full, mask = prepare(df)
+    f = full[["date", "taiex_close"]]
+    curves = {"0050 含息買進持有": run_one(full, mask, *buy_hold(f, "50"), {"w_50": 1.0}),
+              "大盤 B＋I＋底部（目前使用）": run_one(full, mask, *combined_switch(f, kind="dd", x=25, bottom_lever=2.0),
+                                           {"w_50": 1.0})}
+    return {k: _curve_metrics(c.set_index("date")["equity"], d0, d1) for k, c in curves.items()}
+
+
+def _beats(m: dict, b: dict) -> bool:
+    """事先登錄：年化較高且回撤不更大；或年化差 1 個百分點內但回撤少 5 個百分點以上。"""
+    if not m or not b:
+        return False
+    return (m["cagr"] > b["cagr"] and m["mdd"] >= b["mdd"]) or \
+        (abs(m["cagr"] - b["cagr"]) <= 0.01 and m["mdd"] >= b["mdd"] + 0.05)
 
 
 def write(bt: Path, out: Path, index_raw: Path | None):
@@ -164,16 +185,15 @@ def write(bt: Path, out: Path, index_raw: Path | None):
 
     # 四、資金模擬
     d0, d1 = nav["date"].min(), nav["date"].max()
-    bench = bench_0050(index_raw, d0, d1)
+    bench = benchmarks(index_raw, d0, d1)
     L += ["## 四、資金模擬（淨值 30 萬、每筆風險 1%、最多 5 檔、同產業 2 檔、市值 ≤ 80%、未平倉風險 ≤ 5%）", "",
           f"期間 {d0}～{d1}。F＝固定風險，D＝回撤分級。", "",
           "| 組合 | 年化 | 最大回撤 | 最差年度 | 樣本內年化 | 樣本內回撤 | 樣本外年化 | 樣本外回撤 | 平均持股市值 | 筆數 | 產業上限擋掉 |",
           "|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|"]
-    if bench:
-        b = bench
-        L.append(f"| **0050 含息買進持有** | {pct(b['all']['cagr'])} | {pct(b['all']['mdd'])} | — | "
+    for k, b in bench.items():
+        L.append(f"| **{k}** | {pct(b['all']['cagr'])} | {pct(b['all']['mdd'])} | — | "
                  f"{pct(b.get('is', {}).get('cagr'))} | {pct(b.get('is', {}).get('mdd'))} | "
-                 f"{pct(b.get('oos', {}).get('cagr'))} | {pct(b.get('oos', {}).get('mdd'))} | 100% | — | — |")
+                 f"{pct(b.get('oos', {}).get('cagr'))} | {pct(b.get('oos', {}).get('mdd'))} | — | — | — |")
     for k, m in sorted(summ.items()):
         L.append(f"| {k} | {pct(m['all']['cagr'])} | {pct(m['all']['mdd'])} | {pct(m['all']['worst_year'])} | "
                  f"{pct(m.get('is', {}).get('cagr'))} | {pct(m.get('is', {}).get('mdd'))} | "
@@ -181,9 +201,13 @@ def write(bt: Path, out: Path, index_raw: Path | None):
                  f"{m['all']['exposure']:.0%} | {m['n_trades']} | {m['skips'].get('同產業已滿', 0)} |")
     L += ["", "組合代號：版本_進場_出場_資金規則。", ""]
 
+    pis = {k: m["is"]["cagr"] for k, m in summ.items() if "is" in m and k.endswith("_F")}
+    pbest = tuple(max(pis, key=pis.get).split("_")[:3]) if pis else best
+    L += [f"資金模擬（F）樣本內年化最高：**{'_'.join(pbest)}_F**。", ""]
+
     # 五、判定
     L += ["## 五、事先登錄的判定", ""]
-    for name, key in (("主要組合", PRIMARY), ("樣本內最佳", best)):
+    for name, key in (("主要組合", PRIMARY), ("逐筆樣本內最佳", best), ("資金模擬樣本內最佳", pbest)):
         g0 = t[(t["variant"] == key[0]) & (t["entry_mode"] == key[1]) & (t["exit_id"] == key[2])]
         si, so = stats(g0[g0["period"] == "樣本內"]), stats(g0[g0["period"] == "樣本外"])
         ap, bb = stats(g0[g0["grade"] == "A+"]), stats(g0[g0["grade"] == "B"])
@@ -193,14 +217,9 @@ def write(bt: Path, out: Path, index_raw: Path | None):
                  else False),
                 ("資金模擬最大回撤 ≤ 20%", m.get("all", {}).get("mdd", -1) >= -0.20),
                 ("A+ 平均 R 比 B 高 ≥ 0.2R", ap.get("R", np.nan) - bb.get("R", np.nan) >= 0.2)]
-        if bench:
-            mm, b = m.get("all", {}), bench["all"]
-            helpful = (mm.get("cagr", -1) > b["cagr"] and mm.get("mdd", -1) >= b["mdd"]) or \
-                (abs(mm.get("cagr", -1) - b["cagr"]) <= 0.01 and mm.get("mdd", -1) >= b["mdd"] + 0.05)
-            mo, bo = m.get("oos", {}), bench.get("oos", {})
-            helpful_oos = bool(mo and bo) and ((mo["cagr"] > bo["cagr"] and mo["mdd"] >= bo["mdd"]) or
-                                               (abs(mo["cagr"] - bo["cagr"]) <= 0.01 and mo["mdd"] >= bo["mdd"] + 0.05))
-            rows += [("對比 0050：全期間有幫助", helpful), ("對比 0050：樣本外有幫助", helpful_oos)]
+        for bk, b in bench.items():
+            rows += [(f"對比{bk}：全期間有幫助", _beats(m.get("all", {}), b.get("all", {}))),
+                     (f"對比{bk}：樣本外有幫助", _beats(m.get("oos", {}), b.get("oos", {})))]
         L += [f"**{name}（{'_'.join(key)}，資金模擬 F）**", "", "| 條件 | 結果 |", "|---|---|"]
         L += [f"| {k} | {'✅' if v else '❌'} |" for k, v in rows] + [""]
     out.write_text("\n".join(L) + "\n")

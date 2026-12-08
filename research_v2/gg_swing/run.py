@@ -154,7 +154,11 @@ def main():
     industry = load_industry(data / "supplementary" / "finmind_TaiwanStockInfo.json")
     mk = S.market_table(load_taiex(data))
     market = {d: (u, t) for d, u, t in mk.itertuples(index=False)}
-    chip = S.chip_table(pd.read_parquet(a.inst)) if a.inst else None
+    chip = None
+    if a.inst:
+        inst = pd.read_parquet(a.inst, columns=["date", "stock_id", "name", "buy", "sell"])
+        inst = inst[(inst["date"] >= "2015-06-01") & inst["name"].isin(["Foreign_Investor", "Investment_Trust"])]
+        chip = S.chip_table(inst)
     disp, attn = {}, None
     if a.lists:
         disp = LS.disposal_days(pd.read_csv(Path(a.lists) / "disposal.csv", dtype=str))
