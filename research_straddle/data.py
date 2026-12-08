@@ -140,6 +140,18 @@ def index_5s(date: pd.Timestamp) -> pd.Series:
     if f.exists():
         s = pd.read_csv(f, dtype={"t": str}).set_index("t")["v"]
         return s
+    d = date.strftime("%Y-%m-%d")
+    try:  # FinMind 比證交所快很多;拿不到再用證交所
+        fm = finmind({"dataset": "TaiwanVariousIndicators5Seconds", "start_date": d, "end_date": d},
+                     f"fm5s_{date:%Y%m%d}")
+        if len(fm) and "TAIEX" in fm:
+            s = pd.Series(fm["TAIEX"].astype(float).values, index=fm["date"].str[11:19], name="v")
+            s.index.name = "t"
+            s.to_frame().to_csv(f)
+            _cache(f"fm5s_{date:%Y%m%d}.pkl").unlink(missing_ok=True)
+            return s
+    except Exception as e:  # noqa: BLE001
+        print(f"  FinMind 5 秒指數失敗 {d}: {e}")
     url = f"https://www.twse.com.tw/rwd/zh/TAIEX/MI_5MINS_INDEX?date={date:%Y%m%d}&response=json"
     for i in range(6):
         try:
