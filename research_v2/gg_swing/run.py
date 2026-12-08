@@ -1,7 +1,7 @@
 """GG 波段回測主程式：訊號 → 逐筆交易（3 組別 × 2 進場 × 6 出場）→ 資金模擬（F／D）。
 
 用法
-  python -m research_v2.gg_swing.run --data V2_ARTIFACT_DIR --inst FVB_PANEL/inst.parquet --lists LISTS_DIR \
+  python -m research_v2.gg_swing.run --data V2_ARTIFACT_DIR --inst FVB_PANEL/inst.parquet \
       --out DIR [--workers 4] [--limit N]
   --inst 未提供時必須加 --no-chip（籌碼一律 0 分，只供除錯，不可當正式結果）。
 輸出（逐筆含授權衍生資料，不提交）：signals.parquet、trades.parquet、ew_index.parquet、nav.parquet、
@@ -134,7 +134,7 @@ def main():
     ap.add_argument("--factors", default="research_v2/data/adj_factors.parquet")
     ap.add_argument("--inst")
     ap.add_argument("--no-chip", action="store_true")
-    ap.add_argument("--lists", help="lists.py parse 的輸出目錄（disposal.csv、attention.csv）")
+    ap.add_argument("--lists", default="research_v2/data/gg_swing_lists", help="disposal.csv、attention.csv 所在目錄")
     ap.add_argument("--out", required=True)
     ap.add_argument("--workers", type=int, default=4)
     ap.add_argument("--limit", type=int, default=0)
