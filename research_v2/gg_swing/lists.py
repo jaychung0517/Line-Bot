@@ -13,6 +13,7 @@
 用法
   python -m research_v2.gg_swing.lists fetch --raw DIR [--markets twse,tpex] [--start 2016-01] [--end 2026-11]
   python -m research_v2.gg_swing.lists parse --raw DIR --out DIR
+  python -m research_v2.gg_swing.lists backup --dist DIR --parent DRIVE_FOLDER_ID   （Actions；備份到 Drive／GG波段回測）
 """
 from __future__ import annotations
 
@@ -177,6 +178,35 @@ def in_disposal(periods: dict, code: str, date: str) -> bool:
     return any(s <= date <= e for s, e in periods.get(code, ()))
 
 
+DRIVE_SUBFOLDER = "GG波段回測"
+
+
+def backup(dist: Path, parent: str) -> dict:
+    """dist（raw/ 與解析後 CSV）打包上傳到 Drive：parent／GG波段回測。同名就地更新，上傳後核對 MD5。
+    憑證只從環境變數讀取（TW_VOLUME_GDRIVE_*），沿用 repo 既有 OAuth（drive.file）。"""
+    import tarfile
+
+    from research_v2.shadow.drive import ensure_folder, service_from_env, upload_files
+    files_ = sorted(dist.glob("raw/*_*_*.json"))
+    span = f"{files_[0].stem.split('_')[-1]}_{files_[-1].stem.split('_')[-1]}" if files_ else "empty"
+    tar = dist / f"gg_swing_lists_{span}.tar"
+    with tarfile.open(tar, "w") as t:
+        for f in sorted(dist.rglob("*")):
+            if f.is_file() and f != tar:
+                t.add(f, arcname=str(f.relative_to(dist)))
+    paths = [tar] + [dist / n for n in ("disposal.csv", "attention.csv") if (dist / n).exists()]
+    svc = service_from_env()
+    done = upload_files(svc, paths, parent, DRIVE_SUBFOLDER)
+    for p in paths:
+        fid = done[p.name][1]
+        remote = svc.files().get(fileId=fid, fields="md5Checksum").execute().get("md5Checksum")
+        local = hashlib.md5(p.read_bytes()).hexdigest()
+        if remote != local:
+            raise RuntimeError(f"MD5 不一致：{p.name} {remote} != {local}")
+        print(p.name, done[p.name][0], "MD5 一致", local)
+    return done
+
+
 def main():
     ap = argparse.ArgumentParser()
     sub = ap.add_subparsers(dest="cmd", required=True)
@@ -188,11 +218,16 @@ def main():
     p = sub.add_parser("parse")
     p.add_argument("--raw", required=True)
     p.add_argument("--out", required=True)
+    b = sub.add_parser("backup")
+    b.add_argument("--dist", required=True)
+    b.add_argument("--parent", required=True)
     a = ap.parse_args()
     if a.cmd == "fetch":
         fetch(Path(a.raw), tuple(a.markets.split(",")), a.start, a.end)
-    else:
+    elif a.cmd == "parse":
         parse(Path(a.raw), Path(a.out))
+    else:
+        backup(Path(a.dist), a.parent)
 
 
 if __name__ == "__main__":
