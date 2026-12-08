@@ -1,0 +1,42 @@
+# GG 波段回測：抓證交所／櫃買中心官方歷史處置股與注意股公告（證交所擋雲端開發環境 IP，所以在 Actions 抓）
+name: gg_swing_lists
+on:
+  workflow_dispatch:
+  push:
+    branches: [claude/optimistic-bohr-a7bfn9]
+    paths:
+      - '.github/workflows/gg_swing_lists.yml'
+      - 'research_v2/gg_swing/lists.py'
+
+permissions:
+  contents: read
+
+concurrency:
+  group: gg-swing-lists
+  cancel-in-progress: false
+
+jobs:
+  fetch:
+    if: github.event.repository.private
+    runs-on: ubuntu-latest
+    timeout-minutes: 120
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - run: python -m pip install -q pandas
+      - name: 抓取 2016-01～2026-11 處置與注意公告
+        run: python -m research_v2.gg_swing.lists fetch --raw dist/raw --start 2016-01 --end 2026-11
+      - name: 解析
+        if: always()
+        run: python -m research_v2.gg_swing.lists parse --raw dist/raw --out dist
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: gg-swing-lists
+          path: dist
+          retention-days: 30
+          if-no-files-found: error
