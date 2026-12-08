@@ -1,0 +1,46 @@
+name: 0050 換股回測
+
+# 只能手動觸發:GitHub 網頁 → Actions → 0050 換股回測 → Run workflow
+on:
+  workflow_dispatch:
+    inputs:
+      fee_discount:
+        description: "手續費折數(1 = 不打折,0.6 = 六折)"
+        default: "1"
+      slippage:
+        description: "每邊滑價(0.001 = 0.1%)"
+        default: "0.001"
+
+permissions:
+  contents: read
+
+jobs:
+  backtest:
+    runs-on: ubuntu-latest
+    timeout-minutes: 120
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+
+      - name: 安裝套件
+        run: pip install "pandas>=2,<3" numpy requests
+
+      - name: 自我測試
+        run: python research_0050/backtest_0050_rebalance.py --selftest
+
+      - name: 回測(報告寫進本頁 Summary)
+        env:
+          FINMIND_TOKEN: ${{ secrets.FINMIND_TOKEN }}
+        run: >
+          python research_0050/backtest_0050_rebalance.py
+          --fee-discount "${{ inputs.fee_discount }}"
+          --slippage "${{ inputs.slippage }}"
+
+      - name: 上傳結果檔
+        uses: actions/upload-artifact@v4
+        with:
+          name: backtest_0050_results
+          path: research_0050/results/
