@@ -306,12 +306,27 @@ def write_report(df: pd.DataFrame, cost: float, args) -> str:
     v, s = verdict(adds[f"{MAIN}_ex"] - cost)
     pb_v, pb_s = verdict(adds["post_buy_ex"] - cost)
 
+    # 穩健性:近期(2023 起,0050 規模暴增後)與排除貢獻最大的一次審核
+    yr = adds["review"].str[:4].astype(int)
+    rv, rs = verdict(adds.loc[yr >= 2023, f"{MAIN}_ex"] - cost)
+    contrib = (adds[f"{MAIN}_ex"] - cost).groupby(adds["review"]).sum()
+    top_review = contrib.idxmax() if len(contrib) else ""
+    xv, xs = verdict(adds.loc[adds["review"] != top_review, f"{MAIN}_ex"] - cost)
+    robust = v == "有效" and rv == "有效" and xv == "有效"
+    final = "有效(全樣本、近期、排除極端值都通過)" if robust else (
+        "效果不佳:近期無效,不建議繼續" if rv == "無效" else "證據不足:只有部分檢查通過")
+
     L = [f"# 0050 換股事件回測報告\n\n產生時間:{dt.datetime.now():%Y-%m-%d %H:%M}\n"]
-    L.append(f"## 結論:新納入股「提前 10 日抱到生效」→ **{v}**\n")
+    L.append(f"## 總結論:**{final}**\n")
+    L.append(f"| 檢查 | 判定 | 扣成本平均超額 | 中位數 | t | 勝率 | n |\n|---|---|---|---|---|---|---|")
+    for lab, vv, ss_ in (("全樣本", v, s), ("近期 2023 起", rv, rs), (f"排除 {top_review}(貢獻最大的一次審核)", xv, xs)):
+        L.append(f"| {lab} | {vv} | {pct(ss_['mean'])} | {pct(ss_['median'])} | {num(ss_['t'])} | {rate(ss_['win'])} | {ss_['n']} |")
+    L.append("")
+    L.append(f"## 主判斷:新納入股「提前 10 日抱到生效」(全樣本)→ **{v}**\n")
     L.append(f"- 扣成本後平均超額 {pct(s['mean'])}、中位數 {pct(s['median'])}、t = {num(s['t'])}、勝率 {rate(s['win'])}(n = {s['n']})")
     L.append(f"- 公告後才買(隔日開盤)抱到生效:扣成本後平均超額 {pct(pb_s['mean'])}、t = {num(pb_s['t'])}、勝率 {rate(pb_s['win'])} → {pb_v}")
     L.append(f"- 判斷標準:有效 = 平均 > 0 且 t ≥ 2 且勝率 ≥ 55%;不顯著 = 平均 > 0 但未達標;無效 = 其餘")
-    L.append(f"- 這是**完美預測**下的上限,實盤還要扣掉猜錯的成本。")
+    L.append(f"- 這是**完美預測**下的上限,實盤還要扣掉猜錯的成本。而且「會被納入」本身就代表審核前股價漲得多(市值排名靠漲上去),公告前的報酬有後見之明成分,實盤會更差。")
     L.append(f"- 成本:來回 {cost * 100:.3f}%(手續費 0.1425%×2×{args.fee_discount} 折、證交稅 0.3%、滑價每邊 {args.slippage * 100:.2f}%)。刪除股的交易方向視為放空,未計借券費。\n")
 
     def block(sub: pd.DataFrame, sign: int) -> str:
