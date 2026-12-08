@@ -191,7 +191,7 @@ def bucket_table(ev: pd.DataFrame, col: str, label: str, q=(0, 1 / 3, 2 / 3, 1),
     """用訓練期分位數切組,分別看訓練期與驗證期的報酬。"""
     x = ev[col].abs() if absval else ev[col]
     train = ev["date"] <= TRAIN_END
-    edges = x[train].quantile(list(q)).values
+    edges = x[train].quantile(list(q)).to_numpy().copy()
     edges[0], edges[-1] = -np.inf, np.inf
     grp = pd.cut(x, edges, labels=[f"低", "中", "高"][: len(edges) - 1] if len(edges) == 4 else None)
     rows = []
@@ -226,7 +226,7 @@ def report(ev: pd.DataFrame, args) -> str:
     ok = ev.dropna(subset=["pnl_pts"])
     L = ["# 結算日雙買回測(第一版)\n"]
     L.append(f"樣本:{ok['date'].min():%Y-%m-%d} ~ {ok['date'].max():%Y-%m-%d},共 {len(ok)} 個到期日。"
-             f"進場 09:15 價平雙買、抱到結算。校正係數 k = {args.k},手續費每口單邊 {args.fee} 元,滑價每腳 {args.slip} 點。\n")
+             f"進場 09:15 價平雙買、抱到結算。校正係數 k = {args.k:.3f},手續費每口單邊 {args.fee} 元,滑價每腳 {args.slip} 點。\n")
     rows = []
     for lab, m in (("全部", ok.index == ok.index), ("月選(週三)", ok["kind"] == "month"),
                    ("週選(週三)", ok["kind"] == "wed"), ("週選(週五)", ok["kind"] == "fri"),
@@ -238,7 +238,24 @@ def report(ev: pd.DataFrame, args) -> str:
     L.append("## 無條件雙買(每次 1 組)\n")
     L.append(table(rows, [("lab", "分組"), ("n", "次數", "int"), ("cost", "平均成本(點)", "int"),
                           ("pts", "平均損益(點)", "pts"), ("ret", "平均報酬率", "pct"), ("med", "中位數報酬率", "pct"),
-                          ("win", "勝率", "rate"), ("t", "t 值"), ("maxdd", "最大回撤(點)", "int"), ("ml", "最長連虧", "int")]))
+                          ("win", "勝率", "rate"), ("t", "t 值", "num"), ("maxdd", "最大回撤(點)", "int"), ("ml", "最長連虧", "int")]))
+    L.append("\n## 各年度:權利金隱含的波動 vs 實際波動\n")
+    L.append("雙買是否賺錢,取決於「09:15 到結算的實際漲跌幅」是否大於「雙買成本 ÷ 指數」。\n")
+    rows = []
+    for y, g in ok.groupby(ok["date"].dt.year):
+        rows.append(dict(y=str(y), n=len(g), im=g["implied_move"].mean(), rm=g["realized_move"].mean(),
+                         ret=g["ret"].mean(), win=(g["pnl_pts"] > 0).mean()))
+    L.append(table(rows, [("y", "年"), ("n", "次數", "int"), ("im", "成本 ÷ 指數", "pct"), ("rm", "實際漲跌幅", "pct"),
+                          ("ret", "平均報酬率", "pct"), ("win", "勝率", "rate")]))
+    L.append("\n## 進場價係數 k 的敏感度(k 越小代表進場價越便宜)\n")
+    rows = []
+    for kk in (0.65, 0.7, 0.75, 0.8, args.k, 0.9, 1.0):
+        e = price(ev, kk, args.fee, args.slip).dropna(subset=["pnl_pts"])
+        tr = e["date"] <= TRAIN_END
+        rows.append(dict(k=f"{kk:.3f}", a=e["ret"].mean(), tr=e.loc[tr, "ret"].mean(), te=e.loc[~tr, "ret"].mean(),
+                         rec=e.loc[e["date"] >= "2026-10-01", "ret"].mean(), win=(e["pnl_pts"] > 0).mean()))
+    L.append(table(rows, [("k", "k"), ("a", "全部", "pct"), ("tr", "訓練", "pct"), ("te", "驗證", "pct"),
+                          ("rec", "2026-10 後", "pct"), ("win", "勝率", "rate")]))
     L.append("\n## 條件化:依事前可得的條件分三組(分界用訓練期的三分位數)\n")
     rows = []
     for col, lab, absval in (("nq_ret", "前晚那斯達克漲跌幅(絕對值)", True), ("sox_ret", "前晚費半ETF漲跌幅(絕對值)", True),
@@ -248,7 +265,7 @@ def report(ev: pd.DataFrame, args) -> str:
         rows += bucket_table(ok, col, lab, absval=absval)
     L.append(table(rows, [("cond", "條件"), ("grp", "組"), ("period", "期間"), ("n", "次數", "int"),
                           ("pts", "平均損益(點)", "pts"), ("ret", "平均報酬率", "pct"), ("med", "中位數", "pct"),
-                          ("win", "勝率", "rate"), ("t", "t")]))
+                          ("win", "勝率", "rate"), ("t", "t", "num")]))
     L.append("\n## 最近的到期日明細\n")
     rows = ok.tail(20).to_dict("records")
     for r in rows:
@@ -295,6 +312,6 @@ if __name__ == "__main__":
     ev = price(ev, a.k, a.fee, a.slip)
     OUT.mkdir(exist_ok=True)
     ev.drop(columns=["strikes"]).to_csv(OUT / "events.csv", index=False, encoding="utf-8-sig")
-    rep = report(ev, a)
+    rep = report(ev.assign(strikes=ev["strikes"]), a)
     (OUT / "report.md").write_text(rep, encoding="utf-8")
     print(rep[:3000])
