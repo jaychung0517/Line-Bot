@@ -73,11 +73,11 @@ def make_tar(out: Path, base: Path, members: list[str]) -> Path:
     return out
 
 
-def upload(svc, path: Path, parent: str) -> dict:
+def upload(svc, path: Path, parent: str, mimetype: str = "application/x-tar") -> dict:
     from googleapiclient.http import MediaFileUpload
     files = svc.files()
     fid = folder(files, parent)
-    media = MediaFileUpload(str(path), mimetype="application/x-tar", resumable=True, chunksize=32 << 20)
+    media = MediaFileUpload(str(path), mimetype=mimetype, resumable=True, chunksize=32 << 20)
     old = _find(files, fid, path.name)
     req = files.update(fileId=old["id"], media_body=media, fields="id,md5Checksum,size") if old else \
         files.create(body={"name": path.name, "parents": [fid]}, media_body=media, fields="id,md5Checksum,size")
@@ -153,12 +153,22 @@ def restore(data: Path, parent: str, cfg: dict) -> bool:
 
 def main():
     ap = argparse.ArgumentParser()
-    ap.add_argument("cmd", choices=["backup", "restore"])
-    ap.add_argument("--data", required=True)
+    ap.add_argument("cmd", choices=["backup", "restore", "upload"])
+    ap.add_argument("--data", default=None)
+    ap.add_argument("--file", action="append", default=[], help="upload：要上傳的檔案（可多個）")
     ap.add_argument("--parent", required=True)
     a = ap.parse_args()
     if not a.parent or not os.environ.get("TW_VOLUME_GDRIVE_REFRESH_TOKEN"):
         print("未設定 Drive 憑證或資料夾，略過")
+        return
+    if a.cmd == "upload":                      # 報告等單一檔案（同名則更新），MD5 核對
+        svc = service()
+        res = [upload(svc, Path(f), a.parent, "application/pdf" if f.endswith(".pdf") else "text/plain")
+               for f in a.file]
+        for r in res:
+            print(f"{r['file']}: {r['bytes'] / 1e6:.2f} MB  MD5 {'一致' if r['verified'] else '不一致！'}")
+        if not all(r["verified"] for r in res):
+            sys.exit(1)
         return
     cfg = load_config()
     (backup if a.cmd == "backup" else restore)(Path(a.data), a.parent, cfg)

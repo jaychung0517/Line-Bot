@@ -1,0 +1,30 @@
+# 基本面估值回測：報告 PDF 備份到 Google Drive（沿用 fvb_fetch 的 OAuth 與資料夾；研究用，與正式系統無關）
+name: fvb_report_backup
+
+on:
+  push:
+    branches: [claude/keen-gauss-5cjfrq]
+    paths:
+      - research/fundamental_valuation_backtest/results/report/*.pdf
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  upload:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with: {python-version: "3.12"}
+      - run: pip install -q pandas pyarrow pyyaml requests google-api-python-client google-auth
+      - name: 上傳報告到 Google Drive（MD5 核對）
+        env:
+          TW_VOLUME_GDRIVE_CLIENT_ID: ${{ secrets.TW_VOLUME_GDRIVE_CLIENT_ID }}
+          TW_VOLUME_GDRIVE_CLIENT_SECRET: ${{ secrets.TW_VOLUME_GDRIVE_CLIENT_SECRET }}
+          TW_VOLUME_GDRIVE_REFRESH_TOKEN: ${{ secrets.TW_VOLUME_GDRIVE_REFRESH_TOKEN }}
+        run: |
+          python -m research.fundamental_valuation_backtest.src.drive upload --parent "${{ vars.TW_VOLUME_GDRIVE_FOLDER_ID }}" \
+            --file "research/fundamental_valuation_backtest/results/report/基本面估值回測報告.pdf"

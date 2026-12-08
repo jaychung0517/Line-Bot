@@ -1,0 +1,167 @@
+# 階段 2 結束後鎖定。階段 3 只讀這個檔，不得修改；若要修改必須另開版本並標註為新的樣本內研究。
+version: '1.0'
+fetch:
+  start_date: '2005-01-01'
+  end_date: '2026-12-04'
+  delisted_since: '2010-01-01'
+  token_env:
+  - FINMIND_API_TOKEN
+  - FINMIND_TOKEN
+  max_requests_per_hour_token: 570
+  max_requests_per_hour_anon: 270
+  max_minutes_per_run: 340
+  retry:
+    tries: 4
+    backoff_seconds: 20
+  per_stock_datasets:
+  - TaiwanStockPrice
+  - TaiwanStockMonthRevenue
+  - TaiwanStockFinancialStatements
+  - TaiwanStockShareholding
+  per_stock_datasets_phase2:
+  - TaiwanStockInstitutionalInvestorsBuySell
+  - TaiwanStockMarginPurchaseShortSale
+  global_datasets:
+  - TaiwanStockInfo
+  - TaiwanStockDelisting
+  - TaiwanStockTradingDate
+  - TaiwanStockParValueChange
+  - TaiwanStockSplitPrice
+  benchmark_requests:
+  - dataset: TaiwanStockTotalReturnIndex
+    data_id: TAIEX
+  - dataset: TaiwanStockTotalReturnIndex
+    data_id: TPEx
+  - dataset: TaiwanStockPrice
+    data_id: '0050'
+  - dataset: TaiwanStockDividendResult
+    data_id: '0050'
+  - dataset: TaiwanStockDividend
+    data_id: '0050'
+  per_check_ids:
+  - '2330'
+  - '2317'
+  - '2454'
+  - '3008'
+  - '2308'
+  pilot_ids:
+  - '2330'
+  - '2317'
+  - '2454'
+  - '3008'
+  - '2308'
+  - '1101'
+  - '2603'
+  - '6505'
+  - '3034'
+  - '2412'
+  official_years:
+  - 2005
+  - 2026
+period:
+  backtest_start: '2010-01-01'
+  backtest_end: '2025-12-31'
+  in_sample:
+  - '2010-01-01'
+  - '2018-12-31'
+  out_of_sample:
+  - '2019-01-01'
+  - '2025-12-31'
+  observe_only:
+  - '2026-01-01'
+  - '2026-12-04'
+  subperiods:
+  - - '2010-01-01'
+    - '2014-12-31'
+  - - '2015-01-01'
+    - '2018-12-31'
+  - - '2019-01-01'
+    - '2022-12-31'
+  - - '2023-01-01'
+    - '2025-12-31'
+universe:
+  min_listed_years: 3
+  pe_lookback_years: 5
+  min_avg_turnover_20d: 20000000
+  min_price: 10
+  exclude_financials: true
+pit:
+  month_revenue_day: 11
+  financial_report:
+    ifrs:
+      Q1: 05-16
+      Q2: 08-15
+      Q3: 11-15
+      Q4: +1y-04-01
+    pre_ifrs:
+      Q1: 05-01
+      Q2: 09-01
+      Q3: 11-01
+      Q4: +1y-05-01
+  extra_lag_days_sensitivity: 30
+features:
+  eps_version: A
+  pe_percentiles:
+  - 25
+  - 50
+  - 80
+  pe_min_history_years: 3
+  pe_min_valid_days: 375
+  pe_source: self
+entry:
+  rev3m_yoy_min: 0.1
+  gm_change_min: -0.01
+  optional_filter: null
+  chip:
+    lookback_days: 20
+    data_lag_days: 1
+    inst_start: '2012-05-02'
+portfolio:
+  n_max: 10
+  initial_capital: 1000000
+  small_capital: 300000
+  cash_mode: C0
+  limit_up_retry: true
+exit:
+  method: X0
+  x0_rank_multiple: 3
+  x2_gm_change_max_drop: -0.02
+  x3a_trailing_drop: 0.15
+  x3_keep_valuation_exit: false
+  price_exits_use_adjusted: true
+  x3b_ma_days: 60
+  x4a_stop: 0.8
+  x4b_lookback_days: 60
+costs:
+  commission_rate: 0.001425
+  commission_discount: 0.6
+  commission_min: 20
+  tax_sell: 0.003
+  slippage: 0.001
+success:
+  excess_annual_return_min: 0.02
+  info_ratio_min: 0.3
+  max_dd_ratio_max: 1.2
+  subperiods_win_min: 3
+locked:
+  from_run: 20261208T064315Z_stage2
+  locked_at_utc: '2026-12-08T06:58:15'
+  base_x3: X3a
+  main:
+    exit: X4b
+    n: 10
+    eps_version: B
+    rev_thr: 0.2
+    opt_filter: F4
+    test_id: 30
+    is_ir: 0.21537083404673835
+    is_cagr: 0.09438131461771504
+  backup:
+    exit: X2
+    n: 10
+    eps_version: A
+    rev_thr: 0.1
+    opt_filter: F3
+    test_id: 16
+    is_ir: 0.12781115561571724
+    is_cagr: 0.07863926730687276
