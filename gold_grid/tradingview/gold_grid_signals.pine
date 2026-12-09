@@ -1,0 +1,64 @@
+//@version=5
+// 黃金 1 分 K「(n)buy / (n)sell」加碼訊號：從影片截圖反推的版本
+// 規則（與 gold_grid/indicator.py 相同）：
+//   1. RSI(9) 下穿 40 → 翻多，發 (1)buy；上穿 60 → 翻空，發 (1)sell（同方向不重複）
+//   2. 翻多期間 RSI(10) 下穿 28 → 加碼 (n)buy；翻空期間上穿 72 → 加碼 (n)sell
+//   3. 停利線 = 訊號當根 SMA(14)，固定不動，直到下一個訊號或價格碰到為止
+indicator("Gold 1m RSI 加碼訊號（反推版）", overlay = true, max_labels_count = 500)
+
+flipLen = input.int(9, "翻轉 RSI 週期")
+flipLvl = input.float(40.0, "翻多門檻（翻空 = 100 - 此值）")
+addLen  = input.int(10, "加碼 RSI 週期")
+addLvl  = input.float(28.0, "加碼門檻（空方 = 100 - 此值）")
+tpLen   = input.int(14, "停利均線週期")
+lotTxt  = input.float(0.01, "標籤顯示手數")
+
+rFlip = ta.rsi(close, flipLen)
+rAdd  = ta.rsi(close, addLen)
+flipBuy  = ta.crossunder(rFlip, flipLvl)
+flipSell = ta.crossover(rFlip, 100 - flipLvl)
+addBuy   = ta.crossunder(rAdd, addLvl)
+addSell  = ta.crossover(rAdd, 100 - addLvl)
+basis    = ta.sma(close, tpLen)
+
+var int   bias   = 0
+var int   cnt    = 0
+var float tp     = na
+var int   tpSide = 0
+
+// 先檢查上一條停利線是否被碰到
+if not na(tp)
+    if tpSide == 1 and high >= tp
+        tp := na
+    else if tpSide == -1 and low <= tp
+        tp := na
+
+sig = 0
+if flipBuy and bias != 1
+    bias := 1
+    cnt := 1
+    sig := 1
+else if flipSell and bias != -1
+    bias := -1
+    cnt := 1
+    sig := -1
+else if bias == 1 and addBuy
+    cnt += 1
+    sig := 1
+else if bias == -1 and addSell
+    cnt += 1
+    sig := -1
+
+if sig != 0
+    tp := basis
+    tpSide := sig
+    txt = "(" + str.tostring(cnt) + ")" + (sig == 1 ? "buy " : "sell ") + str.tostring(lotTxt)
+    label.new(bar_index, sig == 1 ? low : high, txt, yloc = sig == 1 ? yloc.belowbar : yloc.abovebar,
+         style = label.style_none, textcolor = sig == 1 ? color.teal : color.red, size = size.small)
+
+plotshape(sig == 1, "買訊號", shape.triangleup, location.belowbar, color.teal, size = size.tiny)
+plotshape(sig == -1, "賣訊號", shape.triangledown, location.abovebar, color.red, size = size.tiny)
+plot(tp, "停利線", tpSide == 1 ? color.lime : color.red, 2, plot.style_circles)
+
+alertcondition(sig == 1, "買訊號", "Gold 1m 買訊號")
+alertcondition(sig == -1, "賣訊號", "Gold 1m 賣訊號")
