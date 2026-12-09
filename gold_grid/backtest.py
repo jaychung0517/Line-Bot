@@ -15,6 +15,7 @@ from typing import Literal
 import numpy as np
 import pandas as pd
 
+from .data import session_labels
 from .indicator import IndicatorParams, compute_signals
 
 CONTRACT = 100.0  # 每手盎司數
@@ -37,7 +38,13 @@ class BacktestConfig:
     stop_out_level: float = 0.5          # 保證金水位低於 50% 強平
     hedge: bool = True                   # True：多空籃子各自獨立；False：方向翻轉時平掉反向籃子
     min_equity_frac: float = 0.05        # 淨值低於起始的 5% 視為爆倉，停止回測
-    trade_hours_utc: tuple[int, int] | None = None  # 只在 [起, 迄) 小時（UTC）開新籃子，加碼不受限
+    trade_hours_utc: tuple[int, int] | None = None  # 只在 [起, 迄) 小時（UTC）交易
+    sessions: tuple[str, ...] | None = None  # 只在這些盤交易：asia / europe / us（見 data.session_labels）
+    # 盤外怎麼處理（時段 = trade_hours_utc 與 sessions 的交集）：
+    #   open_only：盤外不開新籃子，已開的籃子照常加碼、出場
+    #   no_add：盤外不開新籃子也不加碼，已開的籃子照常出場
+    #   flatten：盤外不開新籃子也不加碼，時段最後一根收盤時全部平倉
+    session_mode: Literal["open_only", "no_add", "flatten"] = "open_only"
     indicator: IndicatorParams = field(default_factory=IndicatorParams)
 
 
@@ -128,12 +135,15 @@ def run_backtest(bars: pd.DataFrame, cfg: BacktestConfig = BacktestConfig(),
     flip = signals["is_flip"].to_numpy()
     half = cfg.spread / 2
     scale = cfg.base_lot / 0.01
+    in_hours = np.ones(len(bars), dtype=bool)
     if cfg.trade_hours_utc:
         h0, h1 = cfg.trade_hours_utc
         hrs = idx.hour.to_numpy()
-        in_hours = ((hrs >= h0) & (hrs < h1)) if h0 < h1 else ((hrs >= h0) | (hrs < h1))
-    else:
-        in_hours = np.ones(len(bars), dtype=bool)
+        in_hours &= ((hrs >= h0) & (hrs < h1)) if h0 < h1 else ((hrs >= h0) | (hrs < h1))
+    if cfg.sessions:
+        in_hours &= np.isin(session_labels(idx), list(cfg.sessions))
+    gate_adds = cfg.session_mode in ("no_add", "flatten")
+    flatten = cfg.session_mode == "flatten"
     target = cfg.basket_target_usd * scale
     bstop = cfg.basket_stop_usd * scale
 
@@ -226,9 +236,17 @@ def run_backtest(bars: pd.DataFrame, cfg: BacktestConfig = BacktestConfig(),
                     close_basket(side, c[i], i, "blown")
             eq_close[i] = eq_worst[i] = equity_closed
             break
+        if flatten and in_hours[i] and (i + 1 == len(bars) or not in_hours[i + 1]):
+            for side in (1, -1):
+                if baskets[side] is not None:
+                    close_basket(side, c[i], i, "session_end")
+            eq_close[i] = equity_closed
+            eq_worst[i] = min(eq_worst[i], eq_close[i])
         s = int(sig[i])
-        if s != 0 and baskets[s] is None and not in_hours[i]:
+        if s != 0 and not in_hours[i] and (baskets[s] is None or gate_adds):
             s = 0
+        if flatten and s != 0 and not in_hours[i + 1 if i + 1 < len(bars) else i]:
+            s = 0  # 下一根已在盤外，不再進場
         if s != 0 and i + 1 < len(bars):
             if not cfg.hedge and flip[i] and baskets[-s] is not None:
                 pending.append(("close", -s))

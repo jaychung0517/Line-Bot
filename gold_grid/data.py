@@ -10,6 +10,7 @@ from __future__ import annotations
 
 from pathlib import Path
 
+import numpy as np
 import pandas as pd
 
 DATA_DIR = Path(__file__).resolve().parent / "data"
@@ -21,6 +22,26 @@ def spot_session_mask(ts: pd.DatetimeIndex) -> pd.Series:
     wd, hr = ny.weekday, ny.hour
     closed = ((wd == 4) & (hr >= 17)) | (wd == 5) | ((wd == 6) & (hr < 18)) | (hr == 17)
     return pd.Series(~closed, index=ts)
+
+
+SESSION_NAMES = {"asia": "亞洲盤", "europe": "歐洲盤", "us": "美洲盤"}
+
+
+def session_labels(ts: pd.DatetimeIndex) -> np.ndarray:
+    """依當地時間把每根 K 棒標成 asia / europe / us（自動處理各地夏令時間）。
+
+    - 美洲盤：紐約 08:00～17:00（含 08:30 的美國經濟數據與 09:30 美股開盤）
+    - 歐洲盤：倫敦 07:00 起，到紐約 08:00 為止
+    - 亞洲盤：其餘時間，也就是紐約 18:00 重新開盤到倫敦 07:00
+    換成台灣時間，冬令（11～3 月）約為 亞洲 07:00～15:00、歐洲 15:00～21:00、美洲 21:00～06:00；
+    夏令各提早 1 小時。
+    """
+    ny = ts.tz_convert("America/New_York").hour.to_numpy()
+    ldn = ts.tz_convert("Europe/London").hour.to_numpy()
+    out = np.full(len(ts), "asia", dtype=object)
+    out[(ldn >= 7) & (ny < 8)] = "europe"
+    out[(ny >= 8) & (ny < 17)] = "us"
+    return out
 
 
 def load_bars(path: Path | str = DEFAULT_FILE, start: str | None = None, end: str | None = None,

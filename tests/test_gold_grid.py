@@ -3,7 +3,7 @@ import pandas as pd
 import pytest
 
 from gold_grid.backtest import BacktestConfig, _Basket, _layer_lot, run_backtest
-from gold_grid.data import spot_session_mask
+from gold_grid.data import session_labels, spot_session_mask
 from gold_grid.indicator import IndicatorParams, compute_signals, rsi
 
 
@@ -123,3 +123,36 @@ def test_spot_session_mask_weekend_and_daily_break():
                            "2026-12-07 22:30", "2026-12-07 23:30"], tz="UTC")
     # 週五 16:30 NY 開、週六關、週日 17:30 NY 關、週一 17:30 NY（每日休市）關、18:30 NY 開
     assert list(spot_session_mask(ts)) == [True, False, False, False, True]
+
+
+def test_session_labels_winter_and_summer():
+    # 冬令（12 月，台灣時間 = UTC+8）：07:30 亞洲、15:30 歐洲、21:30 美洲、04:30 美洲
+    win = pd.DatetimeIndex(["2026-12-02 23:30", "2026-12-02 07:30", "2026-12-02 13:30", "2026-12-02 20:30"], tz="UTC")
+    assert list(session_labels(win)) == ["asia", "europe", "us", "us"]
+    # 夏令（7 月）：倫敦 06:30 亞洲、07:30 歐洲；紐約 08:30 美洲
+    summer = pd.DatetimeIndex(["2026-07-08 05:30", "2026-07-08 06:30", "2026-07-08 12:30"], tz="UTC")
+    assert list(session_labels(summer)) == ["asia", "europe", "us"]
+
+
+def _two_signals(bars, at, side, tp):
+    sig = _single_signal(bars, at=at[0], side=side, tp=tp)
+    sig.iloc[at[1], sig.columns.get_loc("signal")] = side
+    sig.iloc[at[1], sig.columns.get_loc("tp_line")] = tp
+    return sig
+
+
+def test_session_modes_add_and_flatten():
+    # 12/02 06:50 UTC 起：06:59 以前是亞洲盤，07:00 起是歐洲盤；價格先跌到 90 再漲回 100
+    c = list(np.linspace(100, 90, 20)) + list(np.linspace(90, 100, 10))
+    bars = bars_from_close(c, start="2026-12-02 06:50")
+    sig = _two_signals(bars, at=(1, 12), side=1, tp=99.9)    # 第二個訊號在 07:02（盤外）
+    base = dict(spread=0.0, initial_equity=1e6, sessions=("asia",))
+    r = run_backtest(bars, BacktestConfig(session_mode="open_only", **base), signals=sig)
+    assert r.baskets.layers.iloc[0] == 2                     # 盤外照常加碼
+    r = run_backtest(bars, BacktestConfig(session_mode="no_add", **base), signals=sig)
+    assert r.baskets.layers.iloc[0] == 1                     # 盤外不加碼
+    r = run_backtest(bars, BacktestConfig(session_mode="flatten", **base), signals=sig)
+    b = r.baskets.iloc[0]
+    assert b.reason == "session_end" and b.close_ts == pd.Timestamp("2026-12-02 06:59", tz="UTC")
+    assert b.pnl == pytest.approx((c[9] - c[1]) * 100 * 0.01)  # 06:51 訊號 → 06:52 開盤進場，06:59 收盤平倉
+    assert len(r.baskets) == 1
