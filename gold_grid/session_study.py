@@ -80,36 +80,47 @@ def _job(args: tuple[str, str, str]) -> dict:
     return row
 
 
-def _min_capital(args: tuple[str, str, str]) -> tuple[tuple, float, float]:
-    """二分搜尋：整段資料不被強平所需的最低本金，以及該本金下的報酬率。"""
-    money, window, mode = args
+def _min_capital(args: tuple[str, str, str, float]) -> tuple[tuple, float, float]:
+    """二分搜尋：從任何一個月月初開始，都不被強平、不爆倉的最低本金，以及該本金下從 1 月起跑的報酬率。"""
+    money, window, mode, max_dd = args
+    starts = month_starts(_BARS)
 
-    def run(eq0):
-        r = run_backtest(_BARS, _cfg(money, window, mode, eq0), signals=_SIG)
-        return r.blown_at is None and r.stop_outs == 0, r
+    def ok(eq0: float) -> bool:
+        for st in starts:
+            r = run_backtest(_BARS.loc[st:], _cfg(money, window, mode, eq0), signals=_SIG.loc[st:])
+            if r.blown_at is not None or r.stop_outs:
+                return False
+        return True
 
-    lo, hi = 500.0, BIG
-    if not run(hi)[0]:
-        return args, np.nan, np.nan
-    while hi - lo > max(500.0, hi * 0.01):
+    lo, hi = 500.0, max(2_000.0, 3 * abs(max_dd))
+    while not ok(hi):
+        lo, hi = hi, hi * 2
+        if hi > BIG:
+            return args[:3], np.nan, np.nan
+    while hi - lo > max(500.0, hi * 0.02):
         mid = (lo + hi) / 2
-        lo, hi = (lo, mid) if run(mid)[0] else (mid, hi)
-    r = run(hi)[1]
-    return args, hi, (float(r.equity.iloc[-1]) / hi - 1) * 100
+        lo, hi = (lo, mid) if ok(mid) else (mid, hi)
+    r = run_backtest(_BARS, _cfg(money, window, mode, hi), signals=_SIG)
+    return args[:3], hi, (float(r.equity.iloc[-1]) / hi - 1) * 100
+
+
+def _move_60m(bars: pd.DataFrame) -> np.ndarray:
+    later = bars.close.reindex(bars.index + pd.Timedelta(minutes=60)).to_numpy()
+    return np.abs(later - bars.close.to_numpy())
 
 
 def hourly_table(bars: pd.DataFrame, sig: pd.DataFrame) -> pd.DataFrame:
     """台灣時間每小時：1 分 K 平均高低差、60 分鐘後平均漲跌幅、訊號數，以及指標原樣與等量 +6 的表現。"""
     tw_hour = (bars.index + TW).hour
     x = pd.DataFrame({"h": tw_hour, "rng": (bars.high - bars.low).to_numpy(),
-                      "m60": (bars.close.shift(-60) - bars.close).abs().to_numpy(),
+                      "m60": _move_60m(bars),
                       "sig": sig.signal.to_numpy() != 0})
     lab = session_labels(bars.index)
     winter = (bars.index.month <= 2) | (bars.index.month >= 11)
     g = x.groupby("h").agg(**{"1分K平均高低差": ("rng", "mean"), "60分鐘平均漲跌幅": ("m60", "mean"),
                               "訊號數": ("sig", "sum")}).round(2)
     g["冬令盤別"] = pd.Series(lab[winter], index=tw_hour[winter]).groupby(level=0).agg(
-        lambda s: SESSION_NAMES[s.mode().iloc[0]])
+        lambda s: SESSION_NAMES[s.mode().iloc[0]]).reindex(g.index).fillna("休市")
     a = run_backtest(bars, BacktestConfig(initial_equity=BIG), signals=sig).baskets
     a_h = (a.open_ts + TW).dt.hour
     g["A 每組平均損益"] = a.pnl.groupby(a_h).mean().round(2)
@@ -126,7 +137,7 @@ def hourly_table(bars: pd.DataFrame, sig: pd.DataFrame) -> pd.DataFrame:
 def session_volatility(bars: pd.DataFrame, sig: pd.DataFrame) -> pd.DataFrame:
     lab = session_labels(bars.index)
     x = pd.DataFrame({"盤別": [SESSION_NAMES[s] for s in lab], "rng": (bars.high - bars.low).to_numpy(),
-                      "m60": (bars.close.shift(-60) - bars.close).abs().to_numpy(),
+                      "m60": _move_60m(bars),
                       "sig": sig.signal.to_numpy() != 0})
     g = x.groupby("盤別").agg(**{"K棒數": ("rng", "size"), "1分K平均高低差": ("rng", "mean"),
                                "60分鐘平均漲跌幅": ("m60", "mean"), "訊號數": ("sig", "sum")}).round(2)
@@ -149,12 +160,11 @@ def main() -> None:
         rows = list(ex.map(_job, jobs))
         res = pd.DataFrame(rows)
         need = [tuple(r) for r in res.loc[(res["淨損益"] > 0) & ~res["大本金也被強平"],
-                                          ["資金管理", "交易時段", "mode"]].itertuples(index=False)]
+                                          ["資金管理", "交易時段", "mode", "最大回撤含浮虧"]].itertuples(index=False)]
         caps = {a: (c, ret) for a, c, ret in ex.map(_min_capital, need)}
-    res["最低本金(0.01起)"] = [round(caps[k][0], -2) if k in caps else np.nan
-                           for k in zip(res["資金管理"], res["交易時段"], res["mode"])]
-    res["該本金年報酬%"] = [round(caps[k][1], 1) if k in caps else np.nan
-                         for k in zip(res["資金管理"], res["交易時段"], res["mode"])]
+    keys = list(zip(res["資金管理"], res["交易時段"], res["mode"]))
+    res["最低本金"] = [round(caps[k][0], -2) if k in caps else np.nan for k in keys]
+    res["該本金1月起報酬%"] = [round(caps[k][1], 1) if k in caps else np.nan for k in keys]
     res = res.drop(columns=["mode"])
     res.loc[res["交易時段"] == "全天", "盤外處理"] = "—"
     res.to_csv(REPORT_DIR / "session_backtests.csv", index=False, encoding="utf-8-sig")
@@ -170,7 +180,7 @@ def write_report(tz: dict, vol: pd.DataFrame, hourly: pd.DataFrame, res: pd.Data
     hours_open = tr.tw_open.dropna().dt.hour.value_counts().reindex(range(24), fill_value=0)
     member = pd.DataFrame({"台灣時間(時)": range(24), "平倉筆數": hours_close.values, "推估進場筆數": hours_open.values})
     cols = ["資金管理", "交易時段", "盤外處理", "淨損益", "組數", "每組平均", "勝率%", "獲利因子",
-            "最大回撤含浮虧", "最大單組手數", "1000美元爆倉次數", "存活天數中位數", "最低本金(0.01起)", "該本金年報酬%"]
+            "最大回撤含浮虧", "最大單組手數", "1000美元爆倉次數", "存活天數中位數", "最低本金", "該本金1月起報酬%"]
     parts = [
         "# 分盤研究：會員下單時段與只做某一盤的回測（自動產生）", "",
         "## 1. 會員下單時間是哪個時區", "",
@@ -189,7 +199,8 @@ def write_report(tz: dict, vol: pd.DataFrame, hourly: pd.DataFrame, res: pd.Data
         "## 3. 只在某一盤交易的回測", "",
         "- 期望值欄位（淨損益～最大單組手數）用 100 萬本金跑全年，不會爆倉，單純看每組單賺賠",
         "- 「1000美元爆倉次數／存活天數中位數」：本金 1,000 美元、0.01 手起跳，從每個月月初開始",
-        "- 「最低本金」：期望值為正、且 100 萬本金沒被強平的組合，才搜尋全年不被強平的最低本金", "",
+        "- 「最低本金」：0.01 手起跳，從任何一個月月初開始都不會被強平的最低本金；"
+        "只對期望值為正、且 100 萬本金沒被強平的組合搜尋", "",
         md_table(res[cols]), "",
     ]
     (REPORT_DIR / "SESSION_REPORT.md").write_text("\n".join(parts), encoding="utf-8")
