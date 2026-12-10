@@ -37,3 +37,48 @@ def test_neighbors_returns_adjacent_values():
     got = {(r["參數"], r["值"]) for _, r in nb.iterrows()}
     assert got == {("ema_b", 40), ("ema_b", 100), ("band", 0.02)}
     assert set(nb.columns) >= {"參數", "值", "年化%", "最大回落%", "與選中差"}
+
+
+def _ref_walk_forward(curves, first_year, min_years, score):
+    """原本逐年呼叫 metrics 的參考實作（只回傳每年選中）。"""
+    from research_index.engine import metrics
+    years = sorted({d[:4] for d in next(iter(curves.values()))["date"]})
+    out = []
+    for y in years:
+        if int(y) < first_year:
+            continue
+        best, best_k = -np.inf, None
+        for k, c in curves.items():
+            past = c[c["date"].str[:4] < y]
+            if past["date"].str[:4].nunique() < min_years:
+                continue
+            m = metrics(past)
+            s = m["cagr"] if score == "cagr" else m["cagr"] / max(abs(m["max_dd"]), 1.0)
+            if np.isfinite(s) and s > best:
+                best, best_k = s, k
+        if best_k is not None:
+            out.append((y, best_k))
+    return out
+
+
+def test_walk_forward_fast_matches_metrics():
+    rng = np.random.default_rng(5)
+    d = pd.bdate_range("2000-01-03", "2011-12-30").strftime("%Y-%m-%d")
+    curves = {f"c{i}": pd.DataFrame({"date": d, "equity": np.cumprod(1 + rng.normal(0.0003, 0.01 + i * 0.001, len(d)))})
+              for i in range(30)}
+    for s in ("cagr", "calmar"):
+        t, ch = walk_forward(curves, 2003, 3, s)
+        assert list(zip(t["年"], t["選中"])) == _ref_walk_forward(curves, 2003, 3, s)
+        assert len(ch) == (d.str[:4] >= "2003").sum()
+
+
+def test_walk_forward_all_skipped_returns_empty():
+    a = _curve(lambda d: 0.01, years=range(2000, 2003))
+    t, ch = walk_forward({"A": a}, first_year=2000, min_years=5)
+    assert t.empty and ch.empty
+
+
+def test_walk_forward_carries_w3x():
+    a = _curve(lambda d: 0.01).assign(w_3x=0.5)
+    _, ch = walk_forward({"A": a}, first_year=2006, min_years=5)
+    assert "w_3x" in ch and (ch["w_3x"] == 0.5).all()

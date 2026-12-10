@@ -29,31 +29,48 @@ NAMES = {"SPX": "S&P 500", "NDX": "Nasdaq 100"}
 UNRELIABLE_GAP = 3.0
 
 
+def _cagr_dd(eq: np.ndarray) -> tuple[float, float]:
+    """同 research_index.engine.metrics：年化 ＝ (末/首)^(252/n) − 1（%）、最大回落（%）。"""
+    cagr = ((eq[-1] / eq[0]) ** (252 / len(eq)) - 1) * 100
+    return cagr, (eq / np.maximum.accumulate(eq) - 1).min() * 100
+
+
 def walk_forward(curves: dict, first_year: int, min_years: int = 5, score: str = "cagr"):
-    years = sorted({d[:4] for d in next(iter(curves.values()))["date"]})
+    """每年 Y 只用 Y 以前的資料挑分數最高者（score：cagr 或 cagr÷max(|回落|,1)），串接 Y 年樣本外報酬。"""
+    first = next(iter(curves.values()))
+    yr = first["date"].str[:4].to_numpy()
+    years = sorted(set(yr))
+    eqs = {k: c["equity"].to_numpy(float) for k, c in curves.items()}
+    yrs = {k: c["date"].str[:4].to_numpy() for k, c in curves.items()}
     rows, parts = [], []
     for y in years:
         if int(y) < first_year:
             continue
         best, best_k = -np.inf, None
-        for k, c in curves.items():
-            past = c[c["date"].str[:4] < y]
-            if past["date"].str[:4].nunique() < min_years:
+        for k, eq in eqs.items():
+            n = int(np.searchsorted(yrs[k], y))
+            if n == 0 or len(set(yrs[k][:n])) < min_years:
                 continue
-            m = metrics(past)
-            s = m["cagr"] if score == "cagr" else m["cagr"] / max(abs(m["max_dd"]), 1.0)
-            if np.isfinite(s) and s > best:
-                best, best_k = s, k
+            cagr, dd = _cagr_dd(eq[:n])
+            sc = cagr if score == "cagr" else cagr / max(abs(dd), 1.0)
+            if np.isfinite(sc) and sc > best:
+                best, best_k = sc, k
         if best_k is None:
             continue
         c = curves[best_k]
-        prev = c[c["date"].str[:4] < y]["equity"].iloc[-1]
-        cy = c[c["date"].str[:4] == y]
-        eq = cy["equity"].to_numpy()
-        parts.append(pd.DataFrame({"date": cy["date"].to_numpy(), "r": eq / np.r_[prev, eq[:-1]] - 1}))
-        rows.append({"年": y, "選中": best_k, "當年%": (eq[-1] / prev - 1) * 100})
+        n = int(np.searchsorted(yrs[best_k], y))
+        m = yrs[best_k] == y
+        eq = eqs[best_k][m]
+        part = pd.DataFrame({"date": c["date"].to_numpy()[m], "r": eq / np.r_[eqs[best_k][n - 1], eq[:-1]] - 1})
+        if "w_3x" in c:
+            part["w_3x"] = c["w_3x"].to_numpy()[m]
+        parts.append(part)
+        rows.append({"年": y, "選中": best_k, "當年%": (eq[-1] / eqs[best_k][n - 1] - 1) * 100})
+    if not parts:
+        return pd.DataFrame(columns=["年", "選中", "當年%"]), pd.DataFrame(columns=["date", "equity"])
     ch = pd.concat(parts, ignore_index=True)
-    return pd.DataFrame(rows), pd.DataFrame({"date": ch["date"], "equity": np.cumprod(1 + ch["r"].to_numpy())})
+    ch["equity"] = np.cumprod(1 + ch.pop("r").to_numpy())
+    return pd.DataFrame(rows), ch[["date", "equity"] + (["w_3x"] if "w_3x" in ch else [])]
 
 
 def _label(p: Params, keys) -> str:
