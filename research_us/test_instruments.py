@@ -60,3 +60,14 @@ def test_sim_error_and_calibrate_recover_spread():
     err = sim_error(d, {2: 1.0, 3: 1.0})
     assert set(err.columns) == {"標的", "年", "實際%", "模擬%", "差%"}
     assert max(rmse(err).values()) < 1e-6
+
+
+def test_no_withholding_on_rounding_noise():
+    # 沒有配息，只是收盤與還原價各自四捨五入到小數 2 位 → 不該扣任何預扣稅
+    rng = np.random.default_rng(1)
+    px = 100 * np.cumprod(1 + rng.normal(0, 0.01, 300))
+    close = np.round(px, 2)
+    adj = np.round(px * 0.5, 2)
+    r = daily_returns(_df(n=300, etf_close=close, etf_adj=adj))
+    r_tr = pd.Series(adj).pct_change().iloc[1:].to_numpy()
+    assert np.allclose(r["r_1x"].to_numpy(), r_tr)

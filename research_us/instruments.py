@@ -1,6 +1,6 @@
 """美股大盤研究：各標的日報酬（規格 §5）。
 
-r_1x   代表 ETF（SPY／QQQ）含息還原報酬，股息部分扣 30% 預扣稅
+r_1x   代表 ETF（SPY／QQQ）含息還原報酬，股息部分扣 30% 預扣稅（股息＝還原比率單日跳升 > 0.1% 的日子）
 r_2x   2 倍：上市後用實際還原報酬；上市前（含上市第一天）模擬：
 r_3x   L × 含息報酬（未扣預扣稅）− (L−1)(DTB3＋利差)/252 − 0.91%/252
 r_cash max(DTB3 − 0.5, 0)/252
@@ -13,6 +13,7 @@ WITHHOLD = 0.30
 FEE_LEV = 0.0091
 CASH_HAIRCUT = 0.5
 SPREAD0 = 0.5
+DIV_MIN = 0.001    # 0.1%：收盤與還原價各自四捨五入到小數 2 位的雜訊遠小於此
 SPREADS = (0.0, 0.25, 0.5, 0.75, 1.0, 1.5)
 
 
@@ -32,7 +33,8 @@ def _sim(df: pd.DataFrame, lev: int, spread) -> pd.Series:
 
 def daily_returns(df: pd.DataFrame, spread=SPREAD0) -> pd.DataFrame:
     r_tr = _actual(df["etf_adj"])
-    div = (r_tr - _actual(df["etf_close"])).clip(lower=0)
+    jump = _actual(df["etf_adj"] / df["etf_close"])          # 除息日還原比率跳升 ≈ 股息殖利率
+    div = jump.where(jump > DIV_MIN, 0.0)                     # 小於門檻視為四捨五入雜訊
     out = pd.DataFrame({"date": df["date"], "close": df["sig_close"].astype(float),
                         "r_1x": r_tr - WITHHOLD * div})
     for lev in (2, 3):
