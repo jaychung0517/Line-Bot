@@ -15,7 +15,7 @@ from research_us.fetch import load_raw
 from research_us.instruments import calibrate
 from research_us.series import build
 from research_us.signals import TW, Params
-from research_us.study2 import _fmt, _label, _since, neighbors, stages, walk_forward
+from research_us.study2 import GRID, _fmt, _label, _since, neighbors, stages, walk_forward
 
 GRID3 = {"ema_b": [40, 60, 100, 150, 200, 250, 300], "band": [0.0, 0.01, 0.02, 0.03, 0.04, 0.05],
          "dd": [10.0, 15.0, 20.0, 25.0, 30.0, 35.0], "bottom_lever": [2.0, 2.5, 3.0]}
@@ -30,6 +30,20 @@ def combos() -> dict:
         p = Params(use_i=False, **dict(zip(KEYS, vals)))
         out[_label(p, KEYS)] = p
     return out
+
+
+def combos_r2() -> dict:
+    """第二輪架構（B＋I＋底部，1 倍＋2 倍＋3 倍），全部 2,160 組一起挑，用來消除分階段的事後高估。"""
+    keys = list(GRID)
+    out = {}
+    for vals in itertools.product(*(GRID[k] for k in keys)):
+        p = Params(**dict(zip(keys, vals)))
+        out[_label(p, keys)] = p
+    return out
+
+
+def _light(c):
+    return c[["date", "equity", "w_3x"]]
 
 
 def _row(name, c):
@@ -54,18 +68,22 @@ def compute(raw):
         fy = int(START[k][:4]) + 5
         wf = {s: walk_forward(curves, fy, 5, s) for s, _ in SCORES}
         r2 = stages(rets, START[k])[-1][1]
+        r2j = {lab: _light(run(rets, p, 3, START[k])) for lab, p in combos_r2().items()}
+        r2j_wf = walk_forward(r2j, fy, 5, "calmar")
+        del r2j
         full = pd.DataFrame([{**{kk: getattr(params[lab], kk) for kk in KEYS}, "組合": lab,
                               **{c: describe(cv)[c] for c in ("年化%", "最大回落%", "最差年%", "年化÷回落", "3倍時間%")}}
                              for lab, cv in curves.items()])
         res[k] = {"curves": curves, "params": params, "wf": wf, "fy": fy, "full": full,
-                  "r2": walk_forward(r2, fy, 5, "calmar"), "tw": run(rets, TW, 2, START[k]),
+                  "r2": walk_forward(r2, fy, 5, "calmar"), "r2j": r2j_wf, "tw": run(rets, TW, 2, START[k]),
                   "hold": hold(rets, "1x", START[k]), "hold3": hold(rets, "3x", START[k])}
     return res
 
 
 def _rows(r, fy):
     rows = [("長抱 1 倍", _since(r["hold"], fy)), ("長抱 3 倍", _since(r["hold3"], fy)),
-            ("第一輪 台股參數", _since(r["tw"], fy)), ("第二輪 B＋I＋底部（年化÷回落挑）", r["r2"][1])]
+            ("第一輪 台股參數", _since(r["tw"], fy)), ("第二輪 B＋I＋底部（分三階段挑，有事後高估）", r["r2"][1]),
+            ("第二輪架構、2,160 組一起挑（消除事後高估）", r["r2j"][1])]
     rows += [(f"第三輪｜{txt}", r["wf"][s][1]) for s, txt in SCORES]
     return rows
 
@@ -78,7 +96,8 @@ def report(res, last) -> str:
          "| 參數 | 試的值 | 台股值 |", "|---|---|---|"]
     for k, v in GRID3.items():
         L.append(f"| {k} | {', '.join(f'{x:g}' for x in v)} | {getattr(TW, k):g} |")
-    L += ["", "逐年滾動：每年只用過去 ≥5 年資料挑，主要依據「年化 ÷ 回落」（分母最小 1）；「年化挑」列參考。", ""]
+    L += ["", "逐年滾動：每年只用過去 ≥5 年資料挑，主要依據「年化 ÷ 回落」（分母最小 1）；「年化挑」列參考。"
+          "另把第二輪的架構（B＋I＋底部，2,160 組）也改成每年一起挑，看第二輪分三階段的成績有多少是事後高估。", ""]
     for k in ("SPX", "NDX"):
         r = res[k]
         fy = str(r["fy"])
@@ -90,7 +109,8 @@ def report(res, last) -> str:
         for n, c in rows:
             a, d = _short(c, "2020")
             L.append(f"| {n} | {a:.2f} | {d:.2f} |")
-        L += ["", "### 每年選中的參數（年化÷回落挑）", "", _md(r["wf"]["calmar"][0], ".1f"), ""]
+        L += ["", "### 每年選中的參數（第三輪，年化÷回落挑）", "", _md(r["wf"]["calmar"][0], ".1f"), "",
+              "### 每年選中的參數（第二輪架構、一起挑）", "", _md(r["r2j"][0], ".1f"), ""]
         full = r["full"].sort_values("年化÷回落", ascending=False).reset_index(drop=True)
         best = full.iloc[0]
         nb = neighbors(r["full"], {kk: best[kk] for kk in KEYS}, KEYS)
@@ -111,7 +131,8 @@ def report(res, last) -> str:
         d = describe(h)
         a, dd = _short(h, "2020")
         L.append(f"| {n} | {d['年化%']:.2f} | {d['最大回落%']:.2f} | {a:.2f} | {dd:.2f} |")
-    for n, get in (("第二輪（年化÷回落挑）", lambda r: r["r2"][1]),
+    for n, get in (("第二輪（分三階段挑）", lambda r: r["r2"][1]),
+                   ("第二輪架構、一起挑", lambda r: r["r2j"][1]),
                    ("第三輪（年化÷回落挑）", lambda r: r["wf"]["calmar"][1]),
                    ("第三輪（年化挑）", lambda r: r["wf"]["cagr"][1])):
         h = _since(half_half(get(res["SPX"]), get(res["NDX"])), fy)

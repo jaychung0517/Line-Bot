@@ -42,6 +42,7 @@ def walk_forward(curves: dict, first_year: int, min_years: int = 5, score: str =
     years = sorted(set(yr))
     eqs = {k: c["equity"].to_numpy(float) for k, c in curves.items()}
     yrs = {k: c["date"].str[:4].to_numpy() for k, c in curves.items()}
+    uyrs = {k: np.unique(v) for k, v in yrs.items()}
     rows, parts = [], []
     for y in years:
         if int(y) < first_year:
@@ -49,7 +50,7 @@ def walk_forward(curves: dict, first_year: int, min_years: int = 5, score: str =
         best, best_k = -np.inf, None
         for k, eq in eqs.items():
             n = int(np.searchsorted(yrs[k], y))
-            if n == 0 or len(set(yrs[k][:n])) < min_years:
+            if n == 0 or int(np.searchsorted(uyrs[k], y)) < min_years:
                 continue
             cagr, dd = _cagr_dd(eq[:n])
             sc = cagr if score == "cagr" else cagr / max(abs(dd), 1.0)
