@@ -25,6 +25,8 @@ class Params:
     bottom_lever: float = 2.0
     use_i: bool = True
     use_bottom: bool = True
+    use_b: bool = True          # False：不看 B，永遠視為持有（修正期也抱著）
+    b_out_expo: float = 0.0     # B 出場時的曝險：0＝全現金（台股）、1＝繼續抱 1 倍
 
 
 TW = Params()
@@ -47,7 +49,7 @@ def exposure(close, p: Params, detail: bool = False):
             cur = False
         elif not cur and c[i] > ema_b[i] * (1 + p.band):
             cur = True
-        b[i] = cur
+        b[i] = cur or not p.use_b
     bull = c > ema_bull
     if p.use_i:
         want = np.where(np.isfinite(vol) & (vol > 0), p.target / np.where(vol > 0, vol, np.nan), 1.0)
@@ -57,7 +59,7 @@ def exposure(close, p: Params, detail: bool = False):
     e_i = np.empty(n)
     cur_e = 1.0
     for i in range(n):
-        goal = 0.0 if not b[i] else (want[i] if bull[i] else 1.0)
+        goal = p.b_out_expo if not b[i] else (want[i] if bull[i] else 1.0)
         regime = i > 0 and (b[i] != b[i - 1] or bull[i] != bull[i - 1])
         if regime or abs(goal - cur_e) >= p.thresh - 1e-12:
             cur_e = goal

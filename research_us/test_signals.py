@@ -76,3 +76,19 @@ def test_to_weights_1x3x():
         assert np.allclose(w.iloc[i], exp)
     with pytest.raises(ValueError):
         to_weights_1x3x(np.array([3.2]))
+
+
+def test_b_out_exposure_holds_1x_in_corrections():
+    d, c = _series()
+    cash = exposure(c, Params(use_i=False, bottom_lever=3.0))
+    one = exposure(c, Params(use_i=False, bottom_lever=3.0, b_out_expo=1.0))
+    assert (cash == 0).any() and (one >= 1).all()
+    assert np.array_equal(one[cash > 0], cash[cash > 0])
+
+
+def test_no_b_bottom_ignores_trend():
+    d, c = _series()
+    e, on = exposure(c, Params(use_i=False, use_b=False, bottom_lever=2.0), detail=True)
+    st = ix.compute(d, c)
+    assert np.array_equal(on, st["on"].to_numpy())          # 底部期間不再要求 B 持有
+    assert set(np.unique(e)) <= {1.0, 2.0} and (e == 2.0).any()
