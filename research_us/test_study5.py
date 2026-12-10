@@ -31,3 +31,9 @@ def test_apply_picks_first_year_without_history_starts_at_first_day():
     a = _c(d, [0, 0.10, 0.10])
     ch = apply_picks({"A": a}, pd.DataFrame({"年": ["2000", "2001"], "選中": ["A", "A"]}))
     assert ch["date"].tolist() == d and np.allclose(ch["equity"].to_numpy(), [1.0, 1.1, 1.21])
+
+
+def test_versions_with_min_dd():
+    v = versions(dds=[20.0, 25.0, 30.0, 35.0])
+    assert all(len(ps) == 7 * 6 * 4 * 4 for ps in v.values())
+    assert min(p.dd for ps in v.values() for p in ps.values()) == 20.0

@@ -24,11 +24,11 @@ OUT_LEVELS = [0.0, 0.25, 0.5, 0.75, 1.0]
 KEYS = ["ema_b", "band", "dd", "bottom_lever"]
 
 
-def versions() -> dict:
+def versions(dds=DDS) -> dict:
     out = {}
     for lv in OUT_LEVELS:
         out[lv] = {}
-        for e, b, dd, bl in itertools.product(GRID_B["ema_b"], GRID_B["band"], DDS, LEVERS):
+        for e, b, dd, bl in itertools.product(GRID_B["ema_b"], GRID_B["band"], dds, LEVERS):
             p = Params(use_i=False, ema_b=e, band=b, dd=dd, bottom_lever=bl, b_out_expo=lv)
             out[lv][_label(p, KEYS)] = p
     return out
@@ -51,10 +51,10 @@ def apply_picks(curves: dict, picks: pd.DataFrame) -> pd.DataFrame:
     return pd.DataFrame({"date": ch["date"], "equity": np.cumprod(1 + ch["r"].to_numpy())})
 
 
-def compute(raw):
+def compute(raw, dds=DDS):
     rets = {k: prepare(raw, k, calibrate(build(raw, k))) for k in ("SPX", "NDX")}
     res = {"hold": {k: hold(rets[k], "1x", START[k]) for k in rets}, "lv": {}}
-    for lv, ps in versions().items():
+    for lv, ps in versions(dds).items():
         spx = {lab: run(rets["SPX"], p, 3, START["SPX"], mix="1x3x")[["date", "equity"]] for lab, p in ps.items()}
         picks, spx_ch = walk_forward(spx, int(START["SPX"][:4]) + 5, 5, "calmar")
         del spx
