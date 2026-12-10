@@ -47,3 +47,11 @@ def test_describe_periods_and_trades():
     d = describe(c)
     assert {"年化%", "最大回落%", "最長套牢天數", "最差年%", "年化÷回落", "每年調整次數"} <= set(d)
     assert np.isnan(d["2000–02"]) and np.isfinite(d["2020–21"])
+
+
+def test_run_mix_1x3x():
+    from research_us.signals import Params
+    r = _rets(n=800)
+    c = run(r, Params(use_i=False, bottom_lever=3.0, dd=5.0), 3, "2019-06-03", mix="1x3x")
+    assert (c["w_2x"] == 0).all()
+    assert (c["w_3x"] > 0).any() and (c["w_1x"] > 0).any()

@@ -6,7 +6,7 @@ from research_index.engine import metrics
 from research_us.engine import COST, simulate
 from research_us.instruments import daily_returns
 from research_us.series import build
-from research_us.signals import ASSETS, Params, exposure, to_weights, trades
+from research_us.signals import ASSETS, Params, exposure, to_weights, to_weights_1x3x, trades
 
 START = {"SPX": "1994-01-03", "NDX": "2000-01-03"}
 PERIODS = [("2000–02", "2000", "2002"), ("2003–07", "2003", "2007"), ("2008–09", "2008", "2009"),
@@ -20,12 +20,13 @@ def prepare(raw: dict, key: str, spread) -> pd.DataFrame:
     return daily_returns(df, spread)
 
 
-def run(rets: pd.DataFrame, p: Params, max_lever: int, start: str) -> pd.DataFrame:
+def run(rets: pd.DataFrame, p: Params, max_lever: int, start: str, mix: str = "ladder") -> pd.DataFrame:
+    """mix："ladder"＝1 倍＋2 倍（＋3 倍），"1x3x"＝只用 1 倍＋3 倍（第三輪）。"""
     e, on = exposure(rets["close"].to_numpy(), p, detail=True)
     m = (rets["date"] >= start).to_numpy()
     sub = rets[m].reset_index(drop=True)
     e, on = e[m], on[m]
-    w = to_weights(e, max_lever)
+    w = to_weights(e, max_lever) if mix == "ladder" else to_weights_1x3x(e)
     init = {a: float(w[f"w_{a}"].iloc[0]) for a in ASSETS}
     c = simulate(sub, w, trades(e), ASSETS, initial=init)
     c["expo"], c["bottom_on"] = e, on

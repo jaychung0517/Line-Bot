@@ -93,6 +93,16 @@ def to_weights(e, max_lever: int) -> pd.DataFrame:
     return pd.DataFrame({"w_1x": w1, "w_2x": w2, "w_3x": w3, "w_cash": 1 - w1 - w2 - w3})
 
 
+def to_weights_1x3x(e) -> pd.DataFrame:
+    """曝險只用 1 倍＋3 倍湊：E ≤ 1 → 1 倍 ＝ E、其餘現金；E 介於 1～3 → 3 倍 ＝ (E−1)/2、1 倍 ＝ 1 − 3 倍。"""
+    e = np.asarray(e, float)
+    if (e > 3 + 1e-12).any():
+        raise ValueError(f"曝險 {e.max():.3f} 超過上限 3")
+    w3 = np.where(e > 1, (e - 1) / 2, 0.0)
+    w1 = np.where(e > 1, 1 - w3, e)
+    return pd.DataFrame({"w_1x": w1, "w_2x": 0.0, "w_3x": w3, "w_cash": 1 - w1 - w3})
+
+
 def trades(e) -> np.ndarray:
     e = np.asarray(e, float)
     return np.r_[False, np.abs(np.diff(e)) > 1e-12]

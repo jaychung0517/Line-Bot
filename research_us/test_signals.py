@@ -65,3 +65,14 @@ def test_params_change_behavior():
 
 def test_trades_flags_changes():
     assert trades(np.array([0, 0, 1, 1, 1.5])).tolist() == [False, False, True, False, True]
+
+
+def test_to_weights_1x3x():
+    from research_us.signals import to_weights_1x3x
+    w = to_weights_1x3x(np.array([1.0, 2.0, 2.5, 3.0, 0.0, 0.5]))
+    assert w.columns.tolist() == ["w_1x", "w_2x", "w_3x", "w_cash"]
+    for i, exp in enumerate([(1, 0, 0, 0), (0.5, 0, 0.5, 0), (0.25, 0, 0.75, 0), (0, 0, 1, 0), (0, 0, 0, 1),
+                             (0.5, 0, 0, 0.5)]):
+        assert np.allclose(w.iloc[i], exp)
+    with pytest.raises(ValueError):
+        to_weights_1x3x(np.array([3.2]))
