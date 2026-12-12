@@ -6,10 +6,11 @@
 from __future__ import annotations
 
 import io
+import math
 import re
-from datetime import date
+from datetime import date, timedelta
 
-from sim.rules import Trade
+from sim.rules import Trade, ret_pct
 
 HEADER = ["日期", "代碼", "名稱", "型態／理由", "備註", "買入價", "賣出日期", "賣出價", "報酬率"]
 OLD_HEADER = ["日期", "代碼", "型態／理由", "備註"]
@@ -23,10 +24,12 @@ FOLDER_MIME = "application/vnd.google-apps.folder"
 SHEET_MIME = "application/vnd.google-apps.spreadsheet"
 SCOPES = ["https://www.googleapis.com/auth/drive.file"]
 
-_YMD = re.compile(r"^(\d{4})[/-](\d{1,2})[/-](\d{1,2})(?:\s.*)?$")
+_YMD = re.compile(r"^(\d{4})\s*[/.\-年]\s*(\d{1,2})\s*[/.\-月]\s*(\d{1,2})\s*日?(?:\s.*)?$")
+_SERIAL = re.compile(r"^(\d{5})(?:\.\d+)?$")   # 試算表日期序號（以未格式化方式讀取時）
 _MDY = re.compile(r"^(\d{1,2})/(\d{1,2})/(\d{4})(?:\s.*)?$")
 _MD = re.compile(r"^(\d{1,2})/(\d{1,2})$")
 _CODE = re.compile(r"^\d{1,6}[A-Z]?$")
+_EPOCH = date(1899, 12, 30)
 
 
 # ── 欄位轉換 ──────────────────────────────────────────────
@@ -39,14 +42,19 @@ def _num(x: float) -> str:
     return f"{x:.10g}"
 
 
+def _text(x: str) -> str:
+    # 文字欄前加 '：USER_ENTERED 才不會把「1/2」變日期、「=…」變公式；試算表讀回時不含這個 '
+    return "'" + x if x else ""
+
+
 def trade_to_row(t: Trade) -> list[str]:
     sell_price = "" if not t.sell_date else (PENDING_SELL if t.sell_price is None else _num(t.sell_price))
     return [
         _slash(t.click),
         "'" + t.code,
-        t.name or "",
-        t.tag or "",
-        t.note or "",
+        _text(t.name or ""),
+        _text(t.tag or ""),
+        _text(t.note or ""),
         PENDING_BUY if t.buy_price is None else _num(t.buy_price),
         _slash(t.sell_date),
         sell_price,
@@ -57,6 +65,9 @@ def trade_to_row(t: Trade) -> list[str]:
 def _date(s: str, today: str) -> str | None:
     s = (s or "").strip()
     try:
+        if m := _SERIAL.match(s):
+            d = _EPOCH + timedelta(days=int(m[1]))
+            return d.isoformat() if 1990 <= d.year <= 2100 else None
         if m := _YMD.match(s):
             return date(int(m[1]), int(m[2]), int(m[3])).isoformat()
         if m := _MDY.match(s):
@@ -72,6 +83,7 @@ def _date(s: str, today: str) -> str | None:
 
 def _code(s: str) -> str | None:
     s = (s or "").strip().lstrip("'").upper()
+    s = s.split()[0] if s.split() else ""     # 「2330 台積電」→ 2330
     if not _CODE.match(s):
         return None
     digits = len(s) - (1 if s[-1].isalpha() else 0)
@@ -81,24 +93,34 @@ def _code(s: str) -> str | None:
 def _price(s: str) -> float | None:
     s = (s or "").strip().replace(",", "")
     try:
-        return float(s)
+        x = float(s)
     except ValueError:
         return None
+    return x if math.isfinite(x) and x > 0 else None
 
 
-def _pct(s: str) -> float | None:
-    return _price((s or "").strip().rstrip("%"))
+def _unquote(s: str) -> str:
+    s = s.strip()
+    return s[1:] if s.startswith("'") else s
 
 
 def row_to_trade(row: list, rownum: int, today: str) -> Trade | None:
-    """試算表一列 → Trade；日期或代碼認不出來回傳 None（該列不顯示、也不會被寫到）。"""
-    cells = [str(c) if c is not None else "" for c in row] + [""] * len(HEADER)
+    """試算表一列 → Trade；日期或代碼認不出來回傳 None（該列不顯示、也不會被寫到）。
+
+    報酬率不讀試算表那一格，一律由買賣價計算。價格／賣出日期欄有內容但認不出來（手動改過）→ locked。
+    """
+    cells = [str(c).strip() if c is not None else "" for c in row] + [""] * len(HEADER)
     click, code = _date(cells[0], today), _code(cells[1])
     if click is None or code is None:
         return None
-    return Trade(click=click, code=code, name=cells[2].strip(), tag=cells[3].strip(), note=cells[4].strip(),
-                 buy_price=_price(cells[5]), sell_date=_date(cells[6], today), sell_price=_price(cells[7]),
-                 ret=_pct(cells[8]), row=rownum)
+    buy, sell_date, sell = _price(cells[5]), _date(cells[6], today), _price(cells[7])
+    locked = ((cells[5] not in ("", PENDING_BUY) and buy is None)
+              or (cells[6] != "" and sell_date is None)
+              or (cells[7] not in ("", PENDING_SELL) and sell is None)
+              or (sell is not None and sell_date is None))
+    ret = ret_pct(buy, sell) if buy is not None and sell is not None else None
+    return Trade(click=click, code=code, name=_unquote(cells[2]), tag=_unquote(cells[3]), note=_unquote(cells[4]),
+                 buy_price=buy, sell_date=sell_date, sell_price=sell, ret=ret, row=rownum, locked=locked)
 
 
 # ── 存取 ────────────────────────────────────────────────
@@ -119,6 +141,12 @@ class MemoryStore:
         while len(self.rows) < rownum:
             self.rows.append([])
         self.rows[rownum - 1] = list(values)
+
+    def update_range(self, rownum: int, col: int, values) -> None:
+        """只改第 rownum 列、從第 col 欄（0 起算）開始的幾格。"""
+        r = self.rows[rownum - 1]
+        r.extend([""] * (col + len(values) - len(r)))
+        r[col:col + len(values)] = list(values)
 
     def delete_row(self, rownum: int) -> None:
         del self.rows[rownum - 1]
@@ -168,7 +196,9 @@ class GoogleSheetStore:
         self.api.batchUpdate(spreadsheetId=self.id, body={"requests": [request]}).execute()
 
     def read_rows(self) -> list[list[str]]:
-        got = self.api.values().get(spreadsheetId=self.id, range=self._range("A1:I")).execute()
+        got = self.api.values().get(spreadsheetId=self.id, range=self._range("A1:I"),
+                                    valueRenderOption="UNFORMATTED_VALUE",  # 不受儲存格顯示格式影響
+                                    dateTimeRenderOption="SERIAL_NUMBER").execute()
         return [[str(c) for c in r] for r in got.get("values", [])]
 
     def append_row(self, values) -> None:
@@ -176,7 +206,10 @@ class GoogleSheetStore:
                                  insertDataOption="INSERT_ROWS", body={"values": [list(values)]}).execute()
 
     def update_row(self, rownum: int, values) -> None:
-        a1 = f"A{rownum}:{_col(len(values))}{rownum}"
+        self.update_range(rownum, 0, values)
+
+    def update_range(self, rownum: int, col: int, values) -> None:
+        a1 = f"{_col(col + 1)}{rownum}:{_col(col + len(values))}{rownum}"
         self.api.values().update(spreadsheetId=self.id, range=self._range(a1), valueInputOption="USER_ENTERED",
                                  body={"values": [list(values)]}).execute()
 

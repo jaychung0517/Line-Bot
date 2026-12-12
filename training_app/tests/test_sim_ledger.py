@@ -5,8 +5,8 @@ import sys
 import unittest
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
-from sim.ledger import (LedgerError, buy, cancel, load_trades, refresh_prices, reset, sell, should_handle,
-                        trade_views)
+from sim.ledger import (LedgerError, ReadOnlyStore, buy, cancel, load_trades, refresh_prices, reset, sell,
+                        should_handle, trade_views)
 from sim.rules import TPE, Trade, status
 from sim.sheet import HEADER, MemoryStore, trade_to_row
 
@@ -125,6 +125,81 @@ class SellRefreshTests(unittest.TestCase):
         s = store_with(Trade("2026-12-10", "1795", "美時"))
         reset(s)
         self.assertEqual(s.read_rows(), [HEADER])
+
+
+class HandEditedSheetTests(unittest.TestCase):
+    def test_changed_header_blocks_reads_and_writes(self):
+        moved = HEADER[:5] + ["停損價"] + HEADER[5:8]
+        s = MemoryStore([moved, ["2026/12/09", "1795", "美時", "", "", "100", "119.5", "", ""]])
+        with self.assertRaisesRegex(LedgerError, "表頭"):
+            load_trades(s, "2026-12-11")
+        with self.assertRaisesRegex(LedgerError, "表頭"):
+            buy(s, "1519", "華城", [], "", tpe(12, 11, 20), BARS)
+        self.assertEqual(len(s.read_rows()), 2)
+        extra = MemoryStore([HEADER + ["心得"], ["2026/12/09", "1795", "美時"]])
+        self.assertEqual(len(load_trades(extra, "2026-12-11")), 1)
+
+    def test_locked_rows_are_never_written(self):
+        row = ["2026/12/09", "1795", "美時", "", "", "119.5", "2026.12.11?", "", ""]
+        s = MemoryStore([HEADER, list(row)])
+        with self.assertRaisesRegex(LedgerError, "手動"):
+            sell(s, ("2026-12-09", "1795"), "", tpe(12, 11, 21), HOL, BARS)
+        self.assertEqual(refresh_prices(s, tpe(12, 11, 21), HOL, lambda c: BARS), 0)
+        self.assertEqual(s.read_rows()[1], row)
+
+    def test_writes_only_changed_cells(self):
+        s = MemoryStore([HEADER, ["12/10/2026", "1795", "美時 ", "低檔爆量轉強", "手打", "待開盤", "", "", ""]])
+        self.assertEqual(refresh_prices(s, tpe(12, 11, 15, 40), HOL, lambda c: BARS), 1)
+        self.assertEqual(s.read_rows()[1][:6], ["12/10/2026", "1795", "美時 ", "低檔爆量轉強", "手打", "121"])
+        sell(s, ("2026-12-10", "1795"), "出", tpe(12, 11, 21), HOL, BARS)
+        self.assertEqual(s.read_rows()[1][:4], ["12/10/2026", "1795", "美時 ", "低檔爆量轉強"])
+
+    def test_refresh_rereads_after_slow_fetch(self):
+        s = store_with(Trade("2026-12-10", "2330", "台積電"), Trade("2026-12-10", "1795", "美時"),
+                       Trade("2026-11-03", "2371", "大同", buy_price=29.15, sell_date="2026-11-18", sell_price=25.25))
+
+        def slow(code):
+            if code == "2330":
+                del s.rows[1]   # 抓 K 線時使用者在試算表刪掉 2330 那列
+            return BARS
+        self.assertEqual(refresh_prices(s, tpe(12, 11, 15, 40), HOL, slow), 1)
+        got = {t.code: (t.buy_price, t.sell_price) for t in load_trades(s, "2026-12-11")}
+        self.assertEqual(got, {"1795": (121.0, None), "2371": (29.15, 25.25)})
+
+    def test_sell_never_before_buy_after_unscheduled_closure(self):
+        bars = {"d": ["2026-12-09", "2026-12-11"], "o": [100.0, 110.0], "h": [101.0, 112.0], "l": [99.0, 101.0],
+                "c": [100.5, 102.0], "v": [1, 1]}   # 12/10 颱風休市，假日表不知道
+        s = store_with(Trade("2026-12-09", "1795", "美時"))
+        sell(s, ("2026-12-09", "1795"), "", tpe(12, 10, 20), HOL, {k: v[:1] for k, v in bars.items()})
+        refresh_prices(s, tpe(12, 11, 15, 40), HOL, lambda c: bars)
+        t = load_trades(s, "2026-12-11")[0]
+        self.assertEqual((t.buy_price, t.sell_date, t.sell_price), (110.0, "2026-12-11", 102.0))
+
+    def test_buy_needs_recent_bars(self):
+        s = MemoryStore([HEADER])
+        with self.assertRaisesRegex(LedgerError, "查不到"):
+            buy(s, "9999", "某股", [], "", tpe(12, 11, 20), {"d": [], "o": [], "h": [], "l": [], "c": [], "v": []})
+        old = {k: v[:1] for k, v in BARS.items()}
+        old["d"] = ["2025-07-11"]
+        with self.assertRaisesRegex(LedgerError, "近期沒有交易"):
+            buy(s, "2888", "新光金", [], "", tpe(12, 11, 20), old)
+        self.assertEqual(len(s.read_rows()), 1)
+        buy(s, "1795", "美時", [], "", tpe(12, 11, 20), BARS)
+        self.assertEqual(len(s.read_rows()), 2)
+
+    def test_read_only_store_refuses_writes(self):
+        s = ReadOnlyStore(store_with(Trade("2026-12-11", "1519", "華城")), "試算表暫時打不開")
+        self.assertEqual(len(load_trades(s, "2026-12-11")), 1)
+        for act in (lambda: buy(s, "1795", "美時", [], "", tpe(12, 11, 20), BARS),
+                    lambda: cancel(s, ("2026-12-11", "1519"), tpe(12, 12, 10), HOL), lambda: reset(s)):
+            with self.assertRaisesRegex(LedgerError, "暫時打不開"):
+                act()
+        self.assertEqual(len(load_trades(s, "2026-12-11")), 1)
+
+    def test_views_survive_sell_price_without_date(self):
+        t = Trade("2026-12-09", "1795", "美時", buy_price=119.5, sell_price=129.5, ret=8.37, row=2, locked=True)
+        v = trade_views([t], {"1795": BARS}, tpe(12, 12, 10), HOL)[0]
+        self.assertEqual((v["days"], v["locked"]), (None, True))
 
 
 class ViewTests(unittest.TestCase):

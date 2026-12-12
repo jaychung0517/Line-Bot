@@ -8,7 +8,10 @@ st.set_page_config(page_title="Line-Bot 研究台", page_icon="📈", layout="wi
 st.markdown("""
 <style>
 .stApp .block-container {padding-top: 4.1rem !important;}
-.stApp [data-testid="stHeader"] {background: var(--background-color) !important;}
+/* 頁首預設透明，捲動時下面的內容會透出來：沿著頁首往上的每一層繼承 .stApp 的底色（淺色、深色主題都對）。 */
+.stApp [data-testid="stAppViewContainer"],
+.stApp [data-testid="stAppViewContainer"] > div:has(> [data-testid="stHeader"]),
+.stApp [data-testid="stHeader"] {background-color: inherit !important;}
 </style>
 """, unsafe_allow_html=True)
 st.navigation([

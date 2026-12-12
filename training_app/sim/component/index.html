@@ -86,6 +86,7 @@ aside{border-bottom:1px solid var(--line);background:var(--panel)}
 .bt.buy{background:var(--buy)}.bt.sell{background:var(--sell)}
 .bt:disabled{background:var(--line);color:var(--mute);cursor:default}
 .hint{font-size:13px;color:var(--mute);width:100%}
+.hint.warn{color:var(--warn);font-weight:600}
 .pend{color:var(--warn);font-weight:600}
 body.busy .act button,body.busy #reset,body.busy #day{pointer-events:none;opacity:.55}
 /* 模擬庫存卡片 */
@@ -427,10 +428,11 @@ $('#day').addEventListener('change', e => emit({type: 'day', day: e.target.value
 
 // ---------- 模擬庫存 ----------
 const avg = a => a.length ? a.reduce((x, y) => x + y, 0) / a.length : null;
+const LOCKED = '這一列在試算表被手動改過、格式認不出來，請先在試算表修正（修正前不能賣出或取消）。';
 const renderInv = () => { const L = openT(), R = L.map(t => t.ret).filter(x => x != null), a = avg(R);
   $('#invSum').innerHTML = `<span>持有<b class="num">${L.length} 檔</b></span><span>平均報酬<b class="num ${cls(a)}">${pct(a)}</b></span><span>報酬率<b>以最新收盤計</b></span>`;
   $('#invList').innerHTML = L.length ? L.map(t => `<button class="pos" data-i="${esc(t.id)}" aria-current="${cur.inv === t.id}"><span class="c">${esc(t.code)} ${esc(t.name)}</span>` +
-      (t.status === 'open' ? `<span class="r num ${cls(t.ret)}">${pct(t.ret)}</span><span class="s num">${esc(t.tag)}・${md(t.buy_date)} 買 ${f2(t.buy_price)} → ${f2(t.last)}${t.days ? `・第 ${t.days} 天` : ''}</span>`
+      (t.locked ? `<span class="r pend">需修正</span><span class="s">試算表這一列格式認不出來</span>` : t.status === 'open' ? `<span class="r num ${cls(t.ret)}">${pct(t.ret)}</span><span class="s num">${esc(t.tag)}・${md(t.buy_date)} 買 ${f2(t.buy_price)} → ${f2(t.last)}${t.days ? `・第 ${t.days} 天` : ''}</span>`
        : t.status === 'filled_wait' ? `<span class="r pend">已成交</span><span class="s">${esc(t.tag)}・${md(t.fill_date)}開盤成交，價格收盤後更新</span>`
        : `<span class="r pend">待開盤</span><span class="s">${esc(t.tag)}・${md(t.fill_date)}開盤成交</span>`) + `</button>`).join('')
     : `<p class="empty">目前沒有庫存。到「今日訊號」按買入，隔天開盤就會出現在這裡。</p>`;
@@ -438,10 +440,10 @@ const renderInv = () => { const L = openT(), R = L.map(t => t.ret).filter(x => x
 const renderInvDetail = () => { const t = byId(cur.inv);
   if (!t || !isOpen(t)) { $('#invHead').innerHTML = ''; $('#invAct').innerHTML = ''; $('#park').appendChild($('#cbox')); $('#invSlot .cmsg').textContent = ''; return; }
   $('#invHead').innerHTML = `<h2>${esc(t.code)} ${esc(t.name)}</h2>` +
-    (t.status === 'open' ? `<span class="px num ${cls(t.ret)}">${pct(t.ret)}</span><span class="num">${md(t.buy_date)} 買入 ${f2(t.buy_price)} → 最新 ${f2(t.last)}</span>`
+    (t.locked ? `<span class="pend">需修正：試算表這一列格式認不出來</span>` : t.status === 'open' ? `<span class="px num ${cls(t.ret)}">${pct(t.ret)}</span><span class="num">${md(t.buy_date)} 買入 ${f2(t.buy_price)} → 最新 ${f2(t.last)}</span>`
       : t.status === 'filled_wait' ? `<span class="pend">${md(t.fill_date)}開盤已成交，價格收盤後更新</span>` : `<span class="pend">待開盤</span>`) +
     `<span class="tags"><span class="tag">${esc(t.tag)}</span>${t.note ? `<span class="tag o">${esc(t.note)}</span>` : ''}</span>`;
-  $('#invAct').innerHTML = t.status === 'pending_open'
+  $('#invAct').innerHTML = t.locked ? `<span class="hint warn">${LOCKED}</span>` : t.status === 'pending_open'
     ? `<button class="nb" id="cancel">取消買入</button><span class="hint">還沒成交，可以取消；${md(t.fill_date)} 09:00 開盤後就不能取消。</span>`
     : `<input id="snote" placeholder="賣出備註（選填）" aria-label="賣出備註" maxlength="200"><button class="bt sell" id="sell">賣出</button>` +
       `<span class="hint">按賣出 → 以 ${md(A.sell_date)}收盤價成交（盤中按則等收盤後補上）。</span>`;
@@ -475,7 +477,8 @@ const renderDoneDetail = () => { const t = byId(cur.done);
   if (!t || isOpen(t)) { $('#doneHead').innerHTML = ''; $('#park').appendChild($('#cbox')); $('#doneSlot .cmsg').textContent = ''; return; }
   $('#doneHead').innerHTML = `<h2>${esc(t.code)} ${esc(t.name)}</h2>${t.status === 'pending_close' ? '<span class="pend">待收盤</span>' : `<span class="px num ${cls(t.ret)}">${pct(t.ret)}</span>`}` +
     `<span class="num">${md(t.buy_date || t.fill_date)} 買 ${f2(t.buy_price)} → ${md(t.sell_date)} 賣 ${t.sell_price == null ? '待收盤' : f2(t.sell_price)}</span>` +
-    (t.note ? `<span class="tags"><span class="tag o">${esc(t.note)}</span></span>` : '');
+    (t.note ? `<span class="tags"><span class="tag o">${esc(t.note)}</span></span>` : '') +
+    (t.locked ? `<span class="hint warn">${LOCKED}</span>` : '');
   chart($('#doneSlot'), t.code, [{buy: 1, time: t.buy_date, px: t.buy_price}, {time: t.sell_date, px: t.sell_price}]); };
 $('#doneTbl').addEventListener('click', e => { const r = e.target.closest('tr[data-i]'); if (!r) return; cur.done = r.dataset.i; const t = byId(cur.done); if (t) retry(t.code); renderDone(); renderDoneDetail(); });
 

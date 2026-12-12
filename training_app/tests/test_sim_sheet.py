@@ -1,4 +1,5 @@
 """模擬下單：試算表欄位轉換、記憶體版 store、表頭遷移、Google Sheets 呼叫格式（不連網）。"""
+from datetime import date
 from pathlib import Path
 import re
 import sys
@@ -57,6 +58,44 @@ class CodecTests(unittest.TestCase):
         self.assertIsNone(row_to_trade(["", "", ""], 2, TODAY))
         self.assertIsNone(row_to_trade(["abc", "2330"], 2, TODAY))
         self.assertIsNone(row_to_trade(["2026/12/11", "台積電"], 2, TODAY))
+
+
+class HandEditTests(unittest.TestCase):
+    def test_bad_prices_are_ignored(self):
+        for bad in ("0", "-5", "nan", "inf", "abc"):
+            t = row_to_trade(["2026/12/09", "1795", "美時", "", "", bad], 2, TODAY)
+            self.assertIsNone(t.buy_price, bad)
+
+    def test_more_date_and_code_formats(self):
+        self.assertEqual(row_to_trade(["2026.12.11", "2330 台積電"], 2, TODAY).key, ("2026-12-11", "2330"))
+        self.assertEqual(row_to_trade(["2026年12月11日", "2330"], 2, TODAY).click, "2026-12-11")
+        serial = str((date(2026, 12, 11) - date(1899, 12, 30)).days)
+        self.assertEqual(row_to_trade([serial, "2330", "", "", "", "100", serial + ".0", "110"], 2, TODAY).sell_date,
+                         "2026-12-11")
+
+    def test_text_cells_cannot_become_formulas_or_dates(self):
+        t = Trade("2026-12-11", "1519", "華城", "自選", "=SUM(A1)")
+        row = trade_to_row(Trade("2026-12-11", "1519", "華城", "自選", "1/2"))
+        self.assertEqual(row[2:5], ["'華城", "'自選", "'1/2"])
+        self.assertEqual(row_to_trade(trade_to_row(t), 2, TODAY).note, "=SUM(A1)")
+
+    def test_return_recomputed_from_prices(self):
+        row = ["2026/12/09", "1795", "", "", "", "100", "2026/12/11", "110", "0.1"]
+        self.assertEqual(row_to_trade(row, 2, TODAY).ret, 10.0)
+        self.assertIsNone(row_to_trade(row[:6] + ["", "", "+5%"], 2, TODAY).ret)
+
+    def test_unreadable_cells_lock_the_row(self):
+        ok = row_to_trade(["2026/12/09", "1795", "", "", "", "待開盤", "", "", ""], 2, TODAY)
+        self.assertFalse(ok.locked)
+        for cells in (["119.5", "12月", "", ""], ["約120", "", "", ""], ["119.5", "", "129.5", ""],
+                      ["119.5", "2026/12/11", "收盤", ""]):
+            t = row_to_trade(["2026/12/09", "1795", "", "", ""] + cells, 2, TODAY)
+            self.assertTrue(t.locked, cells)
+
+    def test_update_range_touches_only_given_cells(self):
+        s = MemoryStore([HEADER, ["12/9/2026", "1795", "美時", "x", "n", "待開盤", "", "", ""]])
+        s.update_range(2, 5, ["121", "", "", ""])
+        self.assertEqual(s.read_rows()[1], ["12/9/2026", "1795", "美時", "x", "n", "121", "", "", ""])
 
 
 class HeaderTests(unittest.TestCase):
@@ -137,6 +176,18 @@ class GoogleStoreTests(unittest.TestCase):
     def test_read_rows_stringifies(self):
         fs = FakeSheets([list(HEADER), ["2026/12/11", 1519]])
         self.assertEqual(GoogleSheetStore(fs, "SID").read_rows()[1], ["2026/12/11", "1519"])
+
+    def test_read_rows_ignores_display_format(self):
+        fs = FakeSheets()
+        GoogleSheetStore(fs, "SID").read_rows()
+        kw = [kw for name, kw in fs.log if name == "values.get"][0]
+        self.assertEqual((kw["valueRenderOption"], kw["dateTimeRenderOption"]), ("UNFORMATTED_VALUE", "SERIAL_NUMBER"))
+
+    def test_update_range_a1(self):
+        fs = FakeSheets()
+        GoogleSheetStore(fs, "SID").update_range(5, 4, ["a", "b", "c", "d", "e"])
+        name, kw = fs.log[-1]
+        self.assertEqual((name, kw["range"], kw["valueInputOption"]), ("update", "'我的觀察清單'!E5:I5", "USER_ENTERED"))
 
 
 class FakeFiles:

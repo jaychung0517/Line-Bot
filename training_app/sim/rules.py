@@ -29,6 +29,7 @@ class Trade:
     sell_price: float | None = None
     ret: float | None = None
     row: int | None = None
+    locked: bool = False   # 價格／日期欄被手動改成認不出來的內容：只顯示，不寫入
 
     @property
     def key(self) -> tuple[str, str]:

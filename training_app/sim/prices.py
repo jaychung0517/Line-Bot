@@ -11,7 +11,8 @@ import json
 import re
 import urllib.parse
 import urllib.request
-from datetime import date, timedelta
+from datetime import date, datetime, time, timedelta
+from zoneinfo import ZoneInfo
 
 FINMIND_URL = "https://api.finmindtrade.com/api/v4/data"
 TWSE_HOLIDAY_URL = "https://www.twse.com.tw/rwd/zh/holidaySchedule/holidaySchedule"
@@ -19,6 +20,8 @@ TWSE_DAY_ALL_URL = "https://openapi.twse.com.tw/v1/exchangeReport/STOCK_DAY_ALL"
 TPEX_CLOSE_URL = "https://www.tpex.org.tw/openapi/v1/tpex_mainboard_daily_close_quotes"
 TIMEOUT = 20
 CODE = re.compile(r"\d{4,6}[A-Z]?")
+TPE = ZoneInfo("Asia/Taipei")
+CLOSE_SETTLED = time(14, 30)   # 這之前「今天」那根 K 棒可能是盤中的，不能當收盤價
 
 
 def _get_json(url: str, headers: dict | None = None):
@@ -79,18 +82,29 @@ def _yf_bars(code: str, start: str, end: str) -> dict | None:
     return None
 
 
-def fetch_bars(code: str, end: str, years: int = 5, token: str = "") -> dict:
-    """日 K（d/o/h/l/c/v 各一個 list，日期由舊到新，量單位：張）；都抓不到回傳空 list。"""
+def _drop_intraday(bars: dict, now: datetime | None) -> dict:
+    now = (now or datetime.now(TPE)).astimezone(TPE)
+    if bars["d"] and bars["d"][-1] == now.date().isoformat() and now.time() < CLOSE_SETTLED:
+        for k in "dohlcv":
+            bars[k] = bars[k][:-1]
+    return bars
+
+
+def fetch_bars(code: str, end: str, years: int = 5, token: str = "", now: datetime | None = None) -> dict:
+    """日 K（d/o/h/l/c/v 各一個 list，日期由舊到新，量單位：張）；都抓不到回傳空 list。
+
+    14:30 前不收「今天」那根（備援來源盤中會給未收盤的 K 棒，存成賣出價就錯了）。
+    """
     if not CODE.fullmatch(code or ""):
         return _empty()
     start = (date.fromisoformat(end) - timedelta(days=years * 365 + 120)).isoformat()
     try:
         bars = _finmind_bars(code, start, end, token)
         if bars["d"]:
-            return bars
+            return _drop_intraday(bars, now)
     except Exception:  # noqa: BLE001 — 限流、斷線、格式錯都改走備援
         pass
-    return _yf_bars(code, start, end) or _empty()
+    return _drop_intraday(_yf_bars(code, start, end) or _empty(), now)
 
 
 def fetch_names(token: str = "") -> dict[str, str]:
@@ -111,19 +125,25 @@ def _is_closed(name: str, desc: str) -> bool:
     return ("放假" in text or "補假" in text) and not any(w in text for w in ("開始交易", "最後交易", "補行上班"))
 
 
-def fetch_holidays(year: int) -> set[str]:
+def holiday_table(year: int) -> set[str] | None:
+    """證交所該年休市日；抓不到回傳 None，該年表還沒公布回傳空集合（兩者要分開快取）。"""
     try:
         obj = _get_json(f"{TWSE_HOLIDAY_URL}?response=json&date={year}0101")
     except Exception:  # noqa: BLE001
-        return set()
-    if str(obj.get("stat", "")).lower() not in ("ok", "success"):
-        return set()
+        return None
+    if not isinstance(obj, dict) or str(obj.get("stat", "")).lower() not in ("ok", "success"):
+        return None
     out = set()
     for row in obj.get("data") or []:
         if isinstance(row, (list, tuple)) and len(row) >= 3 and str(row[0]).startswith(str(year)):
             if _is_closed(str(row[1]), str(row[2])):
                 out.add(str(row[0])[:10])
     return out
+
+
+def fetch_holidays(year: int) -> set[str]:
+    """同 holiday_table，抓不到時回傳空集合（只跳過週末）。"""
+    return holiday_table(year) or set()
 
 
 def _pct(close: str, change: str) -> float | None:

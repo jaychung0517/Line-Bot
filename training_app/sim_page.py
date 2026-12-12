@@ -12,6 +12,7 @@ from pathlib import Path
 import streamlit as st
 
 from sim import ledger, prices, signals
+from sim.gate import FailGate, Memo
 from sim.rules import TPE, next_trading_day, sell_target_date
 from sim.sheet import HEADER, GoogleSheetStore, MemoryStore, drive_and_sheets, open_store
 from sim.ui import sim_desk
@@ -34,7 +35,17 @@ def _md(day: str) -> str:
     return f"{d.month}/{d.day}（{WK[d.weekday()]}）"
 
 
-# ── 快取的外部資料（失敗不快取：拋例外的結果 Streamlit 不會存）──────────────
+# ── 快取的外部資料 ─────────────────────────────────────────
+# 成功的結果用 st.cache_data 快取；抓失敗拋 LookupError（Streamlit 不快取例外），
+# 再由 FailGate 在 5 分鐘內不重抓，來源掛掉時頁面不會每點一下就等一次逾時。
+
+EMPTY_BARS = {"d": [], "o": [], "h": [], "l": [], "c": [], "v": []}
+
+
+@st.cache_resource(show_spinner=False)
+def _gate() -> FailGate:
+    return FailGate(ttl=300)
+
 
 @st.cache_data(ttl=3600, show_spinner=False)
 def _bars_cached(code: str, day: str) -> dict:
@@ -45,10 +56,7 @@ def _bars_cached(code: str, day: str) -> dict:
 
 
 def get_bars(code: str, day: str) -> dict:
-    try:
-        return _bars_cached(code, day)
-    except LookupError:
-        return {"d": [], "o": [], "h": [], "l": [], "c": [], "v": []}
+    return _gate().call(("bars", code, day), lambda: _bars_cached(code, day), EMPTY_BARS)
 
 
 @st.cache_data(ttl=6 * 3600, show_spinner=False)
@@ -60,25 +68,19 @@ def _names_cached() -> dict:
 
 
 def get_names() -> dict:
-    try:
-        return _names_cached()
-    except LookupError:
-        return {}
+    return _gate().call("names", _names_cached, {})
 
 
 @st.cache_data(ttl=6 * 3600, show_spinner=False)
 def _holidays_cached(year: int) -> frozenset:
-    got = prices.fetch_holidays(year)
-    if not got:
+    got = prices.holiday_table(year)
+    if got is None:
         raise LookupError(year)
-    return frozenset(got)
+    return frozenset(got)   # 還沒公布的年份是空集合，也照樣快取
 
 
 def get_holidays(year: int) -> set:
-    try:
-        return set(_holidays_cached(year))
-    except LookupError:
-        return set()  # 抓不到假日表：只跳過週末
+    return set(_gate().call(("holidays", year), lambda: _holidays_cached(year), frozenset()))
 
 
 @st.cache_data(ttl=3600, show_spinner=False)
@@ -90,10 +92,7 @@ def _changes_cached() -> dict:
 
 
 def get_changes() -> dict:
-    try:
-        return _changes_cached()
-    except LookupError:
-        return {}
+    return _gate().call("changes", _changes_cached, {})
 
 
 # ── 試算表 ──────────────────────────────────────────────
@@ -130,7 +129,8 @@ def open_sheet() -> tuple[object, str, str, str | None]:
         return demo, "", "demo", None
     mode = str(secret("SIM_SHEET_MODE", "test")).strip().lower() or "test"
     if mode not in ("test", "live"):
-        return demo, "", "demo", f"SIM_SHEET_MODE 只能是 test 或 live（目前是 {mode}），暫時改用示範模式，不會寫入"
+        msg = f"SIM_SHEET_MODE 只能是 test 或 live（目前是 {mode}），請修正 Streamlit 密鑰；這段期間不會寫入任何地方"
+        return ledger.ReadOnlyStore(MemoryStore([HEADER]), msg), "", "test", msg
     try:
         sid, link = _sheet_target(folder, mode)
         if st.session_state.get("sim_store_key") != (sid, mode):
@@ -138,8 +138,9 @@ def open_sheet() -> tuple[object, str, str, str | None]:
             st.session_state["sim_store"] = GoogleSheetStore(sheets, sid)
             st.session_state["sim_store_key"] = (sid, mode)
         return st.session_state["sim_store"], link, mode, None
-    except Exception as e:  # noqa: BLE001
-        return demo, "", "demo", f"無法開啟試算表：{friendly(e)}；暫時改用示範模式，不會寫入"
+    except Exception as e:  # noqa: BLE001 — 設定了試算表卻打不開：唯讀空表，動作一律拒絕，不落到示範資料
+        msg = f"無法開啟試算表：{friendly(e)}；這段期間按買賣不會執行，請稍後重新整理"
+        return ledger.ReadOnlyStore(MemoryStore([HEADER]), msg), "", mode, msg
 
 
 # ── 動作 ────────────────────────────────────────────────
@@ -162,9 +163,8 @@ def handle(ev: dict, store, mode: str, now: datetime, holidays: set, groups: lis
     if kind == "buy":
         code = str(ev.get("code", "")).strip().upper()
         name = next((n for g in groups for c, n in g["items"] if c == code), "") or get_names().get(code, "")
-        if name and not get_bars(code, today)["d"]:
-            raise ledger.LedgerError(f"查不到 {code} 的股價資料，不能買入")
-        t = ledger.buy(store, code, name, signals.tags_for(groups, code), str(ev.get("note", "")), now)
+        t = ledger.buy(store, code, name, signals.tags_for(groups, code), str(ev.get("note", "")), now,
+                       get_bars(code, today) if name else None)
         return f"已買入 {code} {name}：{_md(next_trading_day(t.click, holidays))}開盤價成交，{wrote}", None
     if kind in ("cancel", "sell"):
         click, _, code = str(ev.get("id", "")).partition("|")
@@ -203,8 +203,10 @@ notice = None
 dates = signals.available_dates(REPO)
 day = st.session_state.get("sim_day")
 ev = st.session_state.get("sim_desk")
+wrote = False
 if ledger.should_handle(ev, st.session_state.get("sim_seq", 0)):
     st.session_state["sim_seq"] = ev["seq"]
+    wrote = ev.get("type") in ("buy", "sell", "cancel", "reset")
     if ev.get("type") == "day":
         day = str(ev.get("day", ""))
     day = day if day in dates else (dates[0] if dates else today)
@@ -223,17 +225,29 @@ changes = get_changes()
 for g in groups:
     g["items"] = [[c, n, round(changes[c], 2) if c in changes else None] for c, n in g["items"]]
 
-trades = []
-try:
-    trades = ledger.load_trades(store, today)
-    if any(t.buy_price is None or (t.sell_date and t.sell_price is None) for t in trades):
-        if ledger.refresh_prices(store, now, holidays, lambda c: get_bars(c, today)):
-            trades = ledger.load_trades(store, today)
-except Exception as e:  # noqa: BLE001
-    error = error or friendly(e)
+# 試算表讀取結果記 20 秒（點個股看 K 線不必每次讀）；有寫入動作就重讀。只有真的重讀時才順便補價格。
+memo = st.session_state.setdefault("sim_memo", Memo(ttl=20))
+if wrote:
+    memo.invalidate()
+fresh = []
 
-bars_by_code = {t.code: get_bars(t.code, today) for t in trades if t.sell_date is None}
-views = ledger.trade_views(trades, {c: b for c, b in bars_by_code.items() if b["d"]}, now, holidays)
+
+def read_trades():
+    fresh.append(1)
+    return ledger.load_trades(store, today)
+
+
+trades, views = [], []
+try:
+    trades = memo.get((mode, sheet_url, today), read_trades)
+    if fresh and any(ledger.needs_price(t, now, holidays) for t in trades):
+        if ledger.refresh_prices(store, now, holidays, lambda c: get_bars(c, today)):
+            trades = memo.get((mode, sheet_url, today), read_trades, force=True)
+    bars_by_code = {t.code: get_bars(t.code, today) for t in trades if t.sell_date is None}
+    views = ledger.trade_views(trades, {c: b for c, b in bars_by_code.items() if b["d"]}, now, holidays)
+except Exception as e:  # noqa: BLE001 — 讀不到或資料怪：顯示錯誤，頁面照常
+    memo.invalidate()
+    error = error or (str(e) if isinstance(e, ledger.LedgerError) else friendly(e))
 
 focus_code = st.session_state.get("sim_focus") or next((g["items"][0][0] for g in groups if g["items"]), None)
 focus = None

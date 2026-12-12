@@ -46,6 +46,18 @@ class BarsTests(unittest.TestCase):
             for code in ("", " ", "abc", "12", "2330.TW"):
                 self.assertEqual(P.fetch_bars(code, "2026-12-11")["d"], [])
 
+    def test_intraday_fallback_bar_is_not_a_close(self):
+        from datetime import datetime
+        from sim.rules import TPE
+        alt = {"d": ["2026-12-10", "2026-12-11"], "o": [1.0, 2.0], "h": [1.0, 2.0], "l": [1.0, 2.0], "c": [1.0, 2.0],
+               "v": [1, 1]}
+        with mock.patch.object(P, "_get_json", lambda url, headers=None: {"data": []}), \
+                mock.patch.object(P, "_yf_bars", lambda *a: {k: list(v) for k, v in alt.items()}):
+            during = P.fetch_bars("6669", "2026-12-11", now=datetime(2026, 12, 11, 10, 0, tzinfo=TPE))
+            after = P.fetch_bars("6669", "2026-12-11", now=datetime(2026, 12, 11, 15, 0, tzinfo=TPE))
+        self.assertEqual((during["d"], during["c"]), (["2026-12-10"], [1.0]))
+        self.assertEqual(after["d"], ["2026-12-10", "2026-12-11"])
+
     def test_empty_finmind_falls_back_to_yfinance(self):
         alt = {"d": ["2026-12-11"], "o": [1.0], "h": [1.0], "l": [1.0], "c": [1.0], "v": [1]}
         with mock.patch.object(P, "_get_json", lambda url, headers=None: {"msg": "success", "data": []}), \
@@ -77,6 +89,14 @@ class MarketTests(unittest.TestCase):
             got = P.fetch_holidays(2027)
         self.assertEqual(got, {"2027-01-01", "2027-02-02", "2027-03-01"})
         self.assertIn("date=20270101", seen[0])
+
+    def test_holiday_table_tells_empty_from_failure(self):
+        with mock.patch.object(P, "_get_json", lambda url, headers=None: {"stat": "ok", "data": []}):
+            self.assertEqual(P.holiday_table(2028), set())
+        def boom(url, headers=None):
+            raise OSError("down")
+        with mock.patch.object(P, "_get_json", boom):
+            self.assertIsNone(P.holiday_table(2028))
 
     def test_holidays_failure_is_empty(self):
         def boom(url, headers=None):
