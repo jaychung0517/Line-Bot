@@ -97,6 +97,10 @@ V2 探索基準（基準 A：所有通過驗收的流動性爆量紅 K，不加�
 
 GitHub Actions 內建排程（`schedule:` cron）曾延遲數小時，甚至整天沒有觸發。**所有需要準時執行的 workflow 一律改由 cron-job.org 呼叫 `workflow_dispatch` 觸發**，workflow 內不再使用 `schedule:`。設定方式見 [`docs/ops/cron_job_org.md`](docs/ops/cron_job_org.md)。
 
+### 模擬下單頁（2026-12-12 起）
+
+型態訓練的私人 Streamlit App 多了第二頁「模擬下單」（上方選單切換，入口仍是 `training_app/app.py`）：看每天 13:35 推送個股（`snapshots/`、`laoyu_signals/`）的 K 線，按買入（下一交易日開盤價）／賣出（按下當天收盤價），價格與報酬率寫進雲端硬碟 `V2_影子掃描` 的試算表。測試期寫「模擬下單_測試」（可重置），上線時把 Streamlit 密鑰 `SIM_SHEET_MODE` 改成 `live` 就寫「我的觀察清單」。影子掃描每天另加一步 `sim.fill_job` 補收盤後才知道的價格（失敗不影響掃描）。設定步驟見 [`training_app/SIM_TRADING_SETUP_ZH.md`](training_app/SIM_TRADING_SETUP_ZH.md)，規則與設計見 [`docs/superpowers/specs/2026-12-12-sim-trading-design.md`](docs/superpowers/specs/2026-12-12-sim-trading-design.md)。
+
 ### 族群熱度與績效（2026-12-07）
 
 使用者問：訊號股票所屬產業當時若是「熱門」（資金集中度 ≥ 1.5 倍平常且產業漲幅勝過大盤），績效會不會比較好？用 2017–2026 研究資料檢驗（`research_v2/mainline/study_heat.py`，報告 `research_v2/reports/heat_20261207.md`）：**沒有變好，反而略差**（全部爆量事件熱門組 20 日 −0.83%，普通組 +0.03%；R1C1、R2A、R2B 熱門組也都低於普通組）。建議先不把熱門標記加入週報與通知（待使用者決定）。限制：官方產業分類，非概念族群。
