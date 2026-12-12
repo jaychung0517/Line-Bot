@@ -1,0 +1,530 @@
+<!DOCTYPE html>
+<html lang="zh-Hant">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>模擬下單</title>
+<!-- 改寫自已核可的示意圖；規格：docs/superpowers/specs/2026-12-12-sim-trading-design.md -->
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet">
+<style>
+:root{color-scheme:light dark;
+--bg:light-dark(#ffffff,#111418);--panel:light-dark(#f3f5f8,#181c22);--line:light-dark(#dde2e8,#2a3039);
+--ink:light-dark(#151a20,#e9ecef);--mute:light-dark(#566170,#9ba5b0);--acc:light-dark(#1f5fcc,#6aa5ff);
+--accbg:light-dark(#e6eefc,#1d2a40);--up:light-dark(#cf222e,#ff5d63);--dn:light-dark(#08824a,#34c77b);
+--buy:#cc1f2b;--sell:#087a45;--warn:light-dark(#8a5a00,#f0b54a);--warnbg:light-dark(#fff3d6,#3a2c0c);
+--errbg:light-dark(#fde7e9,#3d1519);--err:light-dark(#a40e26,#ff8a93)}
+:root[data-theme=light]{color-scheme:light}:root[data-theme=dark]{color-scheme:dark}
+*{box-sizing:border-box;min-width:0}
+[hidden]{display:none!important}
+body{margin:0;background:var(--bg);color:var(--ink);font:15px/1.5 Inter,"PingFang TC","Noto Sans TC","Microsoft JhengHei",system-ui,sans-serif;overflow:hidden}
+button,input,select{font:inherit;color:inherit}
+button{cursor:pointer}
+a{color:var(--acc)}
+:focus-visible{outline:2px solid var(--acc);outline-offset:2px}
+.num{font-variant-numeric:tabular-nums}
+.up{color:var(--up)}.dn{color:var(--dn)}
+.frame{container-type:inline-size;background:var(--bg)}
+.app{display:flex;flex-direction:column}
+@media (min-width:1000px){html,body,.frame{height:100%}.frame{overflow:hidden}}
+/* App 本體 */
+.top{display:flex;align-items:center;gap:8px 10px;padding:6px 16px;min-height:52px;border-bottom:1px solid var(--line);flex-wrap:wrap;font-size:13px}
+.mode{display:flex;align-items:center;gap:8px;flex-wrap:wrap;color:var(--mute)}
+.badge{background:var(--warnbg);color:var(--warn);border-radius:6px;padding:3px 8px;font-weight:600}
+.tools{margin-left:auto;display:flex;gap:8px;align-items:center}
+.ghost{border:1px solid var(--line);background:var(--bg);border-radius:8px;padding:0 12px;min-height:36px;font-size:13px;display:inline-flex;align-items:center;text-decoration:none;color:var(--ink)}
+.err{background:var(--errbg);color:var(--err);padding:8px 16px;font-size:14px;font-weight:600;border-bottom:1px solid var(--line)}
+.tabs{display:flex;gap:2px;padding:0 12px;border-bottom:1px solid var(--line)}
+.tabs button{border:0;background:none;padding:0 14px;min-height:46px;font-weight:600;color:var(--mute);border-bottom:2px solid transparent}
+.tabs button[aria-selected=true]{color:var(--ink);border-bottom-color:var(--acc)}
+.tabs small{font-weight:500;color:var(--mute);margin-left:4px}
+.view{display:none;flex:1;min-height:0}
+.view.on{display:flex}
+.split{flex:1;display:flex;flex-direction:column;min-height:0}
+aside{border-bottom:1px solid var(--line);background:var(--panel)}
+.ctl{display:flex;gap:8px;padding:10px 12px;flex-wrap:wrap}
+.ctl select,.ctl input{height:40px;border:1px solid var(--line);border-radius:8px;background:var(--bg);padding:0 10px;font-size:16px}
+.ctl input{flex:1;width:120px}
+.ctl .go{min-height:40px}
+.daynote{padding:0 12px 8px;font-size:13px;color:var(--mute)}
+.pills{display:flex;gap:6px;overflow-x:auto;padding:0 12px 8px;scrollbar-width:none}
+.pills button{flex:none;border:1px solid var(--line);background:var(--bg);border-radius:999px;padding:0 12px;min-height:36px;font-size:13px;white-space:nowrap}
+.pills button[aria-pressed=true]{border-color:var(--acc);color:var(--acc);background:var(--accbg);font-weight:600}
+.list{display:flex;gap:6px;overflow-x:auto;padding:0 12px 10px}
+.grp{display:contents}
+.grp h3{display:none}
+.it{flex:none;display:flex;flex-direction:column;align-items:flex-start;gap:0;border:1px solid var(--line);background:var(--bg);border-radius:10px;padding:6px 12px;min-height:44px;text-align:left;width:112px}
+.it .c{font-weight:600}
+.it .s{font-size:13px;color:var(--mute);display:flex;gap:6px;width:100%;justify-content:space-between}
+.it[aria-current=true]{border-color:var(--acc);box-shadow:inset 0 0 0 1px var(--acc);background:var(--accbg)}
+.it .held{font-size:12px;color:var(--warn)}
+.detail{flex:1;display:flex;flex-direction:column;min-height:0;padding:10px 12px 12px;gap:8px}
+.dh{display:flex;flex-wrap:wrap;align-items:baseline;gap:4px 12px}
+.dh h2{margin:0;font-size:22px;line-height:1.2}
+.dh .px{font-size:20px;font-weight:600}
+.tags{display:flex;flex-wrap:wrap;gap:6px}
+.tag{font-size:12px;border-radius:6px;padding:2px 8px;background:var(--accbg);color:var(--acc);font-weight:600}
+.tag.o{background:var(--panel);color:var(--mute);font-weight:500}
+.slot{flex:1;display:flex;flex-direction:column;min-height:0}
+.cmsg{padding:40px 12px;color:var(--mute);text-align:center;border:1px dashed var(--line);border-radius:10px}
+.cmsg:empty{display:none}
+.cbox{display:flex;flex-direction:column;flex:1;min-height:0;gap:4px}
+.rng{display:flex;gap:4px;flex-wrap:wrap;align-items:center}
+.rng button{border:1px solid var(--line);background:var(--bg);border-radius:7px;padding:0 10px;min-height:34px;font-size:13px}
+.rng button[aria-pressed=true]{border-color:var(--acc);color:var(--acc);font-weight:600}
+.lg{font-size:12.5px;color:var(--mute);display:flex;flex-wrap:wrap;gap:2px 12px;min-height:20px}
+.lg b{font-weight:600;color:var(--ink)}
+.panes{display:grid;grid-template-rows:3fr 1fr 1.3fr;height:640px;border:1px solid var(--line);border-radius:10px;overflow:hidden}
+.panes>div{min-height:0;position:relative}
+.panes>div+div{border-top:1px solid var(--line)}
+.pl{position:absolute;left:8px;top:4px;z-index:3;font-size:12px;color:var(--mute);pointer-events:none;display:flex;gap:10px}
+.act{display:flex;flex-wrap:wrap;gap:8px;align-items:center}
+.act input{flex:1;width:140px;height:44px;border:1px solid var(--line);border-radius:10px;padding:0 12px;font-size:16px;background:var(--bg)}
+.nb{border:1px solid var(--line);background:var(--bg);border-radius:10px;min-height:44px;padding:0 14px}
+.bt{border:0;border-radius:10px;min-height:44px;padding:0 26px;font-weight:700;font-size:16px;color:#fff}
+.bt.buy{background:var(--buy)}.bt.sell{background:var(--sell)}
+.bt:disabled{background:var(--line);color:var(--mute);cursor:default}
+.hint{font-size:13px;color:var(--mute);width:100%}
+.pend{color:var(--warn);font-weight:600}
+body.busy .act button,body.busy #reset,body.busy #day{pointer-events:none;opacity:.55}
+/* 模擬庫存卡片 */
+.sum{display:flex;gap:18px;padding:10px 12px;flex-wrap:wrap;font-size:13px;color:var(--mute)}
+.sum b{display:block;font-size:20px;color:var(--ink)}
+.pos{flex:none;width:190px;border:1px solid var(--line);background:var(--bg);border-radius:10px;padding:8px 12px;text-align:left;display:grid;grid-template-columns:1fr auto;gap:0 8px;min-height:44px}
+.pos .c{font-weight:600}
+.pos .r{font-weight:700;font-size:17px;text-align:right}
+.pos .s{grid-column:1/-1;font-size:12.5px;color:var(--mute)}
+.pos[aria-current=true]{border-color:var(--acc);box-shadow:inset 0 0 0 1px var(--acc);background:var(--accbg)}
+.empty{padding:16px 12px;color:var(--mute);font-size:14px}
+/* 已出場 */
+.done{flex:1;overflow:auto;padding:12px;display:flex;flex-direction:column;gap:12px}
+.done>*{flex:none}
+.kpis{display:grid;grid-template-columns:repeat(auto-fit,minmax(130px,1fr));gap:8px}
+.kpi{background:var(--panel);border-radius:10px;padding:10px 14px}
+.kpi span{font-size:13px;color:var(--mute)}
+.kpi b{display:block;font-size:26px;line-height:1.2}
+.scroll{overflow-x:auto}
+table{border-collapse:collapse;width:100%;font-size:14px}
+th,td{padding:8px 10px;border-bottom:1px solid var(--line);text-align:right;white-space:nowrap}
+th{font-size:12.5px;color:var(--mute);font-weight:600;background:var(--panel)}
+th:nth-child(-n+3),td:nth-child(-n+3){text-align:left}
+tbody tr{cursor:pointer}
+tbody tr[aria-current=true] td{background:var(--accbg)}
+.dslot .panes{height:440px}
+/* 對話框與提示 */
+dialog{border:1px solid var(--line);border-radius:14px;padding:20px;max-width:min(420px,92vw);background:var(--bg);color:var(--ink);margin:0 auto;position:fixed}
+dialog::backdrop{background:rgb(0 0 0/.45)}
+dialog h4{margin:0 0 8px;font-size:18px}
+dialog p{margin:0 0 16px;color:var(--mute)}
+dialog .row{display:flex;gap:8px;justify-content:flex-end}
+.toast{position:fixed;left:50%;top:0;transform:translateX(-50%);background:var(--ink);color:var(--bg);padding:10px 16px;border-radius:10px;font-size:14px;max-width:min(560px,92vw);opacity:0;pointer-events:none;transition:opacity .2s;z-index:20}
+.toast.bad{background:var(--err);color:#fff}
+.toast.on{opacity:1}
+@media (prefers-reduced-motion:reduce){.toast{transition:none}}
+/* iPad 橫放、電腦：左右並排 */
+@container (min-width:1000px){
+ .split{flex-direction:row}
+ .ctl select{flex-basis:100%}
+ aside{width:290px;flex:none;border-bottom:0;border-right:1px solid var(--line);display:flex;flex-direction:column;min-height:0}
+ #vInv aside{width:320px}
+ .pills{display:none}
+ .list{flex-direction:column;overflow-x:hidden;overflow-y:auto;flex:1;padding:0 8px 12px;gap:2px}
+ .grp{display:block}
+ .grp h3{display:block;margin:10px 6px 4px;font-size:12.5px;color:var(--mute);font-weight:600}
+ .it{width:100%;flex-direction:row;align-items:center;border-color:transparent;background:none;padding:4px 10px;gap:10px}
+ .it .s{width:auto;flex:1}
+ .pos{width:100%}
+ .detail .panes{height:auto;flex:1;min-height:380px}
+ .app{height:100%;overflow:hidden}
+ .view.on{overflow:hidden}
+}
+/* iPad 直放、手機：上方名單只顯示選中的型態 */
+@container (max-width:999px){
+ .grp:not(.on){display:none}
+ .app{display:block}
+}
+@container (max-width:600px){
+ .top{padding:6px 12px}
+ .tn{display:none}
+ .ctl select{flex-basis:100%}
+ .act input{flex-basis:100%;order:-1}
+ .act .nb{flex:1}
+ .it .s{white-space:nowrap;gap:10px}
+ .tools .ghost{padding:0 8px}
+ .tabs button{padding:0 10px}
+ .detail .panes{height:440px;grid-template-rows:2.4fr 1fr 1.2fr}
+ .dh h2{font-size:19px}
+ .it{width:auto;min-width:104px}
+ .pos{width:160px}
+ .lg .x{display:none}
+ .bt{flex:1}
+ table{font-size:13px}
+ .stack thead{display:none}.stack tr{display:grid;padding-block:8px;border-bottom:1px solid var(--line)}
+ .stack td{display:flow-root;border:0;padding:2px 0;padding-inline-start:7em;text-align:start;white-space:normal}
+ .stack td::before{content:attr(data-l);float:inline-start;width:6.5em;margin-inline-start:-7em;color:var(--mute)}
+}
+</style>
+</head>
+<body>
+<div class="frame">
+<div class="app">
+ <div class="top">
+  <div class="mode" id="mode"></div>
+  <div class="tools"><a class="ghost" id="sheetLink" target="_blank" rel="noopener" hidden>打開試算表</a><button class="ghost" id="reset" hidden>重置測試資料</button></div>
+ </div>
+ <div class="err" id="err" role="alert" hidden></div>
+ <div class="tabs" role="tablist">
+  <button role="tab" id="t-sig" aria-selected="true" data-v="vSig">今日訊號</button>
+  <button role="tab" id="t-inv" aria-selected="false" data-v="vInv">模擬庫存<small id="nInv"></small></button>
+  <button role="tab" id="t-done" aria-selected="false" data-v="vDone">已出場<small id="nDone"></small></button>
+ </div>
+
+ <section class="view on" id="vSig" aria-labelledby="t-sig">
+  <div class="split">
+   <aside>
+    <div class="ctl">
+     <select id="day" aria-label="訊號日期"></select>
+     <input id="q" autocapitalize="characters" autocomplete="off" placeholder="搜尋股號" aria-label="搜尋股號">
+     <button class="ghost go" id="qgo">查詢</button>
+    </div>
+    <div class="daynote" id="dayNote"></div>
+    <div class="pills" id="pills" role="group" aria-label="型態"></div>
+    <div class="list" id="sigList"></div>
+   </aside>
+   <div class="detail">
+    <div class="dh" id="sigHead"></div>
+    <div class="slot" id="sigSlot"><div class="cmsg"></div></div>
+    <div class="act" id="sigAct"></div>
+   </div>
+  </div>
+ </section>
+
+ <section class="view" id="vInv" aria-labelledby="t-inv">
+  <div class="split">
+   <aside>
+    <div class="sum" id="invSum"></div>
+    <div class="list" id="invList"></div>
+   </aside>
+   <div class="detail">
+    <div class="dh" id="invHead"></div>
+    <div class="slot" id="invSlot"><div class="cmsg"></div></div>
+    <div class="act" id="invAct"></div>
+   </div>
+  </div>
+ </section>
+
+ <section class="view" id="vDone" aria-labelledby="t-done">
+  <div class="done">
+   <div class="kpis" id="kpis"></div>
+   <div class="scroll"><table class="stack" id="doneTbl"></table></div>
+   <div class="dh" id="doneHead"></div>
+   <div class="dslot" id="doneSlot"><div class="cmsg"></div></div>
+  </div>
+ </section>
+</div>
+</div>
+
+<div id="park" hidden>
+<div id="cbox" class="cbox">
+ <div class="rng" id="rng" role="group" aria-label="K 線範圍"></div>
+ <div class="lg num" id="lg"></div>
+ <div class="panes">
+  <div id="pP"><div class="pl">日K</div></div>
+  <div id="pV"><div class="pl num" id="lgV"></div></div>
+  <div id="pM"><div class="pl num" id="lgM"></div></div>
+ </div>
+</div>
+</div>
+
+<dialog id="dlg"><h4 id="dlgT"></h4><p id="dlgP"></p><div class="row"><button class="nb" id="dlgNo">取消</button><button class="bt" id="dlgOk">確認</button></div></dialog>
+<div class="toast" id="toast" role="status"></div>
+
+<script src="https://unpkg.com/lightweight-charts@4.1.3/dist/lightweight-charts.standalone.production.js"></script>
+<script>
+{
+const $ = s => document.querySelector(s);
+const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+const WK = '日一二三四五六';
+const pd = s => { const [y,m,d] = s.split('-').map(Number); return new Date(y, m-1, d); };
+const md = s => { if (!s) return '—'; const t = pd(s); return `${t.getMonth()+1}/${t.getDate()}（${WK[t.getDay()]}）`; };
+const ymd = s => s ? s.replaceAll('-', '/') : '';
+const f2 = x => x == null ? '—' : (x >= 1000 ? x.toLocaleString('zh-TW', {maximumFractionDigits:1}) : x.toFixed(2));
+const pct = x => x == null ? '—' : (x > 0 ? '+' : '') + x.toFixed(2) + '%';
+const cls = x => x > 0 ? 'up' : x < 0 ? 'dn' : '';
+const CODE = /^\d{4,6}[A-Z]?$/;
+
+// ---------- 與 Streamlit 溝通 ----------
+const post = (type, extra) => window.parent.postMessage({isStreamlitMessage: true, type, ...extra}, '*');
+let A = null, seq = 0, lastAck = null, busyT = 0;
+const setBusy = on => { document.body.classList.toggle('busy', on); clearTimeout(busyT); if (on) busyT = setTimeout(() => setBusy(false), 20000); };
+const emit = (ev, busy = true) => { seq = Math.max(seq, A ? A.ack : 0) + 1;
+  post('streamlit:setComponentValue', {value: {...ev, seq}, dataType: 'json'}); if (busy) setBusy(true); };
+// 可見範圍（直放時 iframe 和內容一樣高，對話框與提示要放在使用者看得到的地方）
+const visible = () => { try { const r = window.frameElement.getBoundingClientRect(), ph = window.parent.innerHeight;
+  return [Math.max(0, -r.top), Math.min(innerHeight, ph - r.top)]; } catch (e) { return [0, innerHeight]; } };
+const fit = () => { let h;
+  if (innerWidth >= 1000) { h = 820 - 72;  // 並排：剛好填滿瀏覽器視窗（扣掉 iframe 上方的頁首與間距）
+    try { const top = window.frameElement.getBoundingClientRect().top + window.parent.scrollY;
+      h = window.parent.innerHeight - top - 10; } catch (e) {}
+    h = Math.max(560, Math.round(h)); }
+  else h = Math.ceil(document.querySelector('.frame').getBoundingClientRect().height);
+  if (h !== fit.h) { fit.h = h; post('streamlit:setFrameHeight', {height: h}); } };
+new ResizeObserver(fit).observe(document.querySelector('.frame'));
+addEventListener('resize', fit);
+
+const toast = (m, bad) => { const t = $('#toast'); t.textContent = m; t.classList.toggle('bad', !!bad);
+  const [a, b] = visible(); t.style.top = Math.max(a + 8, b - 76) + 'px';
+  t.classList.add('on'); clearTimeout(toast.h); toast.h = setTimeout(() => t.classList.remove('on'), bad ? 6000 : 3600); };
+
+// ---------- 狀態 ----------
+const BARS = {};          // 代碼 → {d,o,h,l,c,v} 或 null（查不到）
+let NAMES = {}, cur = {sig: null, grp: 0, inv: null, done: null}, want = null, wantSeq = 0, view = 'vSig', day = null;
+const trades = () => (A && A.trades) || [];
+const groups = () => (A && A.groups) || [];
+const isOpen = t => ['pending_open', 'filled_wait', 'open'].includes(t.status);
+const openT = () => trades().filter(isOpen);
+const doneT = () => trades().filter(t => !isOpen(t)).sort((a, b) => (b.sell_date || '').localeCompare(a.sell_date || ''));
+const byId = id => trades().find(t => t.id === id);
+const held = code => trades().find(t => t.code === code && isOpen(t));
+const tagsOf = code => groups().filter(g => g.items.some(x => x[0] === code)).map(g => g.title);
+const flat = () => groups().flatMap((g, gi) => g.items.map(x => ({c: x[0], n: x[1], chg: x[2], gi})));
+const need = code => { if (BARS[code] !== undefined || want === code) return; want = code; emit({type: 'focus', code}, false); wantSeq = seq; };
+const retry = code => { if (BARS[code] === null) delete BARS[code]; };  // 使用者再點一次：查不到／失敗的重新要
+
+// ---------- 指標與 K 線圖（三格同步） ----------
+const sma = (a, n) => a.map((_, i) => { if (i < n-1) return null; let s = 0; for (let j = i-n+1; j <= i; j++) s += a[j]; return s/n; });
+const ema = (a, n) => { const k = 2/(n+1); let e = null; return a.map(x => (e = e == null ? x : e + k*(x-e))); };
+const calc = s => { if (s.ind) return s.ind;
+  const e26 = ema(s.c,26), e12 = ema(s.c,12), d2 = e12.map((x,i) => x - e26[i]), dea = ema(d2, 9);
+  s.ind = {t: s.d, m5: sma(s.v,5), m60: sma(s.v,60), dif: d2, dea, osc: d2.map((x,i) => x - dea[i])};
+  return s.ind; };
+let C = null;
+const col = () => {
+  const probe = document.createElement('span'); document.body.appendChild(probe);
+  const res = n => { probe.style.color = `var(${n})`; return getComputedStyle(probe).color; };
+  const o = {bg: res('--bg'), ink: res('--ink'), mute: res('--mute'), line: res('--line'), up: res('--up'), dn: res('--dn'), acc: res('--acc')};
+  probe.remove(); return o; };
+const RANGES = [['3月',63],['半年',126],['1年',250],['2年',500],['5年',1250]];
+const mkChart = () => {
+  const LC = window.LightweightCharts; if (!LC) return null;
+  const k = col();
+  const base = (el, showTime) => LC.createChart(el, {autoSize: true,
+    layout: {background: {type: 'solid', color: k.bg}, textColor: k.mute, fontFamily: 'Inter, PingFang TC, sans-serif', fontSize: 11},
+    grid: {vertLines: {color: k.line}, horzLines: {color: k.line}},
+    rightPriceScale: {borderColor: k.line, minimumWidth: 72},
+    timeScale: {borderColor: k.line, visible: showTime, rightOffset: 4, barSpacing: 7},
+    crosshair: {mode: LC.CrosshairMode.Normal},
+    handleScroll: {vertTouchDrag: false}, localization: {locale: 'zh-TW', dateFormat: 'yyyy/MM/dd'}});
+  const p = base($('#pP'), false), v = base($('#pV'), false), m = base($('#pM'), true);
+  const cs = {upColor: k.up, downColor: k.dn, borderUpColor: k.up, borderDownColor: k.dn, wickUpColor: k.up, wickDownColor: k.dn};
+  const candle = p.addCandlestickSeries({...cs, priceLineVisible: false});
+  const vol = v.addHistogramSeries({priceFormat: {type: 'volume'}, priceLineVisible: false, lastValueVisible: false});
+  const ln = (ch, color) => ch.addLineSeries({color, lineWidth: 1, priceLineVisible: false, lastValueVisible: false, crosshairMarkerVisible: false});
+  const m5 = ln(v, '#e08a00'), m60 = ln(v, '#6d5bd0');
+  const osc = m.addHistogramSeries({priceLineVisible: false, lastValueVisible: false});
+  const dif = ln(m, '#e08a00'), dea = ln(m, '#2b7bd6');
+  const charts = [p, v, m]; let lock = false;
+  charts.forEach(ch => ch.timeScale().subscribeVisibleLogicalRangeChange(r => {
+    if (lock || !r) return; lock = true; charts.forEach(o => o !== ch && o.timeScale().setVisibleLogicalRange(r)); lock = false; }));
+  const pair = [[p, candle], [v, vol], [m, osc]];
+  pair.forEach(([ch]) => ch.subscribeCrosshairMove(e => {
+    if (lock) return; lock = true;
+    const i = e.logical != null ? Math.round(e.logical) : null;
+    if (i == null || !C.s || i < 0 || i >= C.s.c.length) { pair.forEach(([o]) => o !== ch && o.clearCrosshairPosition()); legend(null); }
+    else { const t = C.s.ind.t[i]; const vals = [C.s.c[i], C.s.v[i], C.s.ind.osc[i]];
+      pair.forEach(([o, se], j) => { if (o !== ch) o.setCrosshairPosition(vals[j], t, se); }); legend(i); }
+    lock = false; }));
+  return {p, v, m, charts, candle, vol, m5, m60, osc, dif, dea, k, s: null, key: null, n: 126};
+};
+const legend = i => { const s = C.s; if (!s) return; const n = s.c.length; if (i == null) i = n-1;
+  const I = s.ind, ch = i > 0 ? (s.c[i]/s.c[i-1]-1)*100 : 0;
+  $('#lg').innerHTML = `<span><b>${esc(ymd(I.t[i]))}</b></span><span>開 <b>${f2(s.o[i])}</b></span><span>高 <b>${f2(s.h[i])}</b></span>`+
+    `<span>低 <b>${f2(s.l[i])}</b></span><span>收 <b class="${cls(ch)}">${f2(s.c[i])}</b></span><span class="${cls(ch)}">${pct(ch)}</span>`;
+  const g = x => x == null ? '—' : Math.round(x).toLocaleString('zh-TW');
+  $('#lgV').innerHTML = `<span>量 ${g(s.v[i])} 張</span><span style="color:#e08a00">5日均量 ${g(I.m5[i])}</span><span style="color:#6d5bd0">60日均量 ${g(I.m60[i])}</span>`;
+  $('#lgM').innerHTML = `<span>MACD(12,26,9)</span><span style="color:#e08a00">DIF ${I.dif[i].toFixed(2)}</span><span style="color:#2b7bd6">DEA ${I.dea[i].toFixed(2)}</span><span class="${cls(I.osc[i])}">柱 ${I.osc[i].toFixed(2)}</span>`; };
+const setRange = n => { if (!C || !C.s) return; C.n = n; const L = C.s.c.length;
+  C.p.timeScale().setVisibleLogicalRange({from: Math.max(0, L-n), to: L-1+4});
+  for (const b of document.querySelectorAll('#rng button')) b.setAttribute('aria-pressed', +b.dataset.n === n); };
+$('#rng').innerHTML = RANGES.map(([t, n]) => `<button data-n="${n}" aria-pressed="${n === 126}">${t}</button>`).join('');
+$('#rng').addEventListener('click', e => { const b = e.target.closest('button'); if (b) setRange(+b.dataset.n); });
+const draw = (code, marks) => { const s = BARS[code], I = calc(s), key = code + JSON.stringify(marks);
+  if (C.key === key && C.s === s) return; C.s = s; C.key = key; const k = C.k;
+  const up = i => s.c[i] >= s.o[i];
+  C.candle.setData(I.t.map((t, i) => ({time: t, open: s.o[i], high: s.h[i], low: s.l[i], close: s.c[i]})));
+  C.vol.setData(I.t.map((t, i) => ({time: t, value: s.v[i], color: up(i) ? k.up : k.dn})));
+  const line = a => I.t.map((t, i) => a[i] == null ? {time: t} : {time: t, value: a[i]});
+  C.m5.setData(line(I.m5)); C.m60.setData(line(I.m60));
+  C.osc.setData(I.t.map((t, i) => ({time: t, value: I.osc[i], color: I.osc[i] >= 0 ? k.up : k.dn})));
+  C.dif.setData(line(I.dif)); C.dea.setData(line(I.dea));
+  C.candle.setMarkers(marks.filter(m => m.time && m.px != null && s.d.includes(m.time)).map(m => m.buy
+    ? {time: m.time, position: 'belowBar', color: k.acc, shape: 'arrowUp', text: '買 ' + f2(m.px)}
+    : {time: m.time, position: 'aboveBar', color: k.acc, shape: 'arrowDown', text: '賣 ' + f2(m.px)}));
+  setRange(C.n || 126); legend(null); };
+// 把圖放進某一頁的圖位；還沒有 K 線就顯示載入中並向 Python 要
+const chart = (slot, code, marks) => { const msg = slot.querySelector('.cmsg'), box = $('#cbox');
+  const s = BARS[code];
+  if (!code) { $('#park').appendChild(box); msg.textContent = ''; return; }
+  if (!C) { msg.textContent = 'K 線圖程式庫載入失敗，請重新整理'; $('#park').appendChild(box); return; }
+  if (!s) { $('#park').appendChild(box);
+    msg.textContent = s === null ? `查不到 ${code} 的股價資料` : '載入 K 線…'; if (s === undefined) need(code); return; }
+  msg.textContent = ''; if (box.parentElement !== slot) slot.appendChild(box); draw(code, marks); };
+const lastPx = code => { const s = BARS[code]; return s && s.c.length ? s.c[s.c.length-1] : null; };
+const chgOf = code => { const s = BARS[code]; if (s && s.c.length > 1) return (s.c[s.c.length-1]/s.c[s.c.length-2]-1)*100;
+  const f = flat().find(x => x.c === code); return f ? f.chg : null; };
+
+// ---------- 上方狀態列 ----------
+const renderTop = () => { const m = A.mode;
+  $('#mode').innerHTML = m === 'test' ? `<span class="badge">測試模式</span><span class="tn">寫入「模擬下單_測試」</span>`
+    : m === 'demo' ? `<span class="badge">示範模式</span><span>尚未設定 Google 授權，不會寫入</span>`
+    : `<span class="tn">寫入「我的觀察清單」</span>`;
+  const r = $('#reset'); r.hidden = m === 'live'; r.textContent = m === 'demo' ? '清空示範資料' : '重置測試資料';
+  const a = $('#sheetLink'); a.hidden = !A.sheet_url; if (A.sheet_url) a.href = A.sheet_url;
+  const e = $('#err'); e.hidden = !A.error; e.textContent = A.error || ''; };
+
+// ---------- 今日訊號 ----------
+const renderSig = () => {
+  $('#day').innerHTML = (A.dates.length ? A.dates : [A.day]).filter(Boolean).map(d => `<option value="${esc(d)}"${d === A.day ? ' selected' : ''}>${esc(ymd(d))}（${WK[pd(d).getDay()]}）</option>`).join('');
+  const n = new Set(flat().map(x => x.c)).size;
+  $('#dayNote').textContent = n ? `13:35 推送，共 ${n} 檔（同一檔可能出現在兩個型態）` : '這天沒有推送紀錄；可以用上面的搜尋看任何股號。';
+  $('#pills').innerHTML = groups().map((g, i) => `<button data-g="${i}" aria-pressed="${i === cur.grp}">${esc(g.title)} ${g.items.length}</button>`).join('');
+  $('#sigList').innerHTML = groups().map((g, gi) => `<div class="grp${gi === cur.grp ? ' on' : ''}"><h3>${esc(g.title)}（${g.items.length}）</h3>` +
+    g.items.map(([c, nm, ch]) => { const h = held(c);
+      return `<button class="it" data-c="${esc(c)}" data-g="${gi}" aria-current="${!!cur.sig && cur.sig.c === c && cur.sig.gi === gi}">`+
+      `<span class="c">${esc(c)} ${esc(nm)}</span><span class="s"><span class="num ${cls(ch)}">${pct(ch)}</span>${h ? `<span class="held">${h.status === 'pending_open' ? '待開盤' : '持有'}</span>` : ''}</span></button>`; }).join('') + `</div>`).join('');
+};
+const heldHint = h => h.status === 'pending_open' ? `已按買入，${md(h.fill_date)}開盤價成交，成交前可在「模擬庫存」取消。`
+  : h.status === 'filled_wait' ? `${md(h.fill_date)}開盤已成交，價格收盤後更新；到「模擬庫存」可賣出。`
+  : `已於 ${md(h.buy_date)} 以 ${f2(h.buy_price)} 買入，到「模擬庫存」可賣出。`;
+const renderSigDetail = () => { const x = cur.sig;
+  if (!x) { $('#sigHead').innerHTML = ''; $('#sigAct').innerHTML = ''; chart($('#sigSlot'), '', []); $('#sigSlot .cmsg').textContent = '這天沒有推送個股，可以用搜尋看任何股號'; return; }
+  const ch = chgOf(x.c), tg = tagsOf(x.c), h = held(x.c), s = BARS[x.c];
+  $('#sigHead').innerHTML = `<h2>${esc(x.c)} ${esc(NAMES[x.c] || '')}</h2><span class="px num ${cls(ch)}">${f2(lastPx(x.c))}</span><span class="num ${cls(ch)}">${pct(ch)}</span>`+
+    `<span class="tags">${tg.length ? tg.map(t => `<span class="tag">${esc(t)}</span>`).join('') : '<span class="tag o">搜尋結果（非推送名單）</span>'}</span>`;
+  const noData = s === null;
+  $('#sigAct').innerHTML = `<button class="nb" id="pv" aria-label="上一檔">‹ 上一檔</button><button class="nb" id="nx" aria-label="下一檔">下一檔 ›</button>`+
+    `<input id="note" placeholder="備註（選填）" aria-label="備註" maxlength="200">` +
+    (h ? `<button class="bt" disabled>${h.status === 'pending_open' ? '待開盤' : '已持有'}</button>`
+       : `<button class="bt buy" id="buy"${noData || !s ? ' disabled' : ''}>買入</button>`) +
+    `<span class="hint">${h ? heldHint(h) : noData ? '查不到股價資料，不能買入。' : `按買入 → 以 ${md(A.next_open)}開盤價成交（下一個交易日）。`}</span>`;
+  chart($('#sigSlot'), x.c, h && h.buy_price != null ? [{buy: 1, time: h.buy_date, px: h.buy_price}] : []); };
+const pickSig = (c, gi) => { retry(c); cur.sig = {c, gi}; if (gi != null && gi >= 0) cur.grp = gi; renderSig(); renderSigDetail(); };
+$('#pills').addEventListener('click', e => { const b = e.target.closest('button'); if (!b) return; cur.grp = +b.dataset.g;
+  const g = groups()[cur.grp].items[0]; pickSig(g[0], cur.grp); });
+$('#sigList').addEventListener('click', e => { const b = e.target.closest('.it'); if (b) pickSig(b.dataset.c, +b.dataset.g); });
+$('#sigAct').addEventListener('click', e => { const id = e.target.id, L = flat();
+  if ((id === 'pv' || id === 'nx') && L.length) { let i = L.findIndex(x => x.c === cur.sig.c && x.gi === cur.sig.gi);
+    i = (i + (id === 'nx' ? 1 : -1) + L.length) % L.length; pickSig(L[i].c, L[i].gi); }
+  if (id === 'buy') emit({type: 'buy', code: cur.sig.c, note: $('#note').value.trim()}); });
+const search = () => { const c = $('#q').value.trim().toUpperCase(); if (!c) return;
+  if (!CODE.test(c)) { toast(`股號格式不對：${c}`, true); return; }
+  if (BARS[c] === null) delete BARS[c];
+  const L = flat().find(x => x.c === c); pickSig(c, L ? L.gi : -1); };
+$('#qgo').addEventListener('click', search);
+$('#q').addEventListener('keydown', e => { if (e.key === 'Enter') search(); });
+$('#day').addEventListener('change', e => emit({type: 'day', day: e.target.value}));
+
+// ---------- 模擬庫存 ----------
+const avg = a => a.length ? a.reduce((x, y) => x + y, 0) / a.length : null;
+const renderInv = () => { const L = openT(), R = L.map(t => t.ret).filter(x => x != null), a = avg(R);
+  $('#invSum').innerHTML = `<span>持有<b class="num">${L.length} 檔</b></span><span>平均報酬<b class="num ${cls(a)}">${pct(a)}</b></span><span>報酬率<b>以最新收盤計</b></span>`;
+  $('#invList').innerHTML = L.length ? L.map(t => `<button class="pos" data-i="${esc(t.id)}" aria-current="${cur.inv === t.id}"><span class="c">${esc(t.code)} ${esc(t.name)}</span>` +
+      (t.status === 'open' ? `<span class="r num ${cls(t.ret)}">${pct(t.ret)}</span><span class="s num">${esc(t.tag)}・${md(t.buy_date)} 買 ${f2(t.buy_price)} → ${f2(t.last)}${t.days ? `・第 ${t.days} 天` : ''}</span>`
+       : t.status === 'filled_wait' ? `<span class="r pend">已成交</span><span class="s">${esc(t.tag)}・${md(t.fill_date)}開盤成交，價格收盤後更新</span>`
+       : `<span class="r pend">待開盤</span><span class="s">${esc(t.tag)}・${md(t.fill_date)}開盤成交</span>`) + `</button>`).join('')
+    : `<p class="empty">目前沒有庫存。到「今日訊號」按買入，隔天開盤就會出現在這裡。</p>`;
+  $('#nInv').textContent = L.length; };
+const renderInvDetail = () => { const t = byId(cur.inv);
+  if (!t || !isOpen(t)) { $('#invHead').innerHTML = ''; $('#invAct').innerHTML = ''; $('#park').appendChild($('#cbox')); $('#invSlot .cmsg').textContent = ''; return; }
+  $('#invHead').innerHTML = `<h2>${esc(t.code)} ${esc(t.name)}</h2>` +
+    (t.status === 'open' ? `<span class="px num ${cls(t.ret)}">${pct(t.ret)}</span><span class="num">${md(t.buy_date)} 買入 ${f2(t.buy_price)} → 最新 ${f2(t.last)}</span>`
+      : t.status === 'filled_wait' ? `<span class="pend">${md(t.fill_date)}開盤已成交，價格收盤後更新</span>` : `<span class="pend">待開盤</span>`) +
+    `<span class="tags"><span class="tag">${esc(t.tag)}</span>${t.note ? `<span class="tag o">${esc(t.note)}</span>` : ''}</span>`;
+  $('#invAct').innerHTML = t.status === 'pending_open'
+    ? `<button class="nb" id="cancel">取消買入</button><span class="hint">還沒成交，可以取消；${md(t.fill_date)} 09:00 開盤後就不能取消。</span>`
+    : `<input id="snote" placeholder="賣出備註（選填）" aria-label="賣出備註" maxlength="200"><button class="bt sell" id="sell">賣出</button>` +
+      `<span class="hint">按賣出 → 以 ${md(A.sell_date)}收盤價成交（盤中按則等收盤後補上）。</span>`;
+  chart($('#invSlot'), t.code, t.buy_price != null ? [{buy: 1, time: t.buy_date, px: t.buy_price}] : []); };
+$('#invList').addEventListener('click', e => { const b = e.target.closest('.pos'); if (!b) return; cur.inv = b.dataset.i; const t = byId(cur.inv); if (t) retry(t.code); renderInv(); renderInvDetail(); });
+$('#invAct').addEventListener('click', e => { const t = byId(cur.inv); if (!t) return;
+  if (e.target.id === 'cancel') emit({type: 'cancel', id: t.id});
+  if (e.target.id === 'sell') { const s = BARS[t.code], note = $('#snote').value.trim();
+    const px = s && s.d[s.d.length-1] === A.sell_date ? s.c[s.c.length-1] : null;
+    const body = px != null && t.buy_price != null
+      ? `以 ${md(A.sell_date)}收盤價 ${f2(px)} 賣出，買入價 ${f2(t.buy_price)}，報酬率 ${pct((px/t.buy_price-1)*100)}。`
+      : `以 ${md(A.sell_date)}收盤價賣出；收盤價出來後自動補上價格與報酬率。`;
+    ask(`賣出 ${t.code} ${t.name}？`, body, '賣出', 'sell', () => emit({type: 'sell', id: t.id, note})); } });
+
+// ---------- 已出場 ----------
+const renderDone = () => { const L = doneT(), C2 = L.filter(t => t.status === 'closed'), R = C2.map(t => t.ret).filter(x => x != null);
+  const win = R.filter(x => x > 0).length, a = avg(R), D = C2.map(t => t.days).filter(x => x != null);
+  $('#kpis').innerHTML = [['已出場', `${C2.length} 筆`, ''], ['勝率', R.length ? Math.round(win / R.length * 100) + '%' : '—', ''],
+    ['平均報酬率', pct(a), cls(a)], ['平均持有', D.length ? Math.round(avg(D)) + ' 天' : '—', '']]
+    .map(([x, y, z]) => `<div class="kpi"><span>${x}</span><b class="num ${z}">${y}</b></div>`).join('');
+  const H = ['代碼', '名稱', '型態／理由', '買入日', '買入價', '賣出日', '賣出價', '報酬率', '持有'];
+  const td = (i, v, c = '') => `<td class="${c}" data-l="${H[i]}">${v}</td>`;
+  $('#doneTbl').innerHTML = `<thead><tr>${H.map(h => `<th>${h}</th>`).join('')}</tr></thead><tbody>` +
+    (L.length ? L.map(t => `<tr data-i="${esc(t.id)}" aria-current="${cur.done === t.id}">` + td(0, esc(t.code)) + td(1, esc(t.name)) + td(2, esc(t.tag)) +
+      td(3, md(t.buy_date || t.fill_date), 'num') + td(4, f2(t.buy_price), 'num') + td(5, md(t.sell_date), 'num') +
+      td(6, t.status === 'pending_close' ? '<span class="pend">待收盤</span>' : f2(t.sell_price), 'num') +
+      td(7, t.status === 'pending_close' ? '—' : pct(t.ret), 'num ' + (t.status === 'pending_close' ? '' : cls(t.ret))) + td(8, t.days ? t.days + ' 天' : '—', 'num') + `</tr>`).join('')
+      : `<tr><td colspan="9">還沒有已出場的紀錄。</td></tr>`) + `</tbody>`;
+  $('#nDone').textContent = C2.length; };
+const renderDoneDetail = () => { const t = byId(cur.done);
+  if (!t || isOpen(t)) { $('#doneHead').innerHTML = ''; $('#park').appendChild($('#cbox')); $('#doneSlot .cmsg').textContent = ''; return; }
+  $('#doneHead').innerHTML = `<h2>${esc(t.code)} ${esc(t.name)}</h2>${t.status === 'pending_close' ? '<span class="pend">待收盤</span>' : `<span class="px num ${cls(t.ret)}">${pct(t.ret)}</span>`}` +
+    `<span class="num">${md(t.buy_date || t.fill_date)} 買 ${f2(t.buy_price)} → ${md(t.sell_date)} 賣 ${t.sell_price == null ? '待收盤' : f2(t.sell_price)}</span>` +
+    (t.note ? `<span class="tags"><span class="tag o">${esc(t.note)}</span></span>` : '');
+  chart($('#doneSlot'), t.code, [{buy: 1, time: t.buy_date, px: t.buy_price}, {time: t.sell_date, px: t.sell_price}]); };
+$('#doneTbl').addEventListener('click', e => { const r = e.target.closest('tr[data-i]'); if (!r) return; cur.done = r.dataset.i; const t = byId(cur.done); if (t) retry(t.code); renderDone(); renderDoneDetail(); });
+
+// ---------- 共用 ----------
+const ask = (t, p, ok, kind, fn) => { const d = $('#dlg'); $('#dlgT').textContent = t; $('#dlgP').textContent = p;
+  const b = $('#dlgOk'); b.textContent = ok; b.className = 'bt ' + kind; ask.fn = fn; d.showModal();
+  const [a, z] = visible(); d.style.top = Math.max(a + 8, (a + z) / 2 - d.offsetHeight / 2) + 'px'; };
+$('#dlgNo').addEventListener('click', () => $('#dlg').close());
+$('#dlgOk').addEventListener('click', () => { $('#dlg').close(); const f = ask.fn; ask.fn = null; f && f(); });
+$('#reset').addEventListener('click', () => A.mode === 'demo'
+  ? ask('清空示範資料？', '示範模式的紀錄只存在這個瀏覽器分頁，清空後重新開始。', '全部清空', 'buy', () => emit({type: 'reset'}))
+  : ask('重置測試資料？', '會清空「模擬下單_測試」裡所有紀錄（庫存與已出場）。正式上線後這個按鈕會拿掉，不會碰到「我的觀察清單」。', '全部清空', 'buy', () => emit({type: 'reset'})));
+const go = v => { view = v; for (const b of document.querySelectorAll('.tabs button')) b.setAttribute('aria-selected', b.dataset.v === v);
+  for (const s of document.querySelectorAll('.view')) s.classList.toggle('on', s.id === v);
+  if (v === 'vSig') renderSigDetail();
+  if (v === 'vInv') { const t = byId(cur.inv); if (!t || !isOpen(t)) cur.inv = (openT().find(x => x.buy_price != null) || openT()[0] || {}).id || null; renderInv(); renderInvDetail(); }
+  if (v === 'vDone') { const t = byId(cur.done); if (!t || isOpen(t)) cur.done = (doneT().find(x => x.status === 'closed') || doneT()[0] || {}).id || null; renderDone(); renderDoneDetail(); }
+  fit(); };
+$('.tabs').addEventListener('click', e => { const b = e.target.closest('button'); if (b) go(b.dataset.v); });
+
+// 主題切換時重畫圖表顏色
+const retheme = () => { if (!C) return; const k = col(); C.k = k; C.key = null;
+  C.charts.forEach(ch => ch.applyOptions({layout: {background: {type: 'solid', color: k.bg}, textColor: k.mute}, grid: {vertLines: {color: k.line}, horzLines: {color: k.line}},
+    rightPriceScale: {borderColor: k.line}, timeScale: {borderColor: k.line}}));
+  C.candle.applyOptions({upColor: k.up, downColor: k.dn, borderUpColor: k.up, borderDownColor: k.dn, wickUpColor: k.up, wickDownColor: k.dn});
+  if (A) go(view); };
+new MutationObserver(retheme).observe(document.documentElement, {attributes: true, attributeFilter: ['data-theme']});
+
+// ---------- 收到 Python 的資料 ----------
+const onRender = (args, theme) => {
+  if (theme && theme.base && document.documentElement.dataset.theme !== theme.base) document.documentElement.dataset.theme = theme.base;
+  if (!C) C = mkChart();
+  A = args; setBusy(false);
+  for (const g of groups()) for (const [c, n] of g.items) NAMES[c] = n;
+  for (const t of trades()) NAMES[t.code] = NAMES[t.code] || t.name;
+  const f = A.focus;
+  if (f && f.code) { if (f.name) NAMES[f.code] = f.name;
+    BARS[f.code] = f.bars && f.bars.d && f.bars.d.length ? f.bars : null; if (want === f.code) want = null; }
+  if (want && A.ack >= wantSeq) { BARS[want] = null; want = null; }  // Python 處理過卻沒回這檔（失敗或被取代）：不再空等
+  if (day !== A.day) { day = A.day; cur.grp = 0; const L = flat(); cur.sig = L.length ? {c: L[0].c, gi: 0} : (f && f.code ? {c: f.code, gi: -1} : null); }
+  if (cur.sig && cur.sig.gi >= 0 && !flat().some(x => x.c === cur.sig.c && x.gi === cur.sig.gi)) cur.sig = null;
+  if (!cur.sig) { const L = flat(); if (L.length) cur.sig = {c: L[0].c, gi: L[0].gi}; }
+  renderTop(); renderSig(); renderInv(); renderDone(); go(view);
+  if (A.ack !== lastAck) { if (lastAck !== null) { if (A.error) toast(A.error, true); else if (A.notice) toast(A.notice); } lastAck = A.ack; }
+};
+window.addEventListener('message', e => { const d = e.data;
+  if (d && d.type === 'streamlit:render') onRender((d.args && d.args.args) || {}, d.theme); });
+post('streamlit:componentReady', {apiVersion: 1});
+}
+</script>
+</body>
+</html>

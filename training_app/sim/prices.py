@@ -8,6 +8,7 @@
 from __future__ import annotations
 
 import json
+import re
 import urllib.parse
 import urllib.request
 from datetime import date, timedelta
@@ -17,6 +18,7 @@ TWSE_HOLIDAY_URL = "https://www.twse.com.tw/rwd/zh/holidaySchedule/holidaySchedu
 TWSE_DAY_ALL_URL = "https://openapi.twse.com.tw/v1/exchangeReport/STOCK_DAY_ALL"
 TPEX_CLOSE_URL = "https://www.tpex.org.tw/openapi/v1/tpex_mainboard_daily_close_quotes"
 TIMEOUT = 20
+CODE = re.compile(r"\d{4,6}[A-Z]?")
 
 
 def _get_json(url: str, headers: dict | None = None):
@@ -79,6 +81,8 @@ def _yf_bars(code: str, start: str, end: str) -> dict | None:
 
 def fetch_bars(code: str, end: str, years: int = 5, token: str = "") -> dict:
     """日 K（d/o/h/l/c/v 各一個 list，日期由舊到新，量單位：張）；都抓不到回傳空 list。"""
+    if not CODE.fullmatch(code or ""):
+        return _empty()
     start = (date.fromisoformat(end) - timedelta(days=years * 365 + 120)).isoformat()
     try:
         bars = _finmind_bars(code, start, end, token)

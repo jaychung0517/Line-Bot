@@ -39,6 +39,13 @@ class BarsTests(unittest.TestCase):
             b = P.fetch_bars("9999", "2026-12-11")
         self.assertEqual(b, {"d": [], "o": [], "h": [], "l": [], "c": [], "v": []})
 
+    def test_invalid_code_does_not_hit_network(self):
+        def boom(*a, **k):
+            raise AssertionError("不應連網")
+        with mock.patch.object(P, "_get_json", boom), mock.patch.object(P, "_yf_bars", boom):
+            for code in ("", " ", "abc", "12", "2330.TW"):
+                self.assertEqual(P.fetch_bars(code, "2026-12-11")["d"], [])
+
     def test_empty_finmind_falls_back_to_yfinance(self):
         alt = {"d": ["2026-12-11"], "o": [1.0], "h": [1.0], "l": [1.0], "c": [1.0], "v": [1]}
         with mock.patch.object(P, "_get_json", lambda url, headers=None: {"msg": "success", "data": []}), \

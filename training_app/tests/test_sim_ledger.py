@@ -149,6 +149,11 @@ class ViewTests(unittest.TestCase):
         v = trade_views([t], {"1795": BARS}, tpe(12, 12, 10), HOL)[0]
         self.assertEqual((v["status"], v["ret"], v["days"], v["buy_date"]), ("closed", 8.37, 2, "2026-12-10"))
 
+    def test_trade_views_closed_without_bars_counts_trading_days(self):
+        t = Trade("2026-12-04", "1795", "美時", buy_price=119.5, sell_date="2026-12-11", sell_price=129.5, ret=8.37)
+        v = trade_views([t], {}, tpe(12, 12, 10), {"2026-12-09"})[0]
+        self.assertEqual((v["buy_date"], v["days"], v["last"]), (None, 4, 129.5))
+
 
 if __name__ == "__main__":
     unittest.main()

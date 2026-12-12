@@ -108,6 +108,15 @@ def reset(store) -> None:
     store.clear_data()
 
 
+def _calendar_days(start: str, end: str, holidays: set[str]) -> int | None:
+    if end < start:
+        return None
+    n, d = 1, start
+    while (d := next_trading_day(d, holidays)) <= end:
+        n += 1
+    return n
+
+
 def trade_views(trades: list[Trade], bars_by_code: dict, now: datetime, holidays: set[str]) -> list[dict]:
     out = []
     for t in trades:
@@ -121,6 +130,8 @@ def trade_views(trades: list[Trade], bars_by_code: dict, now: datetime, holidays
             ret = t.ret if t.ret is not None else (ret_pct(t.buy_price, t.sell_price) if t.buy_price else None)
             if bars and buy_date:
                 days = holding_days(bars, buy_date, t.sell_date)
+            elif t.sell_date:  # 已出場不抓 K 棒：用交易日曆算，從預定成交日起算
+                days = _calendar_days(next_trading_day(t.click, holidays), t.sell_date, holidays)
         elif bars and bars["d"]:
             last = float(bars["c"][-1])
             if t.buy_price is not None:

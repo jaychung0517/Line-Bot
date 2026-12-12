@@ -1,4 +1,250 @@
-"""模擬下單頁（影子模式手動買賣）。設計：docs/superpowers/specs/2026-12-12-sim-trading-design.md"""
+"""模擬下單頁（影子模式手動買賣）。設計：docs/superpowers/specs/2026-12-12-sim-trading-design.md
+
+流程：讀密鑰開試算表（沒設定就是示範模式）→ 處理元件送回的動作（每個 seq 只處理一次）
+→ 補待成交的價格 → 組資料畫元件。邏輯都在 sim/ 套件，這裡只做組裝與快取。
+"""
+from __future__ import annotations
+
+import os
+from datetime import date, datetime
+from pathlib import Path
+
 import streamlit as st
 
-st.title("模擬下單")
+from sim import ledger, prices, signals
+from sim.rules import TPE, next_trading_day, sell_target_date
+from sim.sheet import HEADER, GoogleSheetStore, MemoryStore, drive_and_sheets, open_store
+from sim.ui import sim_desk
+
+REPO = Path(__file__).resolve().parents[1]
+GOOGLE_KEYS = ("TW_VOLUME_GDRIVE_CLIENT_ID", "TW_VOLUME_GDRIVE_CLIENT_SECRET", "TW_VOLUME_GDRIVE_REFRESH_TOKEN")
+FOLDER_KEY = "TW_VOLUME_GDRIVE_FOLDER_ID"
+WK = "一二三四五六日"
+
+
+def secret(name, default=""):
+    try:
+        return st.secrets.get(name, os.environ.get(name, default))
+    except (FileNotFoundError, KeyError):
+        return os.environ.get(name, default)
+
+
+def _md(day: str) -> str:
+    d = date.fromisoformat(day)
+    return f"{d.month}/{d.day}（{WK[d.weekday()]}）"
+
+
+# ── 快取的外部資料（失敗不快取：拋例外的結果 Streamlit 不會存）──────────────
+
+@st.cache_data(ttl=3600, show_spinner=False)
+def _bars_cached(code: str, day: str) -> dict:
+    bars = prices.fetch_bars(code, day, token=secret("FINMIND_TOKEN"))
+    if not bars["d"]:
+        raise LookupError(code)
+    return bars
+
+
+def get_bars(code: str, day: str) -> dict:
+    try:
+        return _bars_cached(code, day)
+    except LookupError:
+        return {"d": [], "o": [], "h": [], "l": [], "c": [], "v": []}
+
+
+@st.cache_data(ttl=6 * 3600, show_spinner=False)
+def _names_cached() -> dict:
+    names = prices.fetch_names(secret("FINMIND_TOKEN"))
+    if not names:
+        raise LookupError("names")
+    return names
+
+
+def get_names() -> dict:
+    try:
+        return _names_cached()
+    except LookupError:
+        return {}
+
+
+@st.cache_data(ttl=6 * 3600, show_spinner=False)
+def _holidays_cached(year: int) -> frozenset:
+    got = prices.fetch_holidays(year)
+    if not got:
+        raise LookupError(year)
+    return frozenset(got)
+
+
+def get_holidays(year: int) -> set:
+    try:
+        return set(_holidays_cached(year))
+    except LookupError:
+        return set()  # 抓不到假日表：只跳過週末
+
+
+@st.cache_data(ttl=3600, show_spinner=False)
+def _changes_cached() -> dict:
+    got = prices.fetch_changes()
+    if not got:
+        raise LookupError("changes")
+    return got
+
+
+def get_changes() -> dict:
+    try:
+        return _changes_cached()
+    except LookupError:
+        return {}
+
+
+# ── 試算表 ──────────────────────────────────────────────
+
+def _google_creds() -> tuple[str, str, str]:
+    return tuple(str(secret(k)) for k in GOOGLE_KEYS)
+
+
+@st.cache_resource(show_spinner=False)
+def _sheet_target(folder_id: str, mode: str) -> tuple[str, str]:
+    """找（或建立）試算表，回傳 (spreadsheet_id, 網址)。只在第一次或重新部署時連 Drive。"""
+    drive, sheets = drive_and_sheets(*_google_creds())
+    store, link = open_store(drive, sheets, folder_id, mode)
+    return store.id, link
+
+
+def friendly(e: Exception) -> str:
+    status = getattr(getattr(e, "resp", None), "status", None)
+    if type(e).__name__ == "RefreshError":
+        return "Google 授權已失效，請重新產生 refresh token 並更新 Streamlit 密鑰"
+    if status in (401, 403):
+        return "Google 試算表沒有權限（請確認 Sheets API 已啟用、密鑰是同一個 OAuth 用戶端）"
+    if status == 429:
+        return "Google 試算表請求太頻繁，請稍後再試"
+    first = (str(e).splitlines() or [""])[0][:160]
+    return f"讀寫失敗：{type(e).__name__} {first}".strip()
+
+
+def open_sheet() -> tuple[object, str, str, str | None]:
+    """回傳 (store, 試算表網址, mode, 錯誤訊息)。缺密鑰或開不起來 → 示範模式（記憶體，不寫入）。"""
+    demo = st.session_state.setdefault("sim_demo_store", MemoryStore([HEADER]))
+    folder, creds = str(secret(FOLDER_KEY)), _google_creds()
+    if not folder or not all(creds):
+        return demo, "", "demo", None
+    mode = str(secret("SIM_SHEET_MODE", "test")).strip().lower() or "test"
+    if mode not in ("test", "live"):
+        return demo, "", "demo", f"SIM_SHEET_MODE 只能是 test 或 live（目前是 {mode}），暫時改用示範模式，不會寫入"
+    try:
+        sid, link = _sheet_target(folder, mode)
+        if st.session_state.get("sim_store_key") != (sid, mode):
+            _, sheets = drive_and_sheets(*creds)  # 每個瀏覽器分頁一個連線物件（googleapiclient 不保證跨執行緒安全）
+            st.session_state["sim_store"] = GoogleSheetStore(sheets, sid)
+            st.session_state["sim_store_key"] = (sid, mode)
+        return st.session_state["sim_store"], link, mode, None
+    except Exception as e:  # noqa: BLE001
+        return demo, "", "demo", f"無法開啟試算表：{friendly(e)}；暫時改用示範模式，不會寫入"
+
+
+# ── 動作 ────────────────────────────────────────────────
+
+def handle(ev: dict, store, mode: str, now: datetime, holidays: set, groups: list) -> tuple[str | None, str | None]:
+    """處理元件送回的一個動作，回傳 (成功訊息, 錯誤訊息)。"""
+    today = now.date().isoformat()
+    kind = ev.get("type")
+    wrote = "已寫入試算表" if mode != "demo" else "示範模式，沒有寫入試算表"
+    if kind == "day":
+        st.session_state["sim_day"] = str(ev.get("day", ""))
+        st.session_state.pop("sim_focus", None)
+        return None, None
+    if kind == "focus":
+        code = str(ev.get("code", "")).strip().upper()
+        if not prices.CODE.fullmatch(code):
+            return None, f"股號格式不對：{code or '（空白）'}"
+        st.session_state["sim_focus"] = code
+        return None, (None if get_bars(code, today)["d"] else f"查不到 {code} 的股價資料")
+    if kind == "buy":
+        code = str(ev.get("code", "")).strip().upper()
+        name = next((n for g in groups for c, n in g["items"] if c == code), "") or get_names().get(code, "")
+        if name and not get_bars(code, today)["d"]:
+            raise ledger.LedgerError(f"查不到 {code} 的股價資料，不能買入")
+        t = ledger.buy(store, code, name, signals.tags_for(groups, code), str(ev.get("note", "")), now)
+        return f"已買入 {code} {name}：{_md(next_trading_day(t.click, holidays))}開盤價成交，{wrote}", None
+    if kind in ("cancel", "sell"):
+        click, _, code = str(ev.get("id", "")).partition("|")
+        if kind == "cancel":
+            ledger.cancel(store, (click, code), now, holidays)
+            return f"已取消 {code} 的買入，{'試算表那一列已刪除' if mode != 'demo' else '示範模式'}", None
+        bars = prices.fetch_bars(code, today, token=secret("FINMIND_TOKEN"))  # 賣出抓最新的，不用快取
+        t = ledger.sell(store, (click, code), str(ev.get("note", "")), now, holidays, bars if bars["d"] else None)
+        if t.sell_price is None:
+            return f"已賣出 {code} {t.name}：{_md(t.sell_date)}收盤價出來後自動補上，{wrote}", None
+        ret = "" if t.ret is None else f"，報酬率 {t.ret:+.2f}%"
+        return f"已賣出 {code} {t.name}：{_md(t.sell_date)}收盤 {t.sell_price:g}{ret}，{wrote}", None
+    if kind == "reset":
+        if mode == "live":
+            raise ledger.LedgerError("正式模式不能重置")
+        ledger.reset(store)
+        return ("測試資料已清空" if mode == "test" else "示範資料已清空"), None
+    return None, None
+
+
+# ── 頁面 ────────────────────────────────────────────────
+
+st.markdown("""
+<style>
+.block-container {max-width: none; padding-left: .6rem !important; padding-right: .6rem !important; padding-bottom: 0 !important;}
+.stApp [data-testid="stElementContainer"]:has(style) {display: none;}  /* 只放 CSS 的區塊不佔空間 */
+</style>
+""", unsafe_allow_html=True)
+
+now = datetime.now(TPE)
+today = now.date().isoformat()
+holidays = get_holidays(now.year - 1) | get_holidays(now.year) | get_holidays(now.year + 1)
+store, sheet_url, mode, error = open_sheet()
+notice = None
+
+dates = signals.available_dates(REPO)
+day = st.session_state.get("sim_day")
+ev = st.session_state.get("sim_desk")
+if ledger.should_handle(ev, st.session_state.get("sim_seq", 0)):
+    st.session_state["sim_seq"] = ev["seq"]
+    if ev.get("type") == "day":
+        day = str(ev.get("day", ""))
+    day = day if day in dates else (dates[0] if dates else today)
+    try:
+        notice, err = handle(ev, store, mode, now, holidays, signals.load_groups(REPO, day))
+        error = err or error
+    except ledger.LedgerError as e:
+        error = str(e)
+    except Exception as e:  # noqa: BLE001 — 寫入失敗要顯示，不能顯示「已寫入」
+        error = friendly(e)
+day = day if day in dates else (dates[0] if dates else today)
+st.session_state["sim_day"] = day
+
+groups = signals.load_groups(REPO, day)
+changes = get_changes()
+for g in groups:
+    g["items"] = [[c, n, round(changes[c], 2) if c in changes else None] for c, n in g["items"]]
+
+trades = []
+try:
+    trades = ledger.load_trades(store, today)
+    if any(t.buy_price is None or (t.sell_date and t.sell_price is None) for t in trades):
+        if ledger.refresh_prices(store, now, holidays, lambda c: get_bars(c, today)):
+            trades = ledger.load_trades(store, today)
+except Exception as e:  # noqa: BLE001
+    error = error or friendly(e)
+
+bars_by_code = {t.code: get_bars(t.code, today) for t in trades if t.sell_date is None}
+views = ledger.trade_views(trades, {c: b for c, b in bars_by_code.items() if b["d"]}, now, holidays)
+
+focus_code = st.session_state.get("sim_focus") or next((g["items"][0][0] for g in groups if g["items"]), None)
+focus = None
+if focus_code:
+    name = next((n for g in groups for c, n, _ in g["items"] if c == focus_code), "") or get_names().get(focus_code, "")
+    focus = {"code": focus_code, "name": name, "tags": signals.tags_for(groups, focus_code),
+             "bars": get_bars(focus_code, today)}
+
+sim_desk({
+    "mode": mode, "sheet_url": sheet_url, "today": today,
+    "next_open": next_trading_day(today, holidays), "sell_date": sell_target_date(now, holidays),
+    "dates": dates, "day": day, "groups": groups, "trades": views, "focus": focus,
+    "notice": notice, "error": error, "ack": st.session_state.get("sim_seq", 0),
+})
