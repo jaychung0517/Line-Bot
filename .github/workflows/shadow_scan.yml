@@ -121,6 +121,15 @@ jobs:
           TW_VOLUME_GDRIVE_REFRESH_TOKEN: ${{ secrets.TW_VOLUME_GDRIVE_REFRESH_TOKEN }}
         run: python shadow_notify.py --out shadow_out --drive-parent "${{ vars.TW_VOLUME_GDRIVE_FOLDER_ID }}"
 
+      - name: 模擬下單：補試算表價格
+        continue-on-error: true
+        env:
+          TW_VOLUME_GDRIVE_CLIENT_ID: ${{ secrets.TW_VOLUME_GDRIVE_CLIENT_ID }}
+          TW_VOLUME_GDRIVE_CLIENT_SECRET: ${{ secrets.TW_VOLUME_GDRIVE_CLIENT_SECRET }}
+          TW_VOLUME_GDRIVE_REFRESH_TOKEN: ${{ secrets.TW_VOLUME_GDRIVE_REFRESH_TOKEN }}
+          FINMIND_TOKEN: ${{ secrets.FINMIND_API_TOKEN }}
+        run: PYTHONPATH=training_app python -m sim.fill_job --parent "${{ vars.TW_VOLUME_GDRIVE_FOLDER_ID }}"
+
       - name: Push shadow-signals
         run: |
           cd shadow_out

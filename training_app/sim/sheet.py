@@ -232,8 +232,9 @@ def _find(files, parent: str, name: str, mime: str) -> dict | None:
     return got[0] if got else None
 
 
-def open_store(drive, sheets, folder_id: str, mode: str, create: bool = True, media=_bytes_media):
-    """回傳 (GoogleSheetStore, webViewLink)；create=False 且找不到回傳 None。"""
+def open_store(drive, sheets, folder_id: str, mode: str, create: bool = True, media=_bytes_media,
+               check_header: bool = True):
+    """回傳 (GoogleSheetStore, webViewLink)；create=False 且找不到回傳 None。check_header=False 不檢查／遷移表頭。"""
     if mode not in ("test", "live"):
         raise ValueError(f"SIM_SHEET_MODE 只能是 test 或 live，收到 {mode!r}")
     name = TEST_NAME if mode == "test" else LIVE_NAME
@@ -252,7 +253,8 @@ def open_store(drive, sheets, folder_id: str, mode: str, create: bool = True, me
                          media_body=media((",".join(HEADER) + "\n").encode("utf-8"), "text/csv"),
                          fields="id,webViewLink").execute()
     store = GoogleSheetStore(sheets, f["id"])
-    ensure_header(store)
+    if check_header:
+        ensure_header(store)
     return store, f.get("webViewLink") or f"https://docs.google.com/spreadsheets/d/{f['id']}/edit"
 
 

@@ -182,6 +182,14 @@ class OpenStoreTests(unittest.TestCase):
         self.assertEqual((store.id, link), ("W", "L"))
         self.assertIsNone(open_store(drive, FakeSheets(), "ROOT", "test", create=False))
 
+    def test_check_header_false_leaves_old_header(self):
+        drive = FakeFiles([{"id": "sub", "name": "V2_影子掃描", "mimeType": FOLDER, "parents": ["ROOT"]},
+                           {"id": "W", "name": LIVE_NAME, "mimeType": SHEET, "parents": ["sub"], "webViewLink": "L"}])
+        fs = FakeSheets([list(OLD_HEADER)])
+        store, _ = open_store(drive, fs, "ROOT", "live", create=False, check_header=False)
+        self.assertEqual(store.id, "W")
+        self.assertFalse([c for c in fs.log if c[0] in ("update", "batchUpdate")])
+
     def test_bad_mode(self):
         with self.assertRaises(ValueError):
             open_store(FakeFiles([]), FakeSheets(), "ROOT", "prod")
