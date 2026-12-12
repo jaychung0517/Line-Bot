@@ -81,7 +81,7 @@ class PooledRecordStoreTests(unittest.TestCase):
 
 class FragmentStructureTests(unittest.TestCase):
     def setUp(self):
-        self.source = (ROOT / "app.py").read_text(encoding="utf-8")
+        self.source = (ROOT / "train_page.py").read_text(encoding="utf-8")
         self.tree = ast.parse(self.source)
         self.functions = {
             node.name: node for node in self.tree.body

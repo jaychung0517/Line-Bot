@@ -21,7 +21,7 @@ class Stage1ReleaseTests(unittest.TestCase):
         self.assertIn('pack.cases.some(x => x.case_class !== "success" || x.split !== "TRAIN")', code)
 
     def test_future_phases_not_exposed_by_default(self):
-        app = (ROOT / "app.py").read_text(encoding="utf-8")
+        app = (ROOT / "train_page.py").read_text(encoding="utf-8")
         self.assertIn('secret("TRAINER_RELEASE_PHASE", "stage1")', app)
         self.assertIn('released_modes = MODES[:1] if release_phase == "stage1" else MODES', app)
 
