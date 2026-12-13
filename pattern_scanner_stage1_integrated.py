@@ -116,7 +116,8 @@ def get_market_closure_reason(tw_now: datetime.datetime):
         return "週末休市"
 
     year = tw_now.year
-    params = {"response": "json", "_": str(int(time.time()))}
+    # 要指定年份：不帶 date 時證交所在 12 月就回傳明年的表，今年 12 月的休市日（如 12/25）會查不到
+    params = {"response": "json", "date": f"{year}0101", "_": str(int(time.time()))}
     try:
         res = requests.get(TWSE_HOLIDAY_URL, params=params, headers=HEADERS, timeout=12)
         res.raise_for_status()
@@ -132,10 +133,12 @@ def get_market_closure_reason(tw_now: datetime.datetime):
             if date_text != today:
                 continue
             text_all = f"{name} {description}"
-            # 官方表可能列出「新年開始交易日」等資訊列，不能一概視為休市。
-            is_closed = (
+            # 官方表可能列出「新年開始交易日」等資訊列，不能一概視為休市；
+            # 「春節前最後交易日」的說明會寫「X 日市場無交易」，所以要先排除開始／最後交易、補行上班。
+            trading_words = ("開始交易", "最後交易", "補行上班")
+            is_closed = not any(w in name for w in trading_words) and (
                 "市場無交易" in text_all
-                or (("放假" in text_all or "補假" in text_all) and "開始交易" not in text_all and "最後交易" not in text_all and "補行上班" not in text_all)
+                or (("放假" in text_all or "補假" in text_all) and not any(w in text_all for w in trading_words))
             )
             if is_closed:
                 return name.strip() or description.strip() or "證交所公告休市"
