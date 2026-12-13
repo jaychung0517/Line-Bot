@@ -61,6 +61,7 @@ def test_first_run_proves_both_historical_baselines_then_one_market_two_stock(tm
     assert qa["spot_1330_candidate_days"]==1
     assert qa["stock_code_source_replies"]==2
     assert qa["source_requests_by_type"]=={"stock":2,"spot":1}
+    assert qa["stop_reason"]=="BATCH_CALL_CAP_REACHED_WITH_PENDING_SOURCE"
     assert qa["formal_E0_E4_market_filter_allowed"] is False
     assert m.verify(tmp_path/"out")["new_source_requests"]==3
     prior=state_zip(tmp_path,"prior",json.loads((tmp_path/"out/state/state.json").read_text()))
@@ -138,10 +139,10 @@ def test_index_cannot_outrun_backlogged_stocks_by_more_than_two_sessions(tmp_pat
     assert m.verify(tmp_path/"out")["spot_1330_candidate_days"]==2
 
 
-def test_70_request_buffer_halts_before_overusing_shared_free_account(tmp_path):
+def test_50_request_buffer_halts_before_overusing_shared_free_account(tmp_path):
     stock,spot=baselines(tmp_path)
     def used(token):
-        return {"user_count":530,"api_request_limit":600}
+        return {"user_count":550,"api_request_limit":600}
     def fail(*args):
         raise AssertionError("Quota guard must prevent any provider source GET")
     qa=m.collect(tmp_path/"out","1008",stock_base=stock,spot_base=spot,
@@ -203,3 +204,47 @@ def test_previous_unpriced_stock_reply_resumes_without_refetch(tmp_path, zero_ac
     assert qa["stock_zero_activity_source_replies"] == int(zero_activity)
     assert not qa["ordinary_stock_issuer_day_PIT_accepted"]
     assert m.verify(tmp_path / "out")["new_source_requests"] == 1
+
+
+def test_research_cutoff_prevents_fetching_later_days(tmp_path):
+    stock_base, spot_base = baselines(tmp_path)
+    now = datetime(2026, 11, 18, 12, tzinfo=timezone.utc)
+    prior = None
+    for batch in range(4):
+        out = tmp_path / f"cutoff-{batch}"
+        qa = m.collect(
+            out, f"run-{batch}", previous=prior, stock_base=stock_base, spot_base=spot_base,
+            now=now, token="test-secret", quota_reader=safe_quota,
+            getter=raw_quote, sleeper=lambda _: None, through_date=date(2026, 11, 16),
+        )
+        prior = state_zip(tmp_path, f"state-{batch}", json.loads((out / "state/state.json").read_text()))
+    assert qa["source_through_date"] == "2026-11-16"
+    assert qa["spot_1330_candidate_days"] == 1
+    assert qa["stock_source_fully_attempted_dates"] == ["2026-11-16"]
+    assert m.verify(out)["source_date_alignment_complete"]
+
+    def no_request(*args):
+        raise AssertionError("A completed snapshot must not request new source data")
+
+    resumed = m.collect(
+        tmp_path / "paused-out", "run-paused", previous=prior, now=now,
+        token="test-secret", quota_reader=no_request, getter=no_request,
+        through_date=date(2026, 11, 16),
+    )
+    assert resumed["new_source_requests"] == 0
+    assert resumed["source_date_alignment_complete"]
+
+    narrowed_out = tmp_path / "earlier-cutoff"
+    narrowed = m.collect(
+        narrowed_out, "run-earlier-cutoff", previous=prior, now=now,
+        token="test-secret", quota_reader=no_request, getter=no_request,
+        through_date=date(2026, 11, 15),
+    )
+    assert narrowed["candidate_weekdays_after_baseline"] == 0
+    assert narrowed["stock_code_source_replies"] == 0
+    assert narrowed["spot_1330_candidate_days"] == 0
+    assert narrowed["unpaired_market_days"] == []
+    assert narrowed["new_source_requests"] == 0
+    assert m.verify(narrowed_out)["source_date_alignment_complete"]
+    saved = json.loads((narrowed_out / "state/state.json").read_text())
+    assert len(saved["stock_days"]["2026-11-16"]["completed"]) == len(CODES)

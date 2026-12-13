@@ -23,8 +23,8 @@ from research_backtest import v13_finmind_free_taiex_2021_2026_resumable_collect
 
 SCHEMA = "V13_FINMIND_FREE_BALANCED_POST_20261113_DAILY_V1"
 BASELINE_END = "2026-11-13"
-MAX_SOURCE_GETS = 510
-RESERVE_REQUESTS = 70
+MAX_SOURCE_GETS = 550
+RESERVE_REQUESTS = 50
 METER_EVERY = 20
 MAX_RAW_BYTES = 3_000_000
 SOURCE_PACE_SECONDS = 1.0
@@ -235,7 +235,8 @@ def capped_market_requests(state,days,now,*,max_lead_days=2):
 def collect(out:Path,run_id:str,previous:Path|None=None,stock_base:Path|None=None,
             spot_base:Path|None=None,*,now:datetime|None=None,token:str|None=None,
             quota_reader=None,getter=None,sleeper=_time.sleep,max_calls:int=MAX_SOURCE_GETS,
-            review_originals_dir: Path | None = None):
+            review_originals_dir: Path | None = None,
+            through_date: date | None = None):
     if not run_id or out.exists() or not 0<=max_calls<=MAX_SOURCE_GETS:
         raise ValueError("Invalid run or overwrite/budget attempt")
     now=now or datetime.now(timezone.utc)
@@ -244,7 +245,9 @@ def collect(out:Path,run_id:str,previous:Path|None=None,stock_base:Path|None=Non
     token=token if token is not None else os.getenv("FINMIND_API_TOKEN","")
     get=getter or http_get
     meter=quota_reader or spotbase.get_quota_usage
-    days=weekdays_after(BASELINE_END,latest_eligible(now))
+    last_eligible = latest_eligible(now)
+    end_date = min(last_eligible, through_date) if through_date else last_eligible
+    days=weekdays_after(BASELINE_END,end_date)
     out.mkdir(parents=True)
     for sub in ("batch/raw/spot","batch/raw/stock","state","qa"):
         (out/sub).mkdir(parents=True)
@@ -340,44 +343,54 @@ def collect(out:Path,run_id:str,previous:Path|None=None,stock_base:Path|None=Non
             except (ValueError,RuntimeError):
                 state["index_pending"][d]={"last_checked_utc":now.isoformat(),
                                             "raw_sha256":digest(raw),"reason":"SOURCE_NOT_FULL_1330_CANDIDATE"}
-    market_count=len([d for d in days if d in state["spot"]])
-    stock_done=sum(len(v["completed"]) for v in state["stock_days"].values())
+    market_days = set(days) & state["spot"].keys()
+    market_count = len(market_days)
+    unknown_market_days = sorted(set(days) & state["index_pending"].keys())
+    stock_days = [state["stock_days"][day] for day in days if day in state["stock_days"]]
+    stock_done = sum(len(day_state["completed"]) for day_state in stock_days)
     stock_unpriced = sum(
         reply["status"] == UNPRICED_STOCK_REPLY
-        for day_state in state["stock_days"].values()
+        for day_state in stock_days
         for reply in day_state["completed"].values()
     )
     stock_zero_activity = sum(
         reply["status"] == ZERO_ACTIVITY_STOCK_REPLY
-        for day_state in state["stock_days"].values()
+        for day_state in stock_days
         for reply in day_state["completed"].values()
     )
     stock_full=[d for d in days if d in state["stock_days"] and
                 not state["stock_days"][d]["review"] and
                 len(state["stock_days"][d]["completed"])==len(state["codes"])]
+    # Report the actual reason BEFORE serializing QA.  A capped run with
+    # hundreds of new requests was previously (mis)reported as
+    # "NO_ELIGIBLE_NEW_TWSE_WEEKDAY_OR_FULLY_COLLECTED", misleading owners
+    # into thinking the collector stalled or exhausted its source universe.
+    if calls and reason=="NO_ELIGIBLE_NEW_TWSE_WEEKDAY_OR_FULLY_COLLECTED":
+        reason=("BATCH_CALL_CAP_REACHED_WITH_PENDING_SOURCE"
+                if calls>=max_calls else "NEW_SOURCE_CANDIDATES_ARCHIVED")
     # Calendar-align by *same day*, not wall clock of file creation.
     qa={"schema":SCHEMA,"run_id":run_id,"asof_utc":now.isoformat(),
         "candidate_weekdays_after_baseline":len(days),
+        "source_through_date":through_date.isoformat() if through_date else None,
         "spot_1330_candidate_days":market_count,"stock_source_fully_attempted_days":len(stock_full),
         "stock_source_fully_attempted_dates":stock_full,"stock_code_source_replies":stock_done,
         "stock_unpriced_source_replies":stock_unpriced,
         "stock_zero_activity_source_replies":stock_zero_activity,
-        "target_code_count":len(state["codes"]),"unpaired_market_days":sorted(set(state["spot"])-set(stock_full)),
+        "target_code_count":len(state["codes"]),"unpaired_market_days":sorted(market_days-set(stock_full)),
         "market_sessions_ahead_of_stock":max(0,market_count-len(stock_full)),
         "market_lead_limit":2,
-        "index_unknown_dates":sorted(state["index_pending"]),
+        "index_unknown_dates":unknown_market_days,
         "new_source_requests":calls,"source_requests_by_type":{
             "spot":sum(x["dataset"]==SPOT_SOURCE for x in entries),
             "stock":sum(x["dataset"]==STOCK_SOURCE for x in entries)},
         "quota_checks":checks,"last_known_shared_quota":usage,"stop_reason":reason,
         "source_date_alignment_complete":len(stock_full)==len(days)==market_count and
-                                           not state["index_pending"],
+                                           not unknown_market_days and
+                                           (through_date is None or last_eligible >= through_date),
         "official_full_history_index_PIT_accepted":False,
         "ordinary_stock_issuer_day_PIT_accepted":False,
         "formal_E0_E4_market_filter_allowed":False,
         "all_originals_need_permanent_private_backup":True}
-    if calls and reason=="NO_ELIGIBLE_NEW_TWSE_WEEKDAY_OR_FULLY_COLLECTED":
-        reason="NEW_SOURCE_CANDIDATES_ARCHIVED"
     state["batch_history"].append({"run_id":run_id,"when":now.isoformat(),
                                    "requests":calls,"state_sha_before_manifest":None})
     state["batch_history"]=state["batch_history"][-400:]
@@ -423,11 +436,13 @@ def main():
     p.add_argument("--review-originals-dir", type=Path)
     p.add_argument("--spot-baseline-zip",type=Path)
     p.add_argument("--max-calls",type=int,default=MAX_SOURCE_GETS)
+    p.add_argument("--through-date", type=date.fromisoformat)
     p.add_argument("--verify",action="store_true")
     a=p.parse_args()
     if a.verify:
         print(json.dumps(verify(a.out),ensure_ascii=False));return
     print(json.dumps(collect(a.out,a.run_id,a.previous_state_zip,a.stock_baseline_zip,
         a.spot_baseline_zip,max_calls=a.max_calls,
-        review_originals_dir=a.review_originals_dir),ensure_ascii=False))
+        review_originals_dir=a.review_originals_dir,
+        through_date=a.through_date),ensure_ascii=False))
 if __name__=="__main__": main()

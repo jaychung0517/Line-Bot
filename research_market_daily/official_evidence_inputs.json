@@ -1,0 +1,156 @@
+{
+  "package": {
+    "name": "TW-V13-OfficialEvidence-Inputs-20261129.zip",
+    "sha256": "35b56dcc50e9e3e6be60744e18f11c4d5c72235805abb6ccd1ae09ecb44b1ee0"
+  },
+  "checkpoint": {
+    "name": "TW-V13-MarketDaily-v2-46233740768-1-61.zip",
+    "sha256": "32312bda783951d9f112b0169a59fff87f10d55dacfc8a5328c56ef3ebc27c30"
+  },
+  "published_values": [
+    {
+      "kind": "annual",
+      "period": "2016",
+      "rows": 244,
+      "url": "https://www.twse.com.tw/downloads/zh/about/company/factbook/2017/2.03.html",
+      "publication_text_sha256": "f91ab2fc3aed0c0ab165ee8dc3af73e940ce61e833a974839aa675d22d35c221",
+      "official_values_sha256": "3ab689b538ddb22298726ea49e33997f0af62c3944a9a4e5de7add7fb63a7efb"
+    },
+    {
+      "kind": "annual",
+      "period": "2017",
+      "rows": 246,
+      "url": "https://www.twse.com.tw/downloads/zh/about/company/factbook/2018/2.03.html",
+      "publication_text_sha256": "3e0b0c027eee8958d6f25b65b9a05b761c0e6687b4e0d9dcece70fc53b2bf4b1",
+      "official_values_sha256": "41cbff627a6f49e533774b265b020d42157077d01aac3ceb50c9884908949da1"
+    },
+    {
+      "kind": "annual",
+      "period": "2018",
+      "rows": 247,
+      "url": "https://www.twse.com.tw/downloads/zh/about/company/factbook/2019/2.03.html",
+      "publication_text_sha256": "27d87e43852adb91a1cb586e786fd5fcd2abf20080fb1e8663d90d1a2a6db769",
+      "official_values_sha256": "b837f6753721dc73c97b747a8b215dffab30e4ed99f0861cfb6ff5d0824556c9"
+    },
+    {
+      "kind": "annual",
+      "period": "2019",
+      "rows": 242,
+      "url": "https://www.twse.com.tw/downloads/zh/about/company/factbook/2020/2.03.html",
+      "publication_text_sha256": "d38884052105e506c4af843e934dc4e2c37625ba13c149c4b067b510da7dbb98",
+      "official_values_sha256": "2619cc59f5a4aebebae9ba43444dd9e5cd547bcfe592b7ebcc54de1899c8d091"
+    },
+    {
+      "kind": "annual",
+      "period": "2020",
+      "rows": 245,
+      "url": "https://www.twse.com.tw/downloads/zh/about/company/factbook/2021/2.03.html",
+      "publication_text_sha256": "46d205231903d89495d366640b339192fc95bb6421a8bac4eb65bec8457cc18e",
+      "official_values_sha256": "dc534ef01188058033948df78477d806111fc4dae4e8f9d71e67f1296d0ba2bf"
+    },
+    {
+      "kind": "annual",
+      "period": "2021",
+      "rows": 244,
+      "url": "https://www.twse.com.tw/downloads/zh/about/company/factbook/2022/2.03.html",
+      "publication_text_sha256": "e3c370b24ce60bafb6e7ffc7e3069b0881ebd135d3cbd9df290cdb24d24adba6",
+      "official_values_sha256": "abf5e36d9339a87273d853d0cf2b46a902447fa0a3e8b36e3b893b9a2323780c"
+    },
+    {
+      "kind": "annual",
+      "period": "2022",
+      "rows": 246,
+      "url": "https://www.twse.com.tw/downloads/zh/about/company/factbook/2023/2.03.html",
+      "publication_text_sha256": "0f2013900d44652c6e878a30936d62659aa847ae25c5492fcc6d9a9c63e74e92",
+      "official_values_sha256": "3b7cc48f864fbf3a1a51a6491aeb5f3353ec9a1b3a917e40247214c1e9b78d88"
+    },
+    {
+      "kind": "annual",
+      "period": "2023",
+      "rows": 239,
+      "url": "https://www.twse.com.tw/downloads/zh/about/company/factbook/2024/2.03.html",
+      "publication_text_sha256": "e8e69c245108f97e2a5905e0d5cc7747be4c622e11863b71122ff6c0f3d0457f",
+      "official_values_sha256": "d74c7deba927759e43d8f01db1379302fd92680653d6f408c314f745d5f89bff"
+    },
+    {
+      "kind": "annual",
+      "period": "2024",
+      "rows": 242,
+      "url": "https://www.twse.com.tw/downloads/zh/about/company/factbook/2025/2.03.html",
+      "publication_text_sha256": "e077d253a379ea535f4de204039da3192c68ce6a0e5c25a20f1bf255ed90dd63",
+      "official_values_sha256": "607b55f273d3fb93e419479bceb89c83a36cdd7c7098ef83566f6b52245aa235"
+    },
+    {
+      "kind": "annual",
+      "period": "2025",
+      "rows": 243,
+      "url": "https://www.twse.com.tw/downloads/zh/about/company/factbook/2026/2.03.html",
+      "publication_text_sha256": "99c3195ff4d6ce7e3ece82c35e440697c818213e59fae249d422e1a352567cf8",
+      "official_values_sha256": "9701c10ad0d6888eea5140be29fb0fcd64a3160df0966c8819746596a1ba3115"
+    },
+    {
+      "kind": "session",
+      "period": "2026-06",
+      "rows": 21,
+      "url": "https://www.twse.com.tw/exchangeReport/FMTQIK?date=20260630&response=html",
+      "publication_text_sha256": "ff1596519727549dd919abd7e3f96f7a9840d80b1212d7ca31909538c865d319",
+      "official_values_sha256": "367b4b10368db354cb605be751825d0ce2c636dc7119fa562ff1c9189b89e682"
+    },
+    {
+      "kind": "ohlc",
+      "period": "2026-07",
+      "rows": 22,
+      "url": "https://www.twse.com.tw/rwd/zh/TAIEX/MI_5MINS_HIST?date=20260728&response=html",
+      "publication_text_sha256": "c450fc5e0d5ae0c6d26174b3dd022993c98bbaa9e40eee72948b7ac78f143524",
+      "official_values_sha256": "4293deb9879689132fbdd98e57d58c092d195fafe07607eee364680622aea81d"
+    },
+    {
+      "kind": "session",
+      "period": "2026-07",
+      "rows": 22,
+      "url": "https://www.twse.com.tw/rwd/zh/afterTrading/FMTQIK?date=20260701&response=html",
+      "publication_text_sha256": "a12a6082d04ccf9ee12b3af2d9cc2c28bf606b80ea11da6c7ec18b0a10551141",
+      "official_values_sha256": "d990a67bbab4c6a6fdaf4bbd97a28cb4353cedf834ad4c4799610c44033495a0"
+    },
+    {
+      "kind": "ohlc",
+      "period": "2026-08",
+      "rows": 21,
+      "url": "https://www.twse.com.tw/indicesReport/MI_5MINS_HIST?date=20260801&response=html",
+      "publication_text_sha256": "a05336ae54a34373c3a6b03300d324de8c7ea32ab4114f4b0c89b01b9ec57ba9",
+      "official_values_sha256": "5361160dfe69b14232e7904e8d2ec1defc001bf8e67192fff486e2d89233bb65"
+    },
+    {
+      "kind": "ohlc",
+      "period": "2026-09",
+      "rows": 20,
+      "url": "https://www.twse.com.tw/rwd/zh/TAIEX/MI_5MINS_HIST?date=20260901&response=html",
+      "publication_text_sha256": "16609b64054ab6bb157f705636a2ec7f0a0a422221181ef2081ae80d70cfc222",
+      "official_values_sha256": "720a58821be51c1d0be72e065a4a348953c824e107c8c4ecc82055b6c96a7cba"
+    },
+    {
+      "kind": "session",
+      "period": "2026-09",
+      "rows": 20,
+      "url": "https://www.twse.com.tw/rwd/zh/afterTrading/FMTQIK?date=20260901&response=html",
+      "publication_text_sha256": "3744d6f226772e4c0107f6f01d561f267517215cebba75cf3d77fb932452a7b6",
+      "official_values_sha256": "7be27e142664ab22ebb658966827010db84330a221d835af3a107cd63352d322"
+    },
+    {
+      "kind": "ohlc",
+      "period": "2026-10",
+      "rows": 19,
+      "url": "https://www.twse.com.tw/rwd/zh/TAIEX/MI_5MINS_HIST?date=20261001&response=html",
+      "publication_text_sha256": "2757d55e081396659165fc09053ceeb7313fd6e2ac4c408ccccd164f03f92277",
+      "official_values_sha256": "e0a30afa89550813b2e0ae8ba6b6ea4059a2f0f9dc3264472c1405ebb4437974"
+    },
+    {
+      "kind": "session",
+      "period": "2026-10",
+      "rows": 19,
+      "url": "https://www.twse.com.tw/rwd/zh/afterTrading/FMTQIK?date=20261001&response=html",
+      "publication_text_sha256": "ea3f1f6a46dd029249ff5dd075eb89602372645a58258ebfaf507ea8bf6a9324",
+      "official_values_sha256": "33d5985996a5ebb36aa0a61f9774e0d6af9495dfb28dd71f1149b3e3bc116770"
+    }
+  ]
+}

@@ -170,3 +170,24 @@ def fetch_private_image(url, key, bucket, object_path, expected_sha):
     if not image.startswith(b"\x89PNG\r\n\x1a\n"):
         raise ValueError("圖庫圖片不是有效 PNG")
     return image
+
+
+def list_objects(url, key, bucket, prefix, limit=200):
+    """列出私有 bucket 某資料夾下的檔名（不含子資料夾），用於讀取多個即時繪圖案例包。"""
+    if not re.fullmatch(r"[a-zA-Z0-9_-]+", prefix):
+        raise ValueError("Storage 資料夾名稱無效")
+    host = _valid_source(url, key, bucket)
+    headers = {**_headers(key), "Content-Type": "application/json"}  # 與 _bytes 相同的認證方式
+    resp = requests.post(f"{host}/storage/v1/object/list/{quote(bucket)}", headers=headers,
+                         json={"prefix": prefix, "limit": limit, "offset": 0,
+                               "sortBy": {"column": "name", "order": "asc"}},
+                         timeout=(8, 25), allow_redirects=False)
+    try:
+        resp.raise_for_status()
+        items = resp.json()
+    finally:
+        resp.close()
+    if not isinstance(items, list):
+        raise ValueError("Storage 列表格式錯誤")
+    names = [i.get("name", "") for i in items if isinstance(i, dict) and i.get("id")]
+    return [f"{prefix}/{n}" for n in names if re.fullmatch(r"[a-zA-Z0-9_.-]+", n)]

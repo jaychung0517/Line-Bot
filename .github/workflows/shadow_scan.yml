@@ -1,0 +1,153 @@
+name: Shadow Scan（影子掃描）
+
+# 每個交易日盤後：掃描研究條件卡、追蹤主程式盤後快照與「我的觀察清單」、記錄大盤 B＋I＋底部；
+# 紀錄存 shadow-signals 分支與 Drive。LINE 只發 R1C1 訊號與每週五週報（shadow_notify.py）；不動正式選股程式。
+# 由 cron-job.org 於台灣時間週一至週五 15:40 呼叫 workflow_dispatch 觸發（GitHub 內建排程常延遲或漏跑，不使用）。
+on:
+  workflow_dispatch:
+    inputs:
+      backfill_from:
+        description: "補跑起始日（只掃描尚未掃過的交易日）"
+        default: "2026-11-14"
+      resend_weekly:
+        description: "重發本週週報（yes／no）"
+        default: "no"
+      preview_laoyu:
+        description: "只發老余破底翻 LINE 格式預覽，不掃描（yes／no）"
+        default: "no"
+
+permissions:
+  contents: write
+
+concurrency:
+  group: shadow-scan
+  cancel-in-progress: false
+
+jobs:
+  laoyu_preview:
+    if: github.event.inputs.preview_laoyu == 'yes'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+      - run: python -m pip install -r requirements.txt
+      - name: LINE 格式預覽（範例資料）
+        env:
+          LINE_CHANNEL_ACCESS_TOKEN: ${{ secrets.LINE_CHANNEL_ACCESS_TOKEN }}
+          LINE_USER_ID: ${{ secrets.LINE_USER_ID }}
+        run: |
+          python - <<'PY'
+          import laoyu_shadow, shadow_notify
+          ok = all(shadow_notify.send_line(m) for m in laoyu_shadow.preview_messages())
+          raise SystemExit(0 if ok else 1)
+          PY
+
+  shadow:
+    if: github.event.inputs.preview_laoyu != 'yes'
+    runs-on: ubuntu-latest
+    timeout-minutes: 120
+    steps:
+      - name: Checkout main
+        uses: actions/checkout@v4
+
+      - name: Checkout shadow-signals（不存在則建立）
+        run: |
+          set -e
+          url="https://x-access-token:${{ github.token }}@github.com/${{ github.repository }}.git"
+          if git ls-remote --exit-code --heads "$url" shadow-signals >/dev/null 2>&1; then
+            git clone --branch shadow-signals --single-branch "$url" shadow_out
+          else
+            mkdir shadow_out && cd shadow_out && git init -b shadow-signals && git remote add origin "$url"
+          fi
+
+      - name: Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+
+      - name: Install
+        run: |
+          python -m pip install --upgrade pip
+          python -m pip install -r requirements.txt google-api-python-client google-auth
+
+      - name: Unit tests
+        run: python -m pytest -q research_v2/shadow tests/test_index_strategy.py tests/test_shadow_notify.py tests/test_laoyu_shadow.py
+
+      - name: Taiwan date
+        id: d
+        run: echo "day=$(TZ=Asia/Taipei date +%F)" >> "$GITHUB_OUTPUT"
+
+      - name: History cache（與正式選股程式分開）
+        uses: actions/cache@v4
+        with:
+          path: shadow_history_cache.pkl
+          key: shadow-hist-${{ steps.d.outputs.day }}
+          restore-keys: shadow-hist-
+
+      - name: 讀取「我的觀察清單」（第一次會自動建立試算表）
+        continue-on-error: true
+        env:
+          TW_VOLUME_GDRIVE_CLIENT_ID: ${{ secrets.TW_VOLUME_GDRIVE_CLIENT_ID }}
+          TW_VOLUME_GDRIVE_CLIENT_SECRET: ${{ secrets.TW_VOLUME_GDRIVE_CLIENT_SECRET }}
+          TW_VOLUME_GDRIVE_REFRESH_TOKEN: ${{ secrets.TW_VOLUME_GDRIVE_REFRESH_TOKEN }}
+        run: python -m research_v2.shadow.drive --parent "${{ vars.TW_VOLUME_GDRIVE_FOLDER_ID }}" --watchlist shadow_out/watchlist_raw.csv
+
+      - name: Scan
+        env:
+          HISTORY_CACHE: shadow_history_cache.pkl
+          STOCK_POOL_CACHE_FILE: shadow_stock_pool.json
+          CLOSED_NOTICE_FILE: shadow_closed_notice.txt
+        run: python -m research_v2.shadow.run --out shadow_out --backfill-from "${{ github.event.inputs.backfill_from || '2026-11-14' }}" --snapshots snapshots --watchlist shadow_out/watchlist_raw.csv --laoyu laoyu_signals
+
+      - name: 大盤 B＋I＋底部紀錄
+        continue-on-error: true
+        run: python -m research_v2.shadow.index_log --out shadow_out
+
+      - name: 中文字型（週報 PDF 用）
+        continue-on-error: true
+        run: sudo apt-get update -qq && sudo apt-get install -y -qq fonts-noto-cjk
+
+      - name: LINE 通知（R1C1、週報、觀察清單建立）
+        continue-on-error: true
+        env:
+          LINE_CHANNEL_ACCESS_TOKEN: ${{ secrets.LINE_CHANNEL_ACCESS_TOKEN }}
+          LINE_USER_ID: ${{ secrets.LINE_USER_ID }}
+          RESEND_WEEKLY: ${{ github.event.inputs.resend_weekly || 'no' }}
+          TW_VOLUME_GDRIVE_CLIENT_ID: ${{ secrets.TW_VOLUME_GDRIVE_CLIENT_ID }}
+          TW_VOLUME_GDRIVE_CLIENT_SECRET: ${{ secrets.TW_VOLUME_GDRIVE_CLIENT_SECRET }}
+          TW_VOLUME_GDRIVE_REFRESH_TOKEN: ${{ secrets.TW_VOLUME_GDRIVE_REFRESH_TOKEN }}
+        run: python shadow_notify.py --out shadow_out --drive-parent "${{ vars.TW_VOLUME_GDRIVE_FOLDER_ID }}"
+
+      - name: 模擬下單：補試算表價格
+        continue-on-error: true
+        env:
+          TW_VOLUME_GDRIVE_CLIENT_ID: ${{ secrets.TW_VOLUME_GDRIVE_CLIENT_ID }}
+          TW_VOLUME_GDRIVE_CLIENT_SECRET: ${{ secrets.TW_VOLUME_GDRIVE_CLIENT_SECRET }}
+          TW_VOLUME_GDRIVE_REFRESH_TOKEN: ${{ secrets.TW_VOLUME_GDRIVE_REFRESH_TOKEN }}
+          FINMIND_TOKEN: ${{ secrets.FINMIND_API_TOKEN }}
+        run: PYTHONPATH=training_app python -m sim.fill_job --parent "${{ vars.TW_VOLUME_GDRIVE_FOLDER_ID }}"
+
+      - name: Push shadow-signals
+        run: |
+          cd shadow_out
+          git config user.name "shadow-scan-bot"
+          git config user.email "actions@users.noreply.github.com"
+          git add -A
+          git commit -m "影子掃描 $(TZ=Asia/Taipei date '+%F %H:%M')" || echo "沒有變更"
+          git push origin shadow-signals
+
+      - name: Upload to Drive
+        continue-on-error: true
+        env:
+          TW_VOLUME_GDRIVE_CLIENT_ID: ${{ secrets.TW_VOLUME_GDRIVE_CLIENT_ID }}
+          TW_VOLUME_GDRIVE_CLIENT_SECRET: ${{ secrets.TW_VOLUME_GDRIVE_CLIENT_SECRET }}
+          TW_VOLUME_GDRIVE_REFRESH_TOKEN: ${{ secrets.TW_VOLUME_GDRIVE_REFRESH_TOKEN }}
+        run: |
+          files=""
+          for f in summary.md signals.csv positions.csv runs.csv ext_signals.csv ext_positions.csv index_log.csv laoyu_positions.csv; do
+            [ -f "shadow_out/$f" ] && files="$files shadow_out/$f"
+          done
+          python -m research_v2.shadow.drive --parent "${{ vars.TW_VOLUME_GDRIVE_FOLDER_ID }}" $files

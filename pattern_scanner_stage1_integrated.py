@@ -13,6 +13,13 @@ from crt_tbs import CRTConfig, detect_crt_tbs
 from momentum_strategy import detect_momentum
 from snapshot_store import save_snapshot
 
+# 老余破底翻（標準／ICT／互換）：獨立模組 laoyu_shadow.py，出錯不影響選股。拆開時刪除標有「老余」的幾段即可。
+try:
+    import laoyu_shadow
+except Exception as _e:  # noqa: BLE001
+    print(f"[老余破底翻] 停用：{_e}")
+    laoyu_shadow = None
+
 SCAN_DETAILS = {}
 SCAN_CONFIRM_MODE = "close"
 SNAPSHOT_BUFFER = []
@@ -109,7 +116,8 @@ def get_market_closure_reason(tw_now: datetime.datetime):
         return "週末休市"
 
     year = tw_now.year
-    params = {"response": "json", "_": str(int(time.time()))}
+    # 要指定年份：不帶 date 時證交所在 12 月就回傳明年的表，今年 12 月的休市日（如 12/25）會查不到
+    params = {"response": "json", "date": f"{year}0101", "_": str(int(time.time()))}
     try:
         res = requests.get(TWSE_HOLIDAY_URL, params=params, headers=HEADERS, timeout=12)
         res.raise_for_status()
@@ -125,10 +133,12 @@ def get_market_closure_reason(tw_now: datetime.datetime):
             if date_text != today:
                 continue
             text_all = f"{name} {description}"
-            # 官方表可能列出「新年開始交易日」等資訊列，不能一概視為休市。
-            is_closed = (
+            # 官方表可能列出「新年開始交易日」等資訊列，不能一概視為休市；
+            # 「春節前最後交易日」的說明會寫「X 日市場無交易」，所以要先排除開始／最後交易、補行上班。
+            trading_words = ("開始交易", "最後交易", "補行上班")
+            is_closed = not any(w in name for w in trading_words) and (
                 "市場無交易" in text_all
-                or (("放假" in text_all or "補假" in text_all) and "開始交易" not in text_all and "最後交易" not in text_all and "補行上班" not in text_all)
+                or (("放假" in text_all or "補假" in text_all) and not any(w in text_all for w in trading_words))
             )
             if is_closed:
                 return name.strip() or description.strip() or "證交所公告休市"
@@ -795,6 +805,8 @@ def main():
     global SCAN_CONFIRM_MODE, SNAPSHOT_BUFFER
     SCAN_DETAILS.clear()
     SNAPSHOT_BUFFER = []
+    if laoyu_shadow:  # 老余
+        laoyu_shadow.reset()
     tw_now = now_tw()
 
     # 週末直接判斷；平日則先查 TWSE 官方年度休市表。
@@ -925,7 +937,8 @@ def main():
                         print(f"{ticker} 歷史昨收 {hist_prev} 與證交所昨收 {mis_prev} 不符，略過")
                     continue
             ok += 1
-            for key, ratio, line in scan_stock(code, name, df, tw_now, delay):
+            main_hits = scan_stock(code, name, df, tw_now, delay)
+            for key, ratio, line in main_hits:
                 sections[key].append((ratio, line))
                 detail = SCAN_DETAILS.get((code, key), {})
                 SNAPSHOT_BUFFER.append({
@@ -942,6 +955,14 @@ def main():
                     "quote_date": df.index[-1].date().isoformat(),
                     "quote_source": "MIS" if code in today_rt else "Yahoo",
                 })
+            if laoyu_shadow and laoyu_shadow.enabled():  # 老余：只記錄、不影響上面的選股結果
+                try:
+                    laoyu_shadow.scan(code, name, df, mode=SCAN_CONFIRM_MODE,
+                                      est_volume=estimate_volume(df, tw_now, delay),
+                                      extra={"main_spring_hit": any(k == "spring" for k, _, _ in main_hits),
+                                             "quote_source": "MIS" if code in today_rt else "Yahoo"})
+                except Exception as e:  # noqa: BLE001
+                    print(f"[老余破底翻] {code} 略過：{e}")
         except Exception as e:
             print(f"{ticker} 處理失敗: {e}")
 
@@ -962,13 +983,19 @@ def main():
         return
 
     report = build_report(sections, tw_now, is_est, early, source_note)
+    if laoyu_shadow and laoyu_shadow.enabled():  # 老余：兩個區塊附加在報告最後
+        try:
+            report += "\n\n" + laoyu_shadow.report_block(MAX_PER_SECTION)
+        except Exception as e:  # noqa: BLE001
+            print(f"[老余破底翻] 區塊失敗（不影響選股）：{e}")
     print(report)
     send_line_push(report)
 
     # 僅在盤後且上市/上櫃具充分當日行情時保存；盤中同樣推 LINE，但不保存正式歷史。
     # Yahoo 單獨備援無法交叉驗證昨收，正式快照至少需足量的 MIS 今日行情。
     quote_coverage = len(today_rt) / len(items) if items else 0.0
-    if (tw_now.hour, tw_now.minute) >= (14, 10) and SCAN_CONFIRM_MODE == "close":
+    snap_after = tuple(int(x) for x in os.getenv("SNAPSHOT_AFTER", "13:31").split(":"))
+    if (tw_now.hour, tw_now.minute) >= snap_after and SCAN_CONFIRM_MODE == "close":
         saved = save_snapshot(
             trade_date=tw_now.strftime("%Y-%m-%d"),
             run_at=tw_now.isoformat(timespec="seconds"),
@@ -983,6 +1010,20 @@ def main():
             print(f"已保存盤後選股快照：{saved}")
         else:
             print(f"本次未更新正式快照：掃描覆蓋率 {ok}/{len(items)}、MIS覆蓋率 {len(today_rt)}/{len(items)}，或已有較新快照")
+        # 老余：盤後且覆蓋率達快照門檻時存紀錄；當天第一次才發詳細訊息
+        laoyu_cov = min(ok / len(items), quote_coverage) if items else 0.0
+        if laoyu_shadow and laoyu_shadow.enabled() and laoyu_cov >= SNAPSHOT_MIN_COVERAGE:
+            try:
+                print("[老余破底翻]", laoyu_shadow.run_close(tw_now.strftime("%Y-%m-%d"),
+                                                           tw_now.isoformat(timespec="seconds"), send_line_push))
+            except Exception as e:  # noqa: BLE001
+                print(f"[老余破底翻] 盤後紀錄失敗（不影響選股）：{e}")
 
 if __name__ == "__main__":
     main()
+    # 大盤策略 B＋I＋底部：獨立模組（index_strategy.py），只在盤後那次推播；出錯不影響選股。拆開時刪除以下幾行即可。
+    try:
+        import index_strategy
+        print("大盤策略：", index_strategy.run_from_scanner(send_line_push, now_tw(), get_market_closure_reason))
+    except Exception as e:  # noqa: BLE001
+        print(f"大盤策略失敗（不影響選股）：{e}")
