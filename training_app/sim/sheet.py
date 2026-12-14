@@ -58,7 +58,7 @@ def trade_to_row(t: Trade) -> list[str]:
         PENDING_BUY if t.buy_price is None else _num(t.buy_price),
         _slash(t.sell_date),
         sell_price,
-        "" if t.ret is None else f"{t.ret:+.2f}%",
+        "" if t.ret is None else f"{t.ret:.2f}%",  # 不能加「+」：試算表會當成公式、顯示成小數
     ]
 
 

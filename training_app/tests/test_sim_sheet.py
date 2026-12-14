@@ -42,6 +42,11 @@ class CodecTests(unittest.TestCase):
         self.assertEqual(trade_to_row(CASES[3])[8], "-13.38%")
         self.assertEqual(trade_to_row(CASES[1])[0], "2026/12/10")
 
+    def test_positive_return_is_not_a_formula(self):
+        # 試算表把開頭是「+」的輸入當成公式：「+0.24%」會變成公式、顯示成 0.0024
+        t = Trade("2026-12-13", "2330", "台積電", "自選", buy_price=2045.0, sell_date="2026-12-14", sell_price=2050.0, ret=0.24)
+        self.assertEqual(trade_to_row(t)[8], "0.24%")
+
     def test_exported_formats(self):
         t = row_to_trade(["12/11/2026", "2330", "台積電", "x", "", "2,160", "2026/12/11", "2,010", "-6.94%"], 3, TODAY)
         self.assertEqual((t.click, t.buy_price, t.sell_date, t.sell_price, t.ret),
