@@ -18,6 +18,8 @@ FINMIND_URL = "https://api.finmindtrade.com/api/v4/data"
 TWSE_HOLIDAY_URL = "https://www.twse.com.tw/rwd/zh/holidaySchedule/holidaySchedule"
 TWSE_DAY_ALL_URL = "https://openapi.twse.com.tw/v1/exchangeReport/STOCK_DAY_ALL"
 TPEX_CLOSE_URL = "https://www.tpex.org.tw/openapi/v1/tpex_mainboard_daily_close_quotes"
+# 證交所每日收盤行情：收盤後約 14:00 就更新；openapi STOCK_DAY_ALL 常到晚上甚至隔天才更新（2026-12-15 19:30 還是前一天）
+TWSE_CLOSE_REPORT_URL = "https://www.twse.com.tw/rwd/zh/afterTrading/MI_INDEX?date={}&type=ALLBUT0999&response=json"
 TIMEOUT = 20
 CODE = re.compile(r"\d{4,6}[A-Z]?")
 TPE = ZoneInfo("Asia/Taipei")
@@ -192,11 +194,53 @@ def _pct(close: str, change: str) -> float | None:
     return ch / base * 100 if base > 0 else None
 
 
-def fetch_changes() -> dict[str, float]:
-    """今天（最近一個交易日）各股漲跌幅 %；一個市場失敗就只回傳另一個。"""
-    out: dict[str, float] = {}
-    for url, code_key, close_key in ((TWSE_DAY_ALL_URL, "Code", "ClosingPrice"),
-                                     (TPEX_CLOSE_URL, "SecuritiesCompanyCode", "Close")):
+def _close_report_changes(data) -> dict[str, float]:
+    """每日收盤行情（MI_INDEX）→ {代碼: 漲跌幅 %}；漲跌欄是「<p style= color:red>+</p>」這類 HTML，X＝除權息不比較。"""
+    if not isinstance(data, dict) or data.get("stat") != "OK":
+        return {}
+    for t in data.get("tables") or []:
+        f = t.get("fields") or []
+        if not {"證券代號", "收盤價", "漲跌(+/-)", "漲跌價差"} <= set(f):
+            continue
+        ic, ip, isg, idf = f.index("證券代號"), f.index("收盤價"), f.index("漲跌(+/-)"), f.index("漲跌價差")
+        out = {}
+        for r in t.get("data") or []:
+            sign = str(r[isg])
+            if "X" in sign:
+                continue
+            try:
+                diff = float(str(r[idf]).replace(",", "")) * (-1 if "-" in sign else 1)
+            except ValueError:
+                continue
+            if (pct := _pct(r[ip], str(diff))) is not None:
+                out[str(r[ic]).strip()] = pct
+        return out
+    return {}
+
+
+def _twse_close_report(now: datetime | None = None) -> dict[str, float]:
+    """上市各股最近一個收盤日的漲跌幅：14:30 前從前一天起找，往回最多 5 個平日（假日回「沒有資料」就再往前）；連線失敗回 {}。"""
+    now = (now or datetime.now(TPE)).astimezone(TPE)
+    d = now.date() if now.time() >= CLOSE_SETTLED else now.date() - timedelta(days=1)
+    tried = 0
+    while tried < 5:
+        if d.weekday() < 5:
+            tried += 1
+            try:
+                got = _close_report_changes(_get_json(TWSE_CLOSE_REPORT_URL.format(d.strftime("%Y%m%d"))))
+            except Exception:  # noqa: BLE001 — 被擋或斷線就不再試，改用 openapi
+                return {}
+            if got:
+                return got
+        d -= timedelta(days=1)
+    return {}
+
+
+def fetch_changes(now: datetime | None = None) -> dict[str, float]:
+    """最近一個收盤日各股漲跌幅 %。上市優先用每日收盤行情（收盤後就更新），抓不到才用 openapi；一個市場失敗就只回傳另一個。"""
+    out: dict[str, float] = _twse_close_report(now)
+    sources = [] if out else [(TWSE_DAY_ALL_URL, "Code", "ClosingPrice")]
+    for url, code_key, close_key in sources + [(TPEX_CLOSE_URL, "SecuritiesCompanyCode", "Close")]:
         try:
             rows = _get_json(url)
         except Exception:  # noqa: BLE001

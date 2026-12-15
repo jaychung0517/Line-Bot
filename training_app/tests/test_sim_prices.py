@@ -2,10 +2,12 @@
 from pathlib import Path
 import sys
 import unittest
+from datetime import datetime
 from unittest import mock
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 import sim.prices as P
+from sim.rules import TPE
 
 FINMIND = {"msg": "success", "status": 200, "data": [
     {"date": "2026-12-09", "stock_id": "1519", "Trading_Volume": 799692, "open": 505.0, "max": 513.0, "min": 491.0,
@@ -118,6 +120,50 @@ class MarketTests(unittest.TestCase):
         self.assertEqual(round(got["1519"], 2), 2.11)
         self.assertEqual(round(got["6488"], 2), -4.14)
         self.assertEqual(set(got), {"1519", "6488"})
+
+    def test_twse_changes_use_same_day_close_report(self):
+        # openapi STOCK_DAY_ALL 晚上還是前一天的（2026-12-15 19:30 實測）；每日收盤行情 MI_INDEX 收盤後就有
+        fields = ["證券代號", "證券名稱", "成交股數", "成交筆數", "成交金額", "開盤價", "最高價", "最低價", "收盤價",
+                  "漲跌(+/-)", "漲跌價差", "最後揭示買價"]
+        rows = [["2405", "輔信", "", "", "", "11.95", "13.25", "11.95", "13.10", "<p style= color:red>+</p>", "1.00", ""],
+                ["1708", "東鹼", "", "", "", "42.50", "42.55", "40.50", "41.60", "<p style= color:green>-</p>", "0.95", ""],
+                ["9998", "平盤", "", "", "", "10.00", "10.00", "10.00", "10.00", "<p> </p>", "0.00", ""],
+                ["9997", "沒成交", "", "", "", "--", "--", "--", "--", "<p> </p>", "0.00", ""],
+                ["9996", "除權息", "", "", "", "20.00", "20.00", "20.00", "20.00", "<p>X</p>", "0.00", ""]]
+        seen = []
+
+        def fake(url, headers=None):
+            seen.append(url)
+            if "MI_INDEX" in url:
+                if "date=20261215" in url:
+                    return {"stat": "OK", "tables": [{"title": "指數", "fields": ["指數"], "data": []},
+                                                     {"title": "每日收盤行情", "fields": fields, "data": rows}]}
+                return {"stat": "很抱歉，沒有符合條件的資料!"}
+            if "STOCK_DAY_ALL" in url:
+                return [{"Code": "2405", "ClosingPrice": "12.10", "Change": "-0.30"}]   # 前一天的，不能用
+            return [{"SecuritiesCompanyCode": "6488", "Close": "8.57", "Change": "-0.37"}]
+        with mock.patch.object(P, "_get_json", fake):
+            got = P.fetch_changes(now=datetime(2026, 12, 15, 19, 30, tzinfo=TPE))
+        self.assertEqual(round(got["2405"], 2), 8.26)
+        self.assertEqual(round(got["1708"], 2), -2.23)
+        self.assertEqual(got["9998"], 0.0)
+        self.assertNotIn("9997", got)
+        self.assertNotIn("9996", got)
+        self.assertIn("6488", got)
+        self.assertFalse(any("STOCK_DAY_ALL" in u for u in seen))
+
+    def test_close_report_before_settle_starts_from_previous_weekday(self):
+        seen = []
+
+        def fake(url, headers=None):
+            seen.append(url)
+            return {"stat": "很抱歉，沒有符合條件的資料!"} if "MI_INDEX" in url else []
+        with mock.patch.object(P, "_get_json", fake):
+            P.fetch_changes(now=datetime(2026, 12, 14, 11, 0, tzinfo=TPE))   # 週一盤中
+        dates = [u.split("date=")[1][:8] for u in seen if "MI_INDEX" in u]
+        self.assertEqual(dates[:2], ["20261211", "20261210"])   # 跳過週末
+        self.assertEqual(len(dates), 5)
+        self.assertTrue(any("STOCK_DAY_ALL" in u for u in seen))   # 都沒有 → 退回 openapi
 
     def test_changes_one_market_down(self):
         def fake(url, headers=None):
