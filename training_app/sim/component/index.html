@@ -66,6 +66,7 @@ aside{border-bottom:1px solid var(--line);background:var(--panel)}
 .tags{display:flex;flex-wrap:wrap;gap:6px}
 .tag{font-size:12px;border-radius:6px;padding:2px 8px;background:var(--accbg);color:var(--acc);font-weight:600}
 .tag.o{background:var(--panel);color:var(--mute);font-weight:500}
+.tag.stp{background:var(--warnbg);color:var(--warn)}
 .slot{flex:1;display:flex;flex-direction:column;min-height:0}
 .cmsg{padding:40px 12px;color:var(--mute);text-align:center;border:1px dashed var(--line);border-radius:10px}
 .cmsg:empty{display:none}
@@ -124,7 +125,8 @@ dialog{border:1px solid var(--line);border-radius:14px;padding:20px;max-width:mi
 dialog::backdrop{background:rgb(0 0 0/.45)}
 dialog h4{margin:0 0 8px;font-size:18px}
 dialog p{margin:0 0 16px;color:var(--mute)}
-dialog .row{display:flex;gap:8px;justify-content:flex-end}
+dialog .row{display:flex;gap:8px;justify-content:flex-end;flex-wrap:wrap}
+dialog input{width:100%;box-sizing:border-box;height:44px;border:1px solid var(--line);border-radius:10px;padding:0 12px;font-size:16px;background:var(--bg);color:var(--ink);margin:0 0 14px}
 .toast{position:fixed;left:50%;top:0;transform:translateX(-50%);background:var(--ink);color:var(--bg);padding:10px 16px;border-radius:10px;font-size:14px;max-width:min(560px,92vw);opacity:0;pointer-events:none;transition:opacity .2s;z-index:20}
 .toast.bad{background:var(--err);color:#fff}
 .toast.on{opacity:1}
@@ -246,6 +248,7 @@ dialog .row{display:flex;gap:8px;justify-content:flex-end}
 </div>
 
 <dialog id="dlg"><h4 id="dlgT"></h4><p id="dlgP"></p><div class="row"><button class="nb" id="dlgNo">取消</button><button class="bt" id="dlgOk">確認</button></div></dialog>
+<dialog id="sdlg"><h4 id="sdT"></h4><p id="sdP"></p><input id="sdIn" inputmode="decimal" aria-label="停損價" maxlength="12" placeholder="停損價"><div class="row"><button class="nb" id="sdNo">取消</button><button class="nb" id="sdClr">清除停損</button><button class="bt sell" id="sdOk">確定</button></div></dialog>
 <div class="toast" id="toast" role="status"></div>
 
 <script src="https://unpkg.com/lightweight-charts@4.1.3/dist/lightweight-charts.standalone.production.js"></script>
@@ -256,6 +259,7 @@ const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt
 const WK = '日一二三四五六';
 const pd = s => { const [y,m,d] = s.split('-').map(Number); return new Date(y, m-1, d); };
 const md = s => { if (!s) return '—'; const t = pd(s); return `${t.getMonth()+1}/${t.getDate()}（${WK[t.getDay()]}）`; };
+const mdS = s => { const t = pd(s); return `${t.getMonth()+1}/${t.getDate()}`; };
 const ymd = s => s ? s.replaceAll('-', '/') : '';
 const f2 = x => x == null ? '—' : (x >= 1000 ? x.toLocaleString('zh-TW', {maximumFractionDigits:1}) : x.toFixed(2));
 const pct = x => x == null ? '—' : (x > 0 ? '+' : '') + x.toFixed(2) + '%';
@@ -311,7 +315,7 @@ let C = null;
 const col = () => {
   const probe = document.createElement('span'); document.body.appendChild(probe);
   const res = n => { probe.style.color = `var(${n})`; return getComputedStyle(probe).color; };
-  const o = {bg: res('--bg'), ink: res('--ink'), mute: res('--mute'), line: res('--line'), up: res('--up'), dn: res('--dn'), acc: res('--acc')};
+  const o = {bg: res('--bg'), ink: res('--ink'), mute: res('--mute'), line: res('--line'), up: res('--up'), dn: res('--dn'), acc: res('--acc'), warn: res('--warn')};
   probe.remove(); return o; };
 const RANGES = [['3月',63],['半年',126],['1年',250],['2年',500],['5年',1250]];
 const mkChart = () => {
@@ -369,6 +373,9 @@ const draw = (code, marks) => { const s = BARS[code], I = calc(s), key = code + 
   C.candle.setMarkers(marks.filter(m => m.time && m.px != null && s.d.includes(m.time)).map(m => m.buy
     ? {time: m.time, position: 'belowBar', color: k.acc, shape: 'arrowUp', text: '買 ' + f2(m.px)}
     : {time: m.time, position: 'aboveBar', color: k.acc, shape: 'arrowDown', text: '賣 ' + f2(m.px)}));
+  if (C.stopLine) { C.candle.removePriceLine(C.stopLine); C.stopLine = null; }   // 停損虛線：只有庫存有停損時畫
+  const sp = marks.find(m => m.stop != null);
+  if (sp) C.stopLine = C.candle.createPriceLine({price: sp.stop, color: k.warn, lineWidth: 1, lineStyle: 2, axisLabelVisible: true, title: '停損'});
   setRange(C.n || 126); legend(null); };
 // 把圖放進某一頁的圖位；還沒有 K 線就顯示載入中並向 Python 要
 const chart = (slot, code, marks) => { const msg = slot.querySelector('.cmsg'), box = $('#cbox');
@@ -413,9 +420,10 @@ const renderSigDetail = () => { const x = cur.sig;
   const noData = s === null;
   $('#sigAct').innerHTML = `<button class="nb" id="pv" aria-label="上一檔">‹ 上一檔</button><button class="nb" id="nx" aria-label="下一檔">下一檔 ›</button>`+
     `<input id="note" placeholder="備註（選填）" aria-label="備註" maxlength="200">` +
+    (h ? '' : `<input id="stop" inputmode="decimal" placeholder="停損價（選填）" aria-label="停損價" maxlength="12">`) +
     (h ? `<button class="bt" disabled>${h.status === 'pending_open' ? '待開盤' : '已持有'}</button>`
        : `<button class="bt buy" id="buy"${noData || !s ? ' disabled' : ''}>買入</button>`) +
-    `<span class="hint">${h ? heldHint(h) : noData ? '查不到股價資料，不能買入。' : `按買入 → 以 ${md(A.next_open)}開盤價成交（下一個交易日）。`}</span>`;
+    `<span class="hint">${h ? heldHint(h) : noData ? '查不到股價資料，不能買入。' : `按買入 → 以 ${md(A.next_open)}開盤價成交（下一個交易日）；有填停損價 → 成交當天起生效，碰到就出場。`}</span>`;
   chart($('#sigSlot'), x.c, h && h.buy_price != null ? [{buy: 1, time: h.buy_date, px: h.buy_price}] : []); };
 const pickSig = (c, gi) => { retry(c); cur.sig = {c, gi}; if (gi != null && gi >= 0) cur.grp = gi; renderSig(); renderSigDetail(); };
 $('#pills').addEventListener('click', e => { const b = e.target.closest('button'); if (!b) return; cur.grp = +b.dataset.g;
@@ -424,7 +432,7 @@ $('#sigList').addEventListener('click', e => { const b = e.target.closest('.it')
 $('#sigAct').addEventListener('click', e => { const id = e.target.id, L = flat();
   if ((id === 'pv' || id === 'nx') && L.length) { let i = L.findIndex(x => x.c === cur.sig.c && x.gi === cur.sig.gi);
     i = (i + (id === 'nx' ? 1 : -1) + L.length) % L.length; pickSig(L[i].c, L[i].gi); }
-  if (id === 'buy') emit({type: 'buy', code: cur.sig.c, note: $('#note').value.trim()}); });
+  if (id === 'buy') emit({type: 'buy', code: cur.sig.c, note: $('#note').value.trim(), stop: $('#stop').value.trim()}); });
 const search = () => { const c = $('#q').value.trim().toUpperCase(); if (!c) return;
   if (!CODE.test(c)) { toast(`股號格式不對：${c}`, true); return; }
   if (BARS[c] === null) delete BARS[c];
@@ -437,12 +445,14 @@ $('#day').addEventListener('change', e => emit({type: 'day', day: e.target.value
 const avg = a => a.length ? a.reduce((x, y) => x + y, 0) / a.length : null;
 const indTag = ind => ind ? `<span class="tag o" title="產業">${esc(ind)}</span>` : '';
 const LOCKED = '這一列在試算表被手動改過、格式認不出來，請先在試算表修正（修正前不能賣出或取消）。';
+const stopTxt = t => t.stop == null ? '' : `停損 ${f2(t.stop)}${t.stop_from && t.stop_from > A.sell_date ? `（${mdS(t.stop_from)} 起）` : ''}`;
+const stopTag = t => t.stop == null ? '' : `<span class="tag stp" title="停損單">${stopTxt(t)}</span>`;
 const renderInv = () => { const L = openT(), R = L.map(t => t.ret).filter(x => x != null), a = avg(R);
   $('#invSum').innerHTML = `<span>持有<b class="num">${L.length} 檔</b></span><span>平均報酬<b class="num ${cls(a)}">${pct(a)}</b></span><span>報酬率<b>以最新收盤計</b></span>`;
   $('#invList').innerHTML = L.length ? L.map(t => `<button class="pos" data-i="${esc(t.id)}" aria-current="${cur.inv === t.id}"><span class="c">${esc(t.code)} ${esc(t.name)}</span>` +
-      (t.locked ? `<span class="r pend">需修正</span><span class="s">試算表這一列格式認不出來</span>` : t.status === 'open' ? `<span class="r num ${cls(t.ret)}">${pct(t.ret)}</span><span class="s num">${esc(t.tag)}・${md(t.buy_date)} 買 ${f2(t.buy_price)} → ${f2(t.last)}${t.days ? `・第 ${t.days} 天` : ''}</span>`
-       : t.status === 'filled_wait' ? `<span class="r pend">已成交</span><span class="s">${esc(t.tag)}・${md(t.fill_date)}開盤成交，價格收盤後更新</span>`
-       : `<span class="r pend">待開盤</span><span class="s">${esc(t.tag)}・${md(t.fill_date)}開盤成交</span>`) + `</button>`).join('')
+      (t.locked ? `<span class="r pend">需修正</span><span class="s">試算表這一列格式認不出來</span>` : t.status === 'open' ? `<span class="r num ${cls(t.ret)}">${pct(t.ret)}</span><span class="s num">${esc(t.tag)}・${md(t.buy_date)} 買 ${f2(t.buy_price)} → ${f2(t.last)}${t.days ? `・第 ${t.days} 天` : ''}${t.stop != null ? '・' + stopTxt(t) : ''}</span>`
+       : t.status === 'filled_wait' ? `<span class="r pend">已成交</span><span class="s">${esc(t.tag)}・${md(t.fill_date)}開盤成交，價格收盤後更新${t.stop != null ? '・' + stopTxt(t) : ''}</span>`
+       : `<span class="r pend">待開盤</span><span class="s">${esc(t.tag)}・${md(t.fill_date)}開盤成交${t.stop != null ? '・' + stopTxt(t) : ''}</span>`) + `</button>`).join('')
     : `<p class="empty">目前沒有庫存。到「今日訊號」按買入，隔天開盤就會出現在這裡。</p>`;
   $('#nInv').textContent = L.length; };
 const renderInvDetail = () => { const t = byId(cur.inv);
@@ -450,15 +460,18 @@ const renderInvDetail = () => { const t = byId(cur.inv);
   $('#invHead').innerHTML = `<h2>${esc(t.code)} ${esc(t.name)}</h2>` +
     (t.locked ? `<span class="pend">需修正：試算表這一列格式認不出來</span>` : t.status === 'open' ? `<span class="px num ${cls(t.ret)}">${pct(t.ret)}</span><span class="num">${md(t.buy_date)} 買入 ${f2(t.buy_price)} → 最新 ${f2(t.last)}</span>`
       : t.status === 'filled_wait' ? `<span class="pend">${md(t.fill_date)}開盤已成交，價格收盤後更新</span>` : `<span class="pend">待開盤</span>`) +
-    `<span class="tags"><span class="tag">${esc(t.tag)}</span>${indTag(t.industry)}${t.note ? `<span class="tag o">${esc(t.note)}</span>` : ''}</span>`;
+    `<span class="tags"><span class="tag">${esc(t.tag)}</span>${indTag(t.industry)}${stopTag(t)}${t.note ? `<span class="tag o">${esc(t.note)}</span>` : ''}</span>`;
+  const sb = `<button class="nb" id="stopBtn">${t.stop == null ? '設定停損' : '修改停損'}</button>`;
   $('#invAct').innerHTML = t.locked ? `<span class="hint warn">${LOCKED}</span>` : t.status === 'pending_open'
-    ? `<button class="nb" id="cancel">取消買入</button><span class="hint">還沒成交，可以取消；${md(t.fill_date)} 09:00 開盤後就不能取消。</span>`
-    : `<input id="snote" placeholder="賣出備註（選填）" aria-label="賣出備註" maxlength="200"><button class="bt sell" id="sell">賣出</button>` +
-      `<span class="hint">按賣出 → 以 ${md(A.sell_date)}收盤價成交（盤中按則等收盤後補上）。</span>`;
-  chart($('#invSlot'), t.code, t.buy_price != null ? [{buy: 1, time: t.buy_date, px: t.buy_price}] : []); };
+    ? `<button class="nb" id="cancel">取消買入</button>${sb}<span class="hint">還沒成交，可以取消；${md(t.fill_date)} 09:00 開盤後就不能取消。</span>`
+    : `<input id="snote" placeholder="賣出備註（選填）" aria-label="賣出備註" maxlength="200">${sb}<button class="bt sell" id="sell">賣出</button>` +
+      `<span class="hint">按賣出 → 以 ${md(A.sell_date)}收盤價成交（盤中按則等收盤後補上）。${t.stop != null ? `停損單：當天最低價碰到 ${f2(t.stop)} 就以停損價出場，開盤就跌破則以開盤價出場。` : ''}</span>`;
+  const mk = t.buy_price != null ? [{buy: 1, time: t.buy_date, px: t.buy_price}] : [];
+  chart($('#invSlot'), t.code, t.stop != null ? [...mk, {stop: t.stop}] : mk); };
 $('#invList').addEventListener('click', e => { const b = e.target.closest('.pos'); if (!b) return; cur.inv = b.dataset.i; const t = byId(cur.inv); if (t) retry(t.code); renderInv(); renderInvDetail(); });
 $('#invAct').addEventListener('click', e => { const t = byId(cur.inv); if (!t) return;
   if (e.target.id === 'cancel') emit({type: 'cancel', id: t.id});
+  if (e.target.id === 'stopBtn') askStop(t);
   if (e.target.id === 'sell') { const s = BARS[t.code], note = $('#snote').value.trim();
     const px = s && s.d[s.d.length-1] === A.sell_date ? s.c[s.c.length-1] : null;
     const body = px != null && t.buy_price != null
@@ -484,7 +497,7 @@ const renderDone = () => { const L = doneT(), C2 = L.filter(t => t.status === 'c
   $('#doneTbl').innerHTML = `<thead><tr>${H.map(h => `<th>${h}</th>`).join('')}</tr></thead><tbody>` +
     (L.length ? L.map(t => `<tr data-i="${esc(t.id)}" aria-current="${cur.done === t.id}">` + td(0, esc(t.code)) + td(1, esc(t.name)) + td(2, esc(t.tag)) +
       td(3, md(t.buy_date || t.fill_date), 'num') + td(4, f2(t.buy_price), 'num') + td(5, md(t.sell_date), 'num') +
-      td(6, t.status === 'pending_close' ? '<span class="pend">待收盤</span>' : f2(t.sell_price), 'num') +
+      td(6, t.status === 'pending_close' ? '<span class="pend">待收盤</span>' : f2(t.sell_price) + (t.stop_exit ? ' <span class="tag stp">停損</span>' : ''), 'num') +
       td(7, t.status === 'pending_close' ? '—' : pct(t.ret), 'num ' + (t.status === 'pending_close' ? '' : cls(t.ret))) + td(8, t.days ? t.days + ' 天' : '—', 'num') + `</tr>`).join('')
       : `<tr><td colspan="9">還沒有已出場的紀錄。</td></tr>`) + `</tbody>`;
   $('#nDone').textContent = C2.length; };
@@ -492,7 +505,7 @@ const renderDoneDetail = () => { const t = byId(cur.done);
   if (!t || isOpen(t)) { $('#doneHead').innerHTML = ''; $('#park').appendChild($('#cbox')); $('#doneSlot .cmsg').textContent = ''; return; }
   $('#doneHead').innerHTML = `<h2>${esc(t.code)} ${esc(t.name)}</h2>${t.status === 'pending_close' ? '<span class="pend">待收盤</span>' : `<span class="px num ${cls(t.ret)}">${pct(t.ret)}</span>`}` +
     `<span class="num">${md(t.buy_date || t.fill_date)} 買 ${f2(t.buy_price)} → ${md(t.sell_date)} 賣 ${t.sell_price == null ? '待收盤' : f2(t.sell_price)}</span>` +
-    `<span class="tags">${indTag(t.industry)}${t.note ? `<span class="tag o">${esc(t.note)}</span>` : ''}</span>` +
+    `<span class="tags">${t.stop_exit ? `<span class="tag stp">停損出場 ${f2(t.stop)}</span>` : ''}${indTag(t.industry)}${t.note ? `<span class="tag o">${esc(t.note)}</span>` : ''}</span>` +
     (t.locked ? `<span class="hint warn">${LOCKED}</span>` : '');
   chart($('#doneSlot'), t.code, [{buy: 1, time: t.buy_date, px: t.buy_price}, {time: t.sell_date, px: t.sell_price}]); };
 $('#doneTbl').addEventListener('click', e => { const r = e.target.closest('tr[data-i]'); if (!r) return; cur.done = r.dataset.i; const t = byId(cur.done); if (t) retry(t.code); renderDone(); renderDoneDetail(); });
@@ -502,6 +515,17 @@ const ask = (t, p, ok, kind, fn) => { const d = $('#dlg'); $('#dlgT').textConten
   const b = $('#dlgOk'); b.textContent = ok; b.className = 'bt ' + kind; ask.fn = fn; d.showModal();
   const [a, z] = visible(); d.style.top = Math.max(a + 8, (a + z) / 2 - d.offsetHeight / 2) + 'px'; };
 $('#dlgNo').addEventListener('click', () => $('#dlg').close());
+const askStop = t => { const d = $('#sdlg'), px = lastPx(t.code);
+  $('#sdT').textContent = `${t.code} ${t.name} 停損價`;
+  $('#sdP').textContent = `從 ${md(A.next_open)}起生效（下一個交易日）：當天最低價碰到就以停損價出場，開盤就跌破則以開盤價出場。` +
+    (px != null ? `最新收盤 ${f2(px)}，停損要低於它。` : '');
+  $('#sdIn').value = t.stop == null ? '' : String(t.stop); $('#sdClr').hidden = t.stop == null; askStop.t = t; d.showModal();
+  const [a, z] = visible(); d.style.top = Math.max(a + 8, (a + z) / 2 - d.offsetHeight / 2) + 'px'; };
+$('#sdNo').addEventListener('click', () => $('#sdlg').close());
+$('#sdClr').addEventListener('click', () => { $('#sdlg').close(); emit({type: 'stop', id: askStop.t.id, stop: ''}); });
+$('#sdOk').addEventListener('click', () => { const v = $('#sdIn').value.trim(), t = askStop.t; $('#sdlg').close();
+  if (v || t.stop != null) emit({type: 'stop', id: t.id, stop: v}); });
+$('#sdIn').addEventListener('keydown', e => { if (e.key === 'Enter') $('#sdOk').click(); });
 $('#dlgOk').addEventListener('click', () => { $('#dlg').close(); const f = ask.fn; ask.fn = null; f && f(); });
 $('#reset').addEventListener('click', () => A.mode === 'demo'
   ? ask('清空示範資料？', '示範模式的紀錄只存在這個瀏覽器分頁，清空後重新開始。', '全部清空', 'buy', () => emit({type: 'reset'}))
