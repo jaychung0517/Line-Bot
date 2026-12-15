@@ -7,14 +7,17 @@
 """
 from __future__ import annotations
 
+import math
 from datetime import date, datetime
 
 from sim.rules import (Trade, append_note, can_cancel, combine_tags, fill_buy, fill_sell, holding_days,
-                       is_held, next_trading_day, ret_pct, sell_target_date, status, taipei_now)
-from sim.sheet import HEADER, row_to_trade, trade_to_row
+                       is_held, next_trading_day, ret_pct, sell_target_date, status, stop_exit, stop_hit,
+                       taipei_now)
+from sim.sheet import HEADER, _col, row_to_trade, trade_to_row
 
 STALE_DAYS = 20   # 最後一根 K 棒比今天早超過這麼多天 → 視為下市／停牌，不能買（春節休市約 11 天）
-BUY_COL, SELL_COL, IND_COL = 5, 4, 9   # 補價格寫 F:K；賣出寫 E:K（含備註，J/K 原樣寫回）；補產業寫 J:K
+# 補價格寫 F:M（停損出場要接備註時 E:M）；賣出寫 E:M（含備註，J–M 原樣寫回）；補產業寫 J:M；停損寫 L:M
+BUY_COL, SELL_COL, IND_COL, STOP_COL = 5, 4, 9, 11
 
 
 class LedgerError(Exception):
@@ -40,7 +43,8 @@ def _parse(rows: list[list[str]], today: str) -> list[Trade]:
     head = [str(c).strip() for c in rows[0][:len(HEADER)]] if rows else []
     if head != HEADER:
         raise LedgerError("試算表表頭被改過（例如插入或刪除了欄位），為了不寫錯欄，暫停讀寫。"
-                          f"請把第一列前 {len(HEADER)} 欄恢復成：{'、'.join(HEADER)}（第 L 欄以後可以自由加）")
+                          f"請把第一列前 {len(HEADER)} 欄恢復成：{'、'.join(HEADER)}"
+                          f"（第 {_col(len(HEADER) + 1)} 欄以後可以自由加）")
     got = (row_to_trade(r, i, today) for i, r in enumerate(rows[1:], start=2))
     return [t for t in got if t is not None]
 
@@ -69,19 +73,50 @@ def _with_ret(t: Trade) -> Trade:
 
 
 def _fill(t: Trade, bars: dict) -> None:
-    """用 K 棒補買入價、賣出價。賣出日不早於實際買進那天（臨時休市、假日表沒列到時會發生）。"""
+    """用 K 棒補買入價、賣出價。停損單觸發優先（盤中先於收盤）：賣出日＝觸發日、賣出價＝min(開盤, 停損)、備註接「停損 X 觸發」。
+    賣出日不早於實際買進那天（臨時休市、假日表沒列到時會發生）。"""
     got = fill_buy(t.click, bars)
     if t.buy_price is None and got:
         t.buy_price = got[1]
+    if hit := stop_hit(t, bars):
+        t.sell_date, t.sell_price = hit
+        t.note = append_note(t.note, f"停損 {t.stop:g} 觸發")
+        return
     if t.sell_date and t.sell_price is None:
         if got and t.sell_date < got[0]:
             t.sell_date = got[0]
         t.sell_price = fill_sell(t.sell_date, bars)
 
 
+def parse_stop(s) -> float | None:
+    """輸入框的停損價：空白 → None（不設／清除）；可含千分位逗號；非數字或 ≤ 0 → LedgerError。"""
+    s = str(s or "").strip().replace(",", "")
+    if not s:
+        return None
+    try:
+        x = float(s)
+    except ValueError:
+        raise LedgerError(f"停損價要填數字：{s}") from None
+    if not math.isfinite(x) or x <= 0:
+        raise LedgerError(f"停損價要大於 0：{s}")
+    return x
+
+
+def _check_stop(stop: float | None, bars: dict | None) -> None:
+    if stop is None:
+        return
+    if stop <= 0:
+        raise LedgerError("停損價要大於 0")
+    if bars and bars.get("c"):
+        last = float(bars["c"][-1])
+        if stop >= last:
+            raise LedgerError(f"停損價 {stop:g} 要低於最新收盤價 {last:g}；要出場請按賣出")
+
+
 def buy(store, code: str, name: str, tags: list[str], note: str, now: datetime, bars: dict | None = None,
-        industry: str = "", chain: str = "") -> Trade:
-    """bars 有給就檢查：沒有 K 棒或最後一根太舊（下市、停牌）不能買。industry／chain 寫進 J／K 欄。"""
+        industry: str = "", chain: str = "", stop: float | None = None, holidays: set[str] | None = None) -> Trade:
+    """bars 有給就檢查：沒有 K 棒或最後一根太舊（下市、停牌）不能買。industry／chain 寫進 J／K 欄。
+    stop 有給 → L 停損價、M 生效日＝開盤成交那天（下一個交易日），停損要低於最新收盤價。"""
     if not name:
         raise LedgerError(f"查不到這個股號 {code}，不能買入")
     today = _today(now)
@@ -90,11 +125,13 @@ def buy(store, code: str, name: str, tags: list[str], note: str, now: datetime, 
             raise LedgerError(f"查不到 {code} {name} 的股價資料，不能買入")
         if (date.fromisoformat(today) - date.fromisoformat(bars["d"][-1])).days > STALE_DAYS:
             raise LedgerError(f"{code} {name} 近期沒有交易資料（最後一筆 {bars['d'][-1]}，可能已下市或停牌），不能買入")
+    _check_stop(stop, bars)
     rows = store.read_rows()
     if is_held(_parse(rows, today), code):
         raise LedgerError(f"已持有 {code} {name}，賣出後才能再買")
     t = Trade(click=today, code=code, name=name, tag=combine_tags(tags), note=note.strip(), row=len(rows) + 1,
-              industry=industry, chain=chain)
+              industry=industry, chain=chain, stop=stop,
+              stop_from=None if stop is None else next_trading_day(today, holidays or set()))
     store.append_row(trade_to_row(t))
     return t
 
@@ -120,6 +157,24 @@ def sell(store, key: tuple[str, str], note: str, now: datetime, holidays: set[st
     return t
 
 
+def set_stop(store, key: tuple[str, str], stop: float | None, now: datetime, holidays: set[str],
+             bars: dict | None) -> Trade:
+    """設定／修改（stop 為數字）或清除（None）停損：只寫 L:M，從下一個交易日起生效（不回溯已發生的 K 棒）。"""
+    t = _find(store, key, now)
+    if t.sell_date:
+        raise LedgerError("已按賣出，不能再改停損")
+    _check_stop(stop, bars)
+    t.stop = stop
+    t.stop_from = None if stop is None else next_trading_day(_today(now), holidays)
+    store.update_range(t.row, STOP_COL, trade_to_row(t)[STOP_COL:])
+    return t
+
+
+def needs_stop_check(t: Trade) -> bool:
+    """還沒出場、有生效中的停損：每次補價都要用 K 棒檢查。"""
+    return not t.locked and t.sell_price is None and t.stop is not None and bool(t.stop_from)
+
+
 def needs_price(t: Trade, now: datetime, holidays: set[str]) -> bool:
     return not t.locked and ((t.buy_price is None and status(t, now, holidays) != "pending_open")
                              or bool(t.sell_date and t.sell_price is None))
@@ -132,7 +187,7 @@ def refresh_prices(store, now: datetime, holidays: set[str], get_bars) -> int:
     抓 K 線期間使用者刪列、插列、重置都不會寫錯列。某檔抓不到就跳過。
     """
     today = _today(now)
-    codes = sorted({t.code for t in load_trades(store, today) if needs_price(t, now, holidays)})
+    codes = sorted({t.code for t in load_trades(store, today) if needs_price(t, now, holidays) or needs_stop_check(t)})
     bars_by_code = {}
     for code in codes:
         try:
@@ -144,12 +199,13 @@ def refresh_prices(store, now: datetime, holidays: set[str], get_bars) -> int:
     n = 0
     for t in load_trades(store, today):
         bars = bars_by_code.get(t.code)
-        if not bars or not needs_price(t, now, holidays):
+        if not bars or not (needs_price(t, now, holidays) or needs_stop_check(t)):
             continue
-        before = (t.buy_price, t.sell_date, t.sell_price)
+        before = (t.buy_price, t.sell_date, t.sell_price, t.note)
         _fill(t, bars)
-        if (t.buy_price, t.sell_date, t.sell_price) != before:
-            store.update_range(t.row, BUY_COL, trade_to_row(_with_ret(t))[BUY_COL:])
+        if (t.buy_price, t.sell_date, t.sell_price, t.note) != before:
+            col = SELL_COL if t.note != before[3] else BUY_COL   # 停損出場接了備註才寫 E 欄
+            store.update_range(t.row, col, trade_to_row(_with_ret(t))[col:])
             n += 1
     return n
 
@@ -176,6 +232,18 @@ def fill_industry(store, today: str, lookup) -> int:
             t.industry, t.chain = new
             store.update_range(t.row, IND_COL, trade_to_row(t)[IND_COL:])
             n += 1
+    return n
+
+
+def fill_stop_from(store, today: str, holidays: set[str]) -> int:
+    """試算表手動填了停損價、生效日空白的持有中列 → 生效日補成下一個交易日（不回溯）。回傳寫入筆數。"""
+    n = 0
+    for t in load_trades(store, today):
+        if t.locked or t.stop is None or t.stop_from or t.sell_price is not None:
+            continue
+        t.stop_from = next_trading_day(today, holidays)
+        store.update_range(t.row, STOP_COL, trade_to_row(t)[STOP_COL:])
+        n += 1
     return n
 
 
@@ -217,7 +285,8 @@ def trade_views(trades: list[Trade], bars_by_code: dict, now: datetime, holidays
                     "click": t.click, "status": st, "fill_date": next_trading_day(t.click, holidays),
                     "buy_date": buy_date, "buy_price": t.buy_price, "sell_date": t.sell_date,
                     "sell_price": t.sell_price, "last": last, "ret": ret, "days": days, "locked": t.locked,
-                    "industry": t.industry, "chain": t.chain})
+                    "industry": t.industry, "chain": t.chain, "stop": t.stop, "stop_from": t.stop_from,
+                    "stop_exit": stop_exit(t)})
     return out
 
 

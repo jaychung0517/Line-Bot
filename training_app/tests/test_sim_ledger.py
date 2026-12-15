@@ -5,7 +5,8 @@ import sys
 import unittest
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
-from sim.ledger import (LedgerError, ReadOnlyStore, buy, cancel, fill_industry, load_trades, needs_industry, refresh_prices, reset,
+from sim.ledger import (LedgerError, ReadOnlyStore, buy, cancel, fill_industry, fill_stop_from, load_trades,
+                        needs_industry, parse_stop, set_stop, refresh_prices, reset,
                         sell, should_handle, trade_views)
 from sim.rules import TPE, Trade, status
 from sim.sheet import HEADER, MemoryStore, trade_to_row
@@ -296,3 +297,101 @@ class IndustryTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+
+def sbars(*days):
+    """(日期, 開, 高, 低, 收) → K 棒 dict。"""
+    return {"d": [d[0] for d in days], "o": [d[1] for d in days], "h": [d[2] for d in days],
+            "l": [d[3] for d in days], "c": [d[4] for d in days], "v": [1] * len(days)}
+
+
+D15 = ("2026-12-15", 105.0, 106.0, 101.0, 102.0)
+D16_HIT = ("2026-12-16", 102.0, 103.0, 98.0, 99.0)
+KEY = ("2026-12-14", "2330")
+
+
+def holding(**kw):
+    kw = {"name": "台積電", "buy_price": 105.0, "stop": 100.0, "stop_from": "2026-12-15", **kw}
+    return Trade("2026-12-14", "2330", **kw)
+
+
+class StopTests(unittest.TestCase):
+    def test_parse_stop(self):
+        self.assertEqual(parse_stop("100"), 100.0)
+        self.assertEqual(parse_stop(" 1,050 "), 1050.0)
+        self.assertIsNone(parse_stop(""))
+        for bad in ("abc", "0", "-5"):
+            with self.assertRaises(LedgerError):
+                parse_stop(bad)
+
+    def test_buy_with_stop_starts_on_fill_day(self):
+        s = MemoryStore([HEADER])
+        buy(s, "2330", "台積電", [], "", tpe(12, 14, 20), BARS, stop=100.0, holidays=set())
+        self.assertEqual(s.read_rows()[1][11:], ["100", "2026/12/15"])
+
+    def test_buy_refuses_stop_not_below_last_close(self):
+        s = MemoryStore([HEADER])
+        with self.assertRaises(LedgerError) as e:
+            buy(s, "2330", "台積電", [], "", tpe(12, 14, 20), BARS, stop=129.5, holidays=set())
+        self.assertIn("要低於最新收盤價", str(e.exception))
+        self.assertEqual(s.read_rows(), [HEADER])
+
+    def test_set_stop_writes_only_l_and_m_from_next_trading_day(self):
+        s = store_with(holding(stop=None, stop_from=None, note="原備註", industry="半導體業"))
+        before = s.read_rows()[1]
+        b = sbars(("2026-12-15", 105.0, 112.0, 104.0, 111.0), ("2026-12-16", 111.0, 116.0, 105.0, 115.0))
+        set_stop(s, KEY, 110.0, tpe(12, 16, 20), set(), b)
+        after = s.read_rows()[1]
+        self.assertEqual(after[:11], before[:11])
+        self.assertEqual(after[11:], ["110", "2026/12/17"])
+
+    def test_set_stop_none_clears(self):
+        s = store_with(holding())
+        set_stop(s, KEY, None, tpe(12, 16, 20), set(), None)
+        self.assertEqual(s.read_rows()[1][11:], ["", ""])
+
+    def test_set_stop_refused_after_sell_pressed(self):
+        s = store_with(holding(sell_date="2026-12-16"))
+        with self.assertRaises(LedgerError):
+            set_stop(s, KEY, 99.0, tpe(12, 16, 20), set(), None)
+
+    def test_raised_stop_ignores_lows_before_it_takes_effect(self):
+        s = store_with(holding(stop=None, stop_from=None))
+        b = sbars(("2026-12-15", 105.0, 112.0, 104.0, 111.0), ("2026-12-16", 111.0, 116.0, 105.0, 115.0))
+        set_stop(s, KEY, 110.0, tpe(12, 16, 20), set(), b)
+        self.assertEqual(refresh_prices(s, tpe(12, 16, 21), set(), lambda c: b), 0)
+        b17 = sbars(*zip(*[b[k] for k in "dohlc"]), ("2026-12-17", 114.0, 115.0, 109.0, 112.0))
+        self.assertEqual(refresh_prices(s, tpe(12, 17, 15), set(), lambda c: b17), 1)
+        t = load_trades(s, "2026-12-17")[0]
+        self.assertEqual((t.sell_date, t.sell_price), ("2026-12-17", 110.0))
+
+    def test_refresh_triggers_stop_once(self):
+        s = store_with(holding(note="原備註", industry="半導體業"))
+        b = sbars(D15, D16_HIT)
+        self.assertEqual(refresh_prices(s, tpe(12, 16, 15), set(), lambda c: b), 1)
+        row = s.read_rows()[1]
+        self.assertEqual(row[4:9], ["'原備註；停損 100 觸發", "105", "2026/12/16", "100", "-4.76%"])
+        self.assertEqual(row[9], "'半導體業")
+        self.assertEqual(refresh_prices(s, tpe(12, 16, 16), set(), lambda c: b), 0)
+        self.assertEqual(s.read_rows()[1][4].count("停損"), 1)
+
+    def test_stop_beats_pending_close_sell(self):
+        s = store_with(holding(sell_date="2026-12-16"))
+        refresh_prices(s, tpe(12, 16, 15), set(), lambda c: sbars(D15, D16_HIT))
+        self.assertEqual(load_trades(s, "2026-12-16")[0].sell_price, 100.0)
+
+    def test_manual_stop_gets_next_trading_day_and_no_backfill(self):
+        s = store_with(holding(stop=None, stop_from=None))
+        s.update_range(2, 11, ["100", ""])
+        self.assertEqual(fill_stop_from(s, "2026-12-16", set()), 1)
+        self.assertEqual(s.read_rows()[1][11:], ["100", "2026/12/17"])
+        self.assertEqual(fill_stop_from(s, "2026-12-16", set()), 0)
+        self.assertEqual(refresh_prices(s, tpe(12, 16, 15), set(), lambda c: sbars(D15, D16_HIT)), 0)
+
+    def test_views_carry_stop(self):
+        b = sbars(D15, D16_HIT)
+        open_v, done_v = trade_views([holding(), holding(sell_date="2026-12-16", sell_price=100.0)],
+                                     {"2330": b}, tpe(12, 16, 20), set())
+        self.assertEqual((open_v["stop"], open_v["stop_from"], open_v["stop_exit"]), (100.0, "2026-12-15", False))
+        self.assertTrue(done_v["stop_exit"])
