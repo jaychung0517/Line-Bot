@@ -19,6 +19,7 @@ BASE = "https://ic.tpex.org.tw/"
 DEFAULT_PATH = Path(__file__).with_name("ic_chain.json")
 MIN_CHAINS = 40     # 2026-12 平台有 47 條產業鏈
 MIN_CODES = 1500    # 2026-12 約 2,485 個代碼（含外國企業）
+MAX_FAILED = 1      # 首頁列出的產業鏈最多允許幾條抓不到（被擋或回錯誤頁）
 
 _CHAIN = re.compile(r"introduce\.php\?ic=([A-Z0-9]{4})")
 _NAME = re.compile(r">([^<>]{1,60}?)產業鏈簡介")
@@ -97,9 +98,11 @@ def main(argv=None, fetch=_fetch, sleep: float = 1.0) -> int:
         return 1
     n_chains = len(chain_codes(index))
     data = crawl(lambda u: index if u.endswith("index.php") else fetch(u), sleep)
-    print(f"產業鏈 {n_chains} 條、代碼 {len(data)} 個")
-    if n_chains < MIN_CHAINS or len(data) < MIN_CODES:
-        print(f"數量低於門檻（產業鏈 {MIN_CHAINS}、代碼 {MIN_CODES}），可能網站改版或被擋，不覆寫 {out}")
+    n_ok = len({pair[0] for pairs in data.values() for pair in pairs})   # 真的解析出公司的產業鏈
+    print(f"首頁產業鏈 {n_chains} 條、抓到 {n_ok} 條、代碼 {len(data)} 個")
+    if n_ok < max(MIN_CHAINS, n_chains - MAX_FAILED) or len(data) < MIN_CODES:
+        print(f"數量低於門檻（產業鏈至少 {MIN_CHAINS} 條且最多漏 {MAX_FAILED} 條、代碼 {MIN_CODES}），"
+              f"可能網站改版或被擋，不覆寫 {out}")
         return 1
     today = datetime.now(timezone(timedelta(hours=8))).date().isoformat()
     out.write_text(json.dumps({"updated": today, "source": BASE, "codes": dict(sorted(data.items()))},

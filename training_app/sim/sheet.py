@@ -254,6 +254,17 @@ def ensure_header(store) -> None:
         raise ValueError(f"試算表表頭不符，預期 {'、'.join(HEADER)}；實際 {'、'.join(head)}")
 
 
+def session_store(state, key: tuple, make):
+    """每個瀏覽器分頁一個 store（state 是 st.session_state）：key 加上表頭版本變了才用 make() 重建，重建時確認／延伸表頭。
+    部署後還開著的分頁 key 不同 → 換成新程式的 store、表頭也延伸，不靠只跑一次的 cache_resource。"""
+    full = (*key, tuple(HEADER))
+    if state.get("sim_store_key") != full:
+        store = make()
+        ensure_header(store)
+        state["sim_store"], state["sim_store_key"] = store, full
+    return state["sim_store"]
+
+
 # ── 找／建試算表 ─────────────────────────────────────────
 
 def _bytes_media(data: bytes, mime: str):

@@ -60,6 +60,19 @@ class CrawlTests(unittest.TestCase):
         self.assertEqual(rc, 1)
         self.assertFalse(out.exists())
 
+    def test_main_refuses_when_chain_pages_fail(self):
+        # 首頁列了 5 條，其中 2 條回錯誤頁（HTTP 200 但沒有細項）→ 代碼數夠也不覆寫
+        out = Path(tempfile.mkdtemp()) / "ic_chain.json"
+        ok = self.fake_fetch(5)
+        fetch = lambda u: "<html>error</html>" if u.endswith(("ic=C003", "ic=C004")) else ok(u)
+        old = (chains.MIN_CHAINS, chains.MIN_CODES)
+        chains.MIN_CHAINS, chains.MIN_CODES = 3, 3
+        try:
+            self.assertEqual(chains.main(["--out", str(out)], fetch=fetch, sleep=0), 1)
+        finally:
+            chains.MIN_CHAINS, chains.MIN_CODES = old
+        self.assertFalse(out.exists())
+
     def test_main_writes_when_enough(self):
         out = Path(tempfile.mkdtemp()) / "ic_chain.json"
         old = (chains.MIN_CHAINS, chains.MIN_CODES)

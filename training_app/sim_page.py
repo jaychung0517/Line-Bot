@@ -14,7 +14,7 @@ import streamlit as st
 from sim import chains, ledger, prices, signals
 from sim.gate import FailGate, Memo
 from sim.rules import TPE, next_trading_day, sell_target_date
-from sim.sheet import HEADER, GoogleSheetStore, MemoryStore, drive_and_sheets, open_store
+from sim.sheet import HEADER, GoogleSheetStore, MemoryStore, drive_and_sheets, ensure_header, open_store, session_store
 from sim.ui import sim_desk
 
 REPO = Path(__file__).resolve().parents[1]
@@ -137,6 +137,7 @@ def friendly(e: Exception) -> str:
 def open_sheet() -> tuple[object, str, str, str | None]:
     """回傳 (store, 試算表網址, mode, 錯誤訊息)。缺密鑰或開不起來 → 示範模式（記憶體，不寫入）。"""
     demo = st.session_state.setdefault("sim_demo_store", MemoryStore([HEADER]))
+    ensure_header(demo)   # 部署前開著的分頁：示範表頭跟著延伸
     folder, creds = str(secret(FOLDER_KEY)), _google_creds()
     if not folder or not all(creds):
         return demo, "", "demo", None
@@ -146,11 +147,9 @@ def open_sheet() -> tuple[object, str, str, str | None]:
         return ledger.ReadOnlyStore(MemoryStore([HEADER]), msg), "", "test", msg
     try:
         sid, link = _sheet_target(folder, mode)
-        if st.session_state.get("sim_store_key") != (sid, mode):
-            _, sheets = drive_and_sheets(*creds)  # 每個瀏覽器分頁一個連線物件（googleapiclient 不保證跨執行緒安全）
-            st.session_state["sim_store"] = GoogleSheetStore(sheets, sid)
-            st.session_state["sim_store_key"] = (sid, mode)
-        return st.session_state["sim_store"], link, mode, None
+        # 每個瀏覽器分頁一個連線物件（googleapiclient 不保證跨執行緒安全）；建立時確認／延伸表頭
+        store = session_store(st.session_state, (sid, mode), lambda: GoogleSheetStore(drive_and_sheets(*creds)[1], sid))
+        return store, link, mode, None
     except Exception as e:  # noqa: BLE001 — 設定了試算表卻打不開：唯讀空表，動作一律拒絕，不落到示範資料
         msg = f"無法開啟試算表：{friendly(e)}；這段期間按買賣不會執行，請稍後重新整理"
         return ledger.ReadOnlyStore(MemoryStore([HEADER]), msg), "", mode, msg
@@ -256,8 +255,8 @@ try:
     if fresh and any(ledger.needs_price(t, now, holidays) for t in trades):
         if ledger.refresh_prices(store, now, holidays, lambda c: get_bars(c, today)):
             trades = memo.get((mode, sheet_url, today), read_trades, force=True)
-    # 產業、產業鏈都空白而且查得到的列（例如試算表手動加的）順便補上；查不到的不重讀
-    if fresh and any(not t.locked and not t.industry and not t.chain and any(industry_of(t.code)) for t in trades):
+    # 產業或產業鏈空白、而且現在查得到的列（手動加的、買進時資料源剛好失敗的）順便補上；查不到的不重讀
+    if fresh and any(ledger.needs_industry(t, industry_of) for t in trades):
         if ledger.fill_industry(store, today, industry_of):
             trades = memo.get((mode, sheet_url, today), read_trades, force=True)
     bars_by_code = {t.code: get_bars(t.code, today) for t in trades if t.sell_date is None}

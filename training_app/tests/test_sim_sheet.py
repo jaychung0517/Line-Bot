@@ -8,7 +8,7 @@ import unittest
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from sim.rules import Trade
 from sim.sheet import (BASE_HEADER, HEADER, LIVE_NAME, OLD_HEADER, TEST_NAME, GoogleSheetStore, MemoryStore, drive_and_sheets,
-                       ensure_header, open_store, row_to_trade, trade_to_row)
+                       ensure_header, open_store, row_to_trade, session_store, trade_to_row)
 
 TODAY = "2026-12-12"
 CASES = [
@@ -131,6 +131,32 @@ class IndustryColumnTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             ensure_header(s)
         self.assertEqual(s.read_rows()[0], list(BASE_HEADER) + ["心得"])
+
+
+class SessionStoreTests(unittest.TestCase):
+    def test_tab_open_before_deploy_gets_new_store_and_extended_header(self):
+        # 部署前就開著的分頁：session 裡是舊程式的連線物件（舊 key），試算表還是 9 欄
+        sheet = MemoryStore([list(BASE_HEADER), ["2026/12/15", "2330"]])
+        state = {"sim_store": object(), "sim_store_key": ("sid", "live")}
+        self.assertIs(session_store(state, ("sid", "live"), lambda: sheet), sheet)
+        self.assertEqual(sheet.read_rows()[0], HEADER)
+
+    def test_same_tab_reuses_store(self):
+        made = []
+
+        def make():
+            made.append(1)
+            return MemoryStore([HEADER])
+        state = {}
+        a = session_store(state, ("sid", "live"), make)
+        self.assertIs(session_store(state, ("sid", "live"), make), a)
+        self.assertEqual(len(made), 1)
+
+    def test_custom_header_raises_and_is_checked_again_next_time(self):
+        state = {}
+        with self.assertRaises(ValueError):
+            session_store(state, ("sid", "live"), lambda: MemoryStore([list(BASE_HEADER) + ["心得"]]))
+        self.assertNotIn("sim_store", state)
 
 
 class HeaderTests(unittest.TestCase):

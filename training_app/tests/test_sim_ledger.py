@@ -5,7 +5,7 @@ import sys
 import unittest
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
-from sim.ledger import (LedgerError, ReadOnlyStore, buy, cancel, fill_industry, load_trades, refresh_prices, reset,
+from sim.ledger import (LedgerError, ReadOnlyStore, buy, cancel, fill_industry, load_trades, needs_industry, refresh_prices, reset,
                         sell, should_handle, trade_views)
 from sim.rules import TPE, Trade, status
 from sim.sheet import HEADER, MemoryStore, trade_to_row
@@ -238,6 +238,10 @@ def lookup(code):
     return IND.get(code, ("", ""))
 
 
+def astuple_ind(t):
+    return (t.industry, t.chain)
+
+
 class IndustryTests(unittest.TestCase):
     def test_buy_writes_industry(self):
         s = MemoryStore([HEADER])
@@ -248,11 +252,25 @@ class IndustryTests(unittest.TestCase):
     def test_fill_industry_fills_blank_rows_only(self):
         s = store_with(Trade("2026-12-15", "1795", "美時"),
                        Trade("2026-12-15", "2330", "台積電", industry="手動填的", chain=""))
-        self.assertEqual(fill_industry(s, "2026-12-15", lookup), 1)
+        self.assertEqual(fill_industry(s, "2026-12-15", lookup), 2)
         a, b = load_trades(s, "2026-12-15")
         self.assertEqual((a.industry, a.chain), IND["1795"])
-        self.assertEqual((b.industry, b.chain), ("手動填的", ""))   # 使用者自己填的不覆寫
+        self.assertEqual((b.industry, b.chain), ("手動填的", IND["2330"][1]))   # 自己填的不覆寫，空白的那格照補
         self.assertEqual(fill_industry(s, "2026-12-15", lookup), 0)
+
+    def test_fill_industry_fills_industry_missed_at_buy(self):
+        # 買進時 FinMind 剛好失敗：只寫到產業鏈，產業留白 → 之後補得到
+        s = store_with(Trade("2026-12-15", "1795", "美時", chain="製藥：中、西藥製劑"))
+        self.assertEqual(fill_industry(s, "2026-12-15", lookup), 1)
+        self.assertEqual(astuple_ind(load_trades(s, "2026-12-15")[0]), IND["1795"])
+
+    def test_needs_industry_only_when_a_blank_cell_can_be_filled(self):
+        half = Trade("2026-12-15", "1795", "美時", row=2, chain="製藥：中、西藥製劑")
+        self.assertTrue(needs_industry(half, lookup))
+        self.assertFalse(needs_industry(Trade("2026-12-15", "1795", "美時", row=2, industry="生技醫療業", chain="x"), lookup))
+        self.assertFalse(needs_industry(Trade("2026-12-15", "0050", "元大台灣50", row=2), lookup))   # 查不到
+        self.assertFalse(needs_industry(Trade("2026-12-15", "1795", "美時", row=2, locked=True), lookup))
+        self.assertFalse(needs_industry(half, lambda c: ("", "製藥：中、西藥製劑")))   # 還是查不到產業：不必寫
 
     def test_fill_industry_skips_unknown_and_locked(self):
         s = store_with(Trade("2026-12-15", "0050", "元大台灣50"))

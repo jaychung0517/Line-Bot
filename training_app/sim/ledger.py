@@ -154,15 +154,26 @@ def refresh_prices(store, now: datetime, holidays: set[str], get_bars) -> int:
     return n
 
 
+def _industry_fill(t: Trade, lookup) -> tuple[str, str] | None:
+    """產業、產業鏈各自只補空白的那格（已有內容一律不覆寫）；沒有可補的、改壞（locked）的列回傳 None。"""
+    if t.locked or (t.industry and t.chain):
+        return None
+    ind, ch = lookup(t.code)
+    new = (t.industry or ind or "", t.chain or ch or "")
+    return new if new != (t.industry, t.chain) else None
+
+
+def needs_industry(t: Trade, lookup) -> bool:
+    return _industry_fill(t, lookup) is not None
+
+
 def fill_industry(store, today: str, lookup) -> int:
-    """產業、產業鏈兩欄都空白的列補上 lookup(code) → (產業, 產業鏈)；查不到、改壞（locked）的列不寫。回傳寫入筆數。
-    lookup 只查記憶體裡的對照表，讀完就寫，不必像補價格那樣重讀。"""
+    """產業、產業鏈空白的格子補上 lookup(code) → (產業, 產業鏈)；查不到的留白下次再補，改壞（locked）的列不寫。
+    回傳寫入筆數。lookup 只查記憶體裡的對照表，讀完就寫，不必像補價格那樣重讀。"""
     n = 0
     for t in load_trades(store, today):
-        if t.locked or t.industry or t.chain:
-            continue
-        t.industry, t.chain = lookup(t.code)
-        if t.industry or t.chain:
+        if (new := _industry_fill(t, lookup)) is not None:
+            t.industry, t.chain = new
             store.update_range(t.row, IND_COL, trade_to_row(t)[IND_COL:])
             n += 1
     return n
