@@ -7,7 +7,7 @@ import unittest
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from sim.rules import Trade
-from sim.sheet import (HEADER, LIVE_NAME, OLD_HEADER, TEST_NAME, GoogleSheetStore, MemoryStore, drive_and_sheets,
+from sim.sheet import (BASE_HEADER, HEADER, LIVE_NAME, OLD_HEADER, TEST_NAME, GoogleSheetStore, MemoryStore, drive_and_sheets,
                        ensure_header, open_store, row_to_trade, trade_to_row)
 
 TODAY = "2026-12-12"
@@ -103,6 +103,36 @@ class HandEditTests(unittest.TestCase):
         self.assertEqual(s.read_rows()[1], ["12/9/2026", "1795", "美時", "x", "n", "121", "", "", ""])
 
 
+class IndustryColumnTests(unittest.TestCase):
+    def test_row_has_industry_columns(self):
+        t = Trade("2026-12-15", "2330", "台積電", "自選", industry="半導體業", chain="半導體：IC/晶圓製造")
+        row = trade_to_row(t)
+        self.assertEqual(len(HEADER), 11)
+        self.assertEqual(HEADER[9:], ["產業", "產業鏈"])
+        self.assertEqual(row[9:], ["'半導體業", "'半導體：IC/晶圓製造"])
+        back = row_to_trade([c[1:] if c.startswith("'") else c for c in row], 2, "2026-12-15")
+        self.assertEqual((back.industry, back.chain), ("半導體業", "半導體：IC/晶圓製造"))
+
+    def test_formula_like_industry_is_text(self):
+        self.assertEqual(trade_to_row(Trade("2026-12-15", "2330", industry="=x"))[9], "'=x")
+
+    def test_nine_column_row_reads_blank_industry(self):
+        t = row_to_trade(["2026/12/15", "2330", "台積電", "自選", "", "待開盤", "", "", ""], 2, "2026-12-15")
+        self.assertEqual((t.industry, t.chain), ("", ""))
+
+    def test_nine_column_header_is_extended(self):
+        s = MemoryStore([list(BASE_HEADER), ["2026/12/15", "2330"]])
+        ensure_header(s)
+        self.assertEqual(s.read_rows()[0], HEADER)
+        self.assertEqual(s.read_rows()[1], ["2026/12/15", "2330"])
+
+    def test_custom_column_j_is_not_overwritten(self):
+        s = MemoryStore([list(BASE_HEADER) + ["心得"]])
+        with self.assertRaises(ValueError):
+            ensure_header(s)
+        self.assertEqual(s.read_rows()[0], list(BASE_HEADER) + ["心得"])
+
+
 class HeaderTests(unittest.TestCase):
     def test_empty_sheet_gets_header(self):
         s = MemoryStore([])
@@ -187,6 +217,12 @@ class GoogleStoreTests(unittest.TestCase):
         GoogleSheetStore(fs, "SID").read_rows()
         kw = [kw for name, kw in fs.log if name == "values.get"][0]
         self.assertEqual((kw["valueRenderOption"], kw["dateTimeRenderOption"]), ("UNFORMATTED_VALUE", "SERIAL_NUMBER"))
+
+    def test_read_rows_covers_industry_columns(self):
+        fs = FakeSheets()
+        GoogleSheetStore(fs, "SID").read_rows()
+        kw = [kw for name, kw in fs.log if name == "values.get"][0]
+        self.assertEqual(kw["range"], "'我的觀察清單'!A1:K")   # 讀到 J「產業」、K「產業鏈」
 
     def test_update_range_a1(self):
         fs = FakeSheets()

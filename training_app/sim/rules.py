@@ -30,6 +30,8 @@ class Trade:
     ret: float | None = None
     row: int | None = None
     locked: bool = False   # 價格／日期欄被手動改成認不出來的內容：只顯示，不寫入
+    industry: str = ""     # J 欄：官方產業別（FinMind TaiwanStockInfo）
+    chain: str = ""        # K 欄：櫃買產業價值鏈細分類（參考用）
 
     @property
     def key(self) -> tuple[str, str]:

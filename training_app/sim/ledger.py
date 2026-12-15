@@ -40,7 +40,7 @@ def _parse(rows: list[list[str]], today: str) -> list[Trade]:
     head = [str(c).strip() for c in rows[0][:len(HEADER)]] if rows else []
     if head != HEADER:
         raise LedgerError("試算表表頭被改過（例如插入或刪除了欄位），為了不寫錯欄，暫停讀寫。"
-                          f"請把第一列前 {len(HEADER)} 欄恢復成：{'、'.join(HEADER)}（第 J 欄以後可以自由加）")
+                          f"請把第一列前 {len(HEADER)} 欄恢復成：{'、'.join(HEADER)}（第 L 欄以後可以自由加）")
     got = (row_to_trade(r, i, today) for i, r in enumerate(rows[1:], start=2))
     return [t for t in got if t is not None]
 

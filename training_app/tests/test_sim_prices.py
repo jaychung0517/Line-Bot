@@ -128,5 +128,39 @@ class MarketTests(unittest.TestCase):
             self.assertEqual(set(P.fetch_changes()), {"6488"})
 
 
+INFO = [
+    {"industry_category": "半導體業", "stock_id": "2330", "stock_name": "台積電", "type": "twse", "date": "2024-01-02"},
+    {"industry_category": "電子工業", "stock_id": "2330", "stock_name": "台積電", "type": "twse", "date": "2024-01-02"},
+    {"industry_category": "其他電子類", "stock_id": "6180", "stock_name": "橘子", "type": "tpex", "date": "2024-01-02"},
+    {"industry_category": "光電業", "stock_id": "3019", "stock_name": "亞光", "type": "twse", "date": "2020-01-02"},
+    {"industry_category": "電腦及週邊設備業", "stock_id": "3019", "stock_name": "亞光", "type": "twse", "date": "2024-05-02"},
+    {"industry_category": "其他", "stock_id": "9999", "stock_name": "測", "type": "twse", "date": "2024-01-02"},
+    {"industry_category": "光電業", "stock_id": "9999", "stock_name": "測", "type": "twse", "date": "2024-01-02"},
+    {"industry_category": "ETF", "stock_id": "0050", "stock_name": "元大台灣50", "type": "twse", "date": "2024-01-02"},
+    {"industry_category": "存託憑證", "stock_id": "9105", "stock_name": "泰金寶-DR", "type": "twse", "date": "2024-01-02"},
+    {"industry_category": "生技醫療業", "stock_id": "6589", "stock_name": "台康生技", "type": "emerging", "date": "2025-01-02"},
+    {"industry_category": "化學生技醫療", "stock_id": "6589", "stock_name": "台康生技", "type": "tpex", "date": "2024-01-02"},
+]
+
+
+class IndustryTests(unittest.TestCase):
+    def test_industry_map_follows_research_rules(self):
+        m = P.industry_map(INFO)
+        self.assertEqual(m["2330"], "半導體業")          # 有細類就去掉母類「電子工業」
+        self.assertEqual(m["6180"], "其他電子業")        # 同義名稱合併（與研究相同）
+        self.assertEqual(m["3019"], "電腦及週邊設備業")  # 取最新日期
+        self.assertEqual(m["9999"], "光電業")            # 同日優先非「其他」
+        self.assertEqual(m["0050"], "ETF")
+        self.assertEqual(m["9105"], "存託憑證")
+        self.assertEqual(m["6589"], "化學生技醫療")      # 上市櫃那列優先於興櫃
+
+    def test_fetch_stock_info_returns_names_and_industries(self):
+        with mock.patch.object(P, "_get_json", return_value={"data": INFO}):
+            names, inds = P.fetch_stock_info("tok")
+        self.assertEqual((names["2330"], inds["2330"]), ("台積電", "半導體業"))
+        with mock.patch.object(P, "_get_json", side_effect=OSError("down")):
+            self.assertEqual(P.fetch_stock_info(), ({}, {}))
+
+
 if __name__ == "__main__":
     unittest.main()

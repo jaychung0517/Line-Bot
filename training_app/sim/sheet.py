@@ -12,7 +12,8 @@ from datetime import date, timedelta
 
 from sim.rules import Trade, ret_pct
 
-HEADER = ["日期", "代碼", "名稱", "型態／理由", "備註", "買入價", "賣出日期", "賣出價", "報酬率"]
+HEADER = ["日期", "代碼", "名稱", "型態／理由", "備註", "買入價", "賣出日期", "賣出價", "報酬率", "產業", "產業鏈"]
+BASE_HEADER = HEADER[:9]   # 2026-12-15 前的 9 欄格式：開啟時自動補上 J1:K1
 OLD_HEADER = ["日期", "代碼", "型態／理由", "備註"]
 TEST_NAME = "模擬下單_測試"
 LIVE_NAME = "我的觀察清單"
@@ -59,6 +60,8 @@ def trade_to_row(t: Trade) -> list[str]:
         _slash(t.sell_date),
         sell_price,
         "" if t.ret is None else f"{t.ret:.2f}%",  # 不能加「+」：試算表會當成公式、顯示成小數
+        _text(t.industry or ""),
+        _text(t.chain or ""),
     ]
 
 
@@ -120,7 +123,8 @@ def row_to_trade(row: list, rownum: int, today: str) -> Trade | None:
               or (sell is not None and sell_date is None))
     ret = ret_pct(buy, sell) if buy is not None and sell is not None else None
     return Trade(click=click, code=code, name=_unquote(cells[2]), tag=_unquote(cells[3]), note=_unquote(cells[4]),
-                 buy_price=buy, sell_date=sell_date, sell_price=sell, ret=ret, row=rownum, locked=locked)
+                 buy_price=buy, sell_date=sell_date, sell_price=sell, ret=ret, row=rownum, locked=locked,
+                 industry=_unquote(cells[9]), chain=_unquote(cells[10]))
 
 
 # ── 存取 ────────────────────────────────────────────────
@@ -196,7 +200,7 @@ class GoogleSheetStore:
         self.api.batchUpdate(spreadsheetId=self.id, body={"requests": [request]}).execute()
 
     def read_rows(self) -> list[list[str]]:
-        got = self.api.values().get(spreadsheetId=self.id, range=self._range("A1:I"),
+        got = self.api.values().get(spreadsheetId=self.id, range=self._range(f"A1:{_col(len(HEADER))}"),
                                     valueRenderOption="UNFORMATTED_VALUE",  # 不受儲存格顯示格式影響
                                     dateTimeRenderOption="SERIAL_NUMBER").execute()
         return [[str(c) for c in r] for r in got.get("values", [])]
@@ -237,10 +241,12 @@ def ensure_header(store) -> None:
     head = [c.strip() for c in rows[0]] if rows else []
     while head and not head[-1]:
         head.pop()
-    if head == HEADER:
+    if head[:len(HEADER)] == HEADER:
         return
     if not head:
         store.write_header(HEADER)
+    elif head[:len(BASE_HEADER)] == BASE_HEADER and not any(head[len(BASE_HEADER):len(HEADER)]):
+        store.update_range(1, len(BASE_HEADER), HEADER[len(BASE_HEADER):])   # 只寫 J1:K1，L 欄以後不動
     elif head == OLD_HEADER:
         store.insert_column(2)
         store.write_header(HEADER)

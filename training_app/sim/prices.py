@@ -107,12 +107,49 @@ def fetch_bars(code: str, end: str, years: int = 5, token: str = "", now: dateti
     return _drop_intraday(_yf_bars(code, start, end) or _empty(), now)
 
 
-def fetch_names(token: str = "") -> dict[str, str]:
+# 產業分類：規則與 research_v2/mainline/events.load_industry 相同（研究的「主流產業熱度」用同一套），
+# 這裡用 dict 實作、不引入 pandas。
+_IND_EXCLUDE = {"ETF", "上櫃指數股票型基金(ETF)", "上櫃ETF", "所有證券", "創新板股票", "創新版股票", "存託憑證",
+                "Index", "ETN", "指數投資證券(ETN)", "受益證券", "大盤"}
+_IND_RENAME = {"其他電子類": "其他電子業", "數位雲端類": "數位雲端", "居家生活類": "居家生活", "綠能環保類": "綠能環保",
+               "運動休閒類": "運動休閒", "電子通路類": "電子通路業", "農業科技業": "農業科技", "觀光事業": "觀光餐旅",
+               "金融業": "金融保險"}
+_IND_PARENT = {"電子工業"}
+
+
+def industry_map(rows: list[dict]) -> dict[str, str]:
+    """TaiwanStockInfo → {代碼: 產業}。有細類時去掉母類「電子工業」；上市櫃列優先、最新日期優先、同日優先非「其他」。
+    只有排除類別（ETF、存託憑證…）的代碼：含 ETF 的寫「ETF」，其他照原名。"""
+    by: dict[str, list[dict]] = {}
+    for r in rows:
+        code, cat = str(r.get("stock_id") or ""), str(r.get("industry_category") or "").strip()
+        if code and cat:
+            by.setdefault(code, []).append({**r, "cat": _IND_RENAME.get(cat, cat)})
+    out = {}
+    for code, rs in by.items():
+        keep = [r for r in rs if r["cat"] not in _IND_EXCLUDE]
+        if not keep:
+            out[code] = "ETF" if any("ETF" in r["cat"] for r in rs) else rs[0]["cat"]
+            continue
+        if any(r["cat"] not in _IND_PARENT for r in keep):
+            keep = [r for r in keep if r["cat"] not in _IND_PARENT]
+        best = max(keep, key=lambda r: (r.get("type") in ("twse", "tpex"), str(r.get("date") or ""), r["cat"] != "其他"))
+        out[code] = best["cat"]
+    return out
+
+
+def fetch_stock_info(token: str = "") -> tuple[dict[str, str], dict[str, str]]:
+    """（{代碼: 名稱}, {代碼: 產業}）；抓不到回傳兩個空 dict。"""
     try:
         data = _finmind("TaiwanStockInfo", token).get("data") or []
     except Exception:  # noqa: BLE001
-        return {}
-    return {str(r["stock_id"]): str(r["stock_name"]) for r in data if r.get("stock_id") and r.get("stock_name")}
+        return {}, {}
+    names = {str(r["stock_id"]): str(r["stock_name"]) for r in data if r.get("stock_id") and r.get("stock_name")}
+    return names, industry_map(data)
+
+
+def fetch_names(token: str = "") -> dict[str, str]:
+    return fetch_stock_info(token)[0]
 
 
 def _is_closed(name: str, desc: str) -> bool:
