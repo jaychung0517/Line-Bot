@@ -12,8 +12,9 @@ from datetime import date, timedelta
 
 from sim.rules import Trade, ret_pct
 
-HEADER = ["日期", "代碼", "名稱", "型態／理由", "備註", "買入價", "賣出日期", "賣出價", "報酬率", "產業", "產業鏈"]
-BASE_HEADER = HEADER[:9]   # 2026-12-15 前的 9 欄格式：開啟時自動補上 J1:K1
+HEADER = ["日期", "代碼", "名稱", "型態／理由", "備註", "買入價", "賣出日期", "賣出價", "報酬率", "產業", "產業鏈",
+          "停損價", "停損生效日"]
+BASE_HEADER = HEADER[:9]   # 2026-12-15 前的 9 欄格式：開啟時自動補上缺的表頭格（J1:M1）
 OLD_HEADER = ["日期", "代碼", "型態／理由", "備註"]
 TEST_NAME = "模擬下單_測試"
 LIVE_NAME = "我的觀察清單"
@@ -62,6 +63,8 @@ def trade_to_row(t: Trade) -> list[str]:
         "" if t.ret is None else f"{t.ret:.2f}%",  # 不能加「+」：試算表會當成公式、顯示成小數
         _text(t.industry or ""),
         _text(t.chain or ""),
+        "" if t.stop is None else _num(t.stop),
+        _slash(t.stop_from),
     ]
 
 
@@ -117,14 +120,17 @@ def row_to_trade(row: list, rownum: int, today: str) -> Trade | None:
     if click is None or code is None:
         return None
     buy, sell_date, sell = _price(cells[5]), _date(cells[6], today), _price(cells[7])
+    stop, stop_from = _price(cells[11]), _date(cells[12], today)
     locked = ((cells[5] not in ("", PENDING_BUY) and buy is None)
               or (cells[6] != "" and sell_date is None)
               or (cells[7] not in ("", PENDING_SELL) and sell is None)
-              or (sell is not None and sell_date is None))
+              or (sell is not None and sell_date is None)
+              or (cells[11] != "" and stop is None)
+              or (cells[12] != "" and stop_from is None))
     ret = ret_pct(buy, sell) if buy is not None and sell is not None else None
     return Trade(click=click, code=code, name=_unquote(cells[2]), tag=_unquote(cells[3]), note=_unquote(cells[4]),
                  buy_price=buy, sell_date=sell_date, sell_price=sell, ret=ret, row=rownum, locked=locked,
-                 industry=_unquote(cells[9]), chain=_unquote(cells[10]))
+                 industry=_unquote(cells[9]), chain=_unquote(cells[10]), stop=stop, stop_from=stop_from)
 
 
 # ── 存取 ────────────────────────────────────────────────
@@ -236,6 +242,11 @@ class GoogleSheetStore:
                                          "inheritFromBefore": index > 0}})
 
 
+def _same_prefix(head: list[str]) -> int:
+    """head 與 HEADER 從頭算起相同的欄數。"""
+    return next((i for i, h in enumerate(HEADER) if i >= len(head) or head[i] != h), len(HEADER))
+
+
 def ensure_header(store) -> None:
     rows = store.read_rows()
     head = [c.strip() for c in rows[0]] if rows else []
@@ -245,8 +256,8 @@ def ensure_header(store) -> None:
         return
     if not head:
         store.write_header(HEADER)
-    elif head[:len(BASE_HEADER)] == BASE_HEADER and not any(head[len(BASE_HEADER):len(HEADER)]):
-        store.update_range(1, len(BASE_HEADER), HEADER[len(BASE_HEADER):])   # 只寫 J1:K1，L 欄以後不動
+    elif (k := _same_prefix(head)) >= len(BASE_HEADER) and not any(head[k:len(HEADER)]):
+        store.update_range(1, k, HEADER[k:])   # 只寫缺的表頭格（9 欄 → J1:M1、11 欄 → L1:M1），之後的欄不動
     elif head == OLD_HEADER:
         store.insert_column(2)
         store.write_header(HEADER)

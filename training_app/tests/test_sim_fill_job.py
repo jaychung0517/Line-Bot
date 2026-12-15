@@ -63,7 +63,7 @@ class FillJobTests(unittest.TestCase):
         rows = live.read_rows()
         self.assertEqual(rows[0], HEADER)
         self.assertEqual(rows[1][5], "121")
-        self.assertEqual(rows[1][9:], ["'生技醫療業", "'製藥：中、西藥製劑"])
+        self.assertEqual(rows[1][9:11], ["'生技醫療業", "'製藥：中、西藥製劑"])
         self.assertIn("我的觀察清單：補 1 筆價格、1 筆產業", out)
 
     def test_custom_column_j_is_left_alone(self):

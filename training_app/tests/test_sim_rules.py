@@ -6,7 +6,8 @@ import unittest
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from sim.rules import (TPE, Trade, append_note, can_cancel, combine_tags, fill_buy, fill_sell, holding_days,
-                       is_held, is_trading_day, next_trading_day, ret_pct, sell_target_date, status)
+                       is_held, is_trading_day, next_trading_day, ret_pct, sell_target_date, status, stop_exit,
+                       stop_hit)
 
 BARS = {"d": ["2026-12-09", "2026-12-10", "2026-12-11"], "o": [118.0, 119.5, 121.0], "h": [120.0, 126.0, 135.0],
         "l": [117.0, 119.0, 119.0], "c": [119.0, 125.0, 129.5], "v": [1000, 2000, 9726]}
@@ -89,3 +90,59 @@ class HelperTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+def sbars(*days):
+    """(日期, 開, 高, 低, 收) → K 棒 dict。"""
+    return {"d": [d[0] for d in days], "o": [d[1] for d in days], "h": [d[2] for d in days],
+            "l": [d[3] for d in days], "c": [d[4] for d in days], "v": [1] * len(days)}
+
+
+D15 = ("2026-12-15", 105.0, 106.0, 101.0, 102.0)
+
+
+def held(**kw):
+    kw = {"buy_price": 105.0, "stop": 100.0, "stop_from": "2026-12-15", **kw}
+    return Trade("2026-12-14", "2330", **kw)
+
+
+class StopHitTests(unittest.TestCase):
+    def test_touched_intraday_sells_at_stop(self):
+        b = sbars(D15, ("2026-12-16", 102.0, 103.0, 98.0, 99.0))
+        self.assertEqual(stop_hit(held(), b), ("2026-12-16", 100.0))
+
+    def test_gap_below_stop_sells_at_open(self):
+        b = sbars(D15, ("2026-12-16", 99.0, 99.5, 97.0, 98.0))
+        self.assertEqual(stop_hit(held(), b), ("2026-12-16", 99.0))
+
+    def test_not_touched_keeps_holding(self):
+        b = sbars(D15, ("2026-12-16", 102.0, 103.0, 100.5, 101.0))
+        self.assertIsNone(stop_hit(held(), b))
+
+    def test_lows_before_effective_date_are_ignored(self):
+        b = sbars(("2026-12-15", 105.0, 106.0, 99.0, 102.0), ("2026-12-16", 102.0, 103.0, 100.5, 101.0))
+        self.assertIsNone(stop_hit(held(stop_from="2026-12-16"), b))
+
+    def test_buy_day_opening_below_stop_exits_at_open(self):
+        b = sbars(("2026-12-15", 97.0, 98.0, 96.0, 97.5))
+        self.assertEqual(stop_hit(held(buy_price=None), b), ("2026-12-15", 97.0))
+
+    def test_stop_beats_pending_close_sell_same_day(self):
+        b = sbars(D15, ("2026-12-16", 102.0, 103.0, 98.0, 99.0))
+        self.assertEqual(stop_hit(held(sell_date="2026-12-16"), b), ("2026-12-16", 100.0))
+
+    def test_pending_sell_ends_the_window(self):
+        b = sbars(D15, ("2026-12-16", 102.0, 103.0, 100.5, 101.0), ("2026-12-17", 95.0, 96.0, 90.0, 91.0))
+        self.assertIsNone(stop_hit(held(sell_date="2026-12-16"), b))
+
+    def test_no_check_when_closed_locked_or_unset(self):
+        b = sbars(D15, ("2026-12-16", 99.0, 99.5, 97.0, 98.0))
+        for t in (held(sell_date="2026-12-16", sell_price=98.0), held(locked=True), held(stop=None),
+                  held(stop_from=None)):
+            self.assertIsNone(stop_hit(t, b))
+
+    def test_stop_exit(self):
+        self.assertTrue(stop_exit(held(stop_from="2026-12-16", sell_date="2026-12-16", sell_price=100.0)))
+        self.assertFalse(stop_exit(held(stop_from="2026-12-16", sell_date="2026-12-15", sell_price=99.0)))
+        self.assertFalse(stop_exit(held(sell_date="2026-12-16", sell_price=105.0)))
+        self.assertFalse(stop_exit(held(stop=None, sell_date="2026-12-16", sell_price=90.0)))

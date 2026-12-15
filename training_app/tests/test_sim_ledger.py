@@ -84,7 +84,7 @@ class SellRefreshTests(unittest.TestCase):
         s = store_with(Trade("2026-12-09", "1795", "美時", "低檔爆量轉強", "買點", buy_price=119.5))
         t = sell(s, ("2026-12-09", "1795"), "停利", tpe(12, 11, 21), HOL, BARS)
         self.assertEqual((t.sell_date, t.sell_price, t.ret, t.note), ("2026-12-11", 129.5, 8.37, "買點；停利"))
-        self.assertEqual(s.read_rows()[1][6:], ["2026/12/11", "129.5", "8.37%", "", ""])
+        self.assertEqual(s.read_rows()[1][6:], ["2026/12/11", "129.5", "8.37%", "", "", "", ""])
 
     def test_intraday_sell_waits_for_close_then_refresh(self):
         s = store_with(Trade("2026-12-09", "1795", "美時", buy_price=119.5))

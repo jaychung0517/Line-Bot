@@ -107,9 +107,9 @@ class IndustryColumnTests(unittest.TestCase):
     def test_row_has_industry_columns(self):
         t = Trade("2026-12-15", "2330", "台積電", "自選", industry="半導體業", chain="半導體：IC/晶圓製造")
         row = trade_to_row(t)
-        self.assertEqual(len(HEADER), 11)
-        self.assertEqual(HEADER[9:], ["產業", "產業鏈"])
-        self.assertEqual(row[9:], ["'半導體業", "'半導體：IC/晶圓製造"])
+        self.assertEqual(len(HEADER), 13)
+        self.assertEqual(HEADER[9:11], ["產業", "產業鏈"])
+        self.assertEqual(row[9:11], ["'半導體業", "'半導體：IC/晶圓製造"])
         back = row_to_trade([c[1:] if c.startswith("'") else c for c in row], 2, "2026-12-15")
         self.assertEqual((back.industry, back.chain), ("半導體業", "半導體：IC/晶圓製造"))
 
@@ -131,6 +131,45 @@ class IndustryColumnTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             ensure_header(s)
         self.assertEqual(s.read_rows()[0], list(BASE_HEADER) + ["心得"])
+
+
+class StopColumnTests(unittest.TestCase):
+    def test_header_has_stop_columns(self):
+        self.assertEqual(HEADER[11:], ["停損價", "停損生效日"])
+
+    def test_stop_round_trip(self):
+        row = trade_to_row(Trade("2026-12-14", "2330", "台積電", stop=100.5, stop_from="2026-12-16"))
+        self.assertEqual(row[11:], ["100.5", "2026/12/16"])
+        back = row_to_trade(row, 2, "2026-12-16")
+        self.assertEqual((back.stop, back.stop_from, back.locked), (100.5, "2026-12-16", False))
+
+    def test_unreadable_stop_cells_lock_the_row(self):
+        base = trade_to_row(Trade("2026-12-14", "2330", "台積電"))[:11]
+        self.assertTrue(row_to_trade(base + ["abc", ""], 2, "2026-12-16").locked)
+        self.assertTrue(row_to_trade(base + ["100", "下週"], 2, "2026-12-16").locked)
+
+    def test_manual_stop_without_date_is_read(self):
+        base = trade_to_row(Trade("2026-12-14", "2330", "台積電"))[:11]
+        t = row_to_trade(base + ["100", ""], 2, "2026-12-16")
+        self.assertEqual((t.stop, t.stop_from, t.locked), (100.0, None, False))
+
+    def test_eleven_column_header_gets_l_and_m_only(self):
+        data = ["2026/12/14", "6697", "東捷資訊", "x", "", "58.4", "", "", "", "資訊服務業", "人工智慧"]
+        s = MemoryStore([HEADER[:11], data])
+        ensure_header(s)
+        self.assertEqual(s.read_rows(), [HEADER, data])
+
+    def test_nine_column_header_gets_j_to_m(self):
+        s = MemoryStore([list(BASE_HEADER)])
+        ensure_header(s)
+        self.assertEqual(s.read_rows()[0], HEADER)
+
+    def test_custom_column_l_is_not_overwritten(self):
+        head = HEADER[:11] + ["心得"]
+        s = MemoryStore([head])
+        with self.assertRaises(ValueError):
+            ensure_header(s)
+        self.assertEqual(s.read_rows()[0], head)
 
 
 class SessionStoreTests(unittest.TestCase):
@@ -248,7 +287,7 @@ class GoogleStoreTests(unittest.TestCase):
         fs = FakeSheets()
         GoogleSheetStore(fs, "SID").read_rows()
         kw = [kw for name, kw in fs.log if name == "values.get"][0]
-        self.assertEqual(kw["range"], "'我的觀察清單'!A1:K")   # 讀到 J「產業」、K「產業鏈」
+        self.assertEqual(kw["range"], "'我的觀察清單'!A1:M")   # 讀到 J–M（產業、產業鏈、停損價、停損生效日）
 
     def test_update_range_a1(self):
         fs = FakeSheets()
