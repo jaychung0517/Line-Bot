@@ -1,0 +1,42 @@
+name: 模擬下單：更新櫃買產業鏈對照表
+
+# 每週日台灣時間 02:17 抓一次櫃買中心「產業價值鏈資訊平台」，更新 training_app/sim/ic_chain.json。
+# 抓到的數量太少（網站改版或被擋）時 sim.chains 回傳失敗、不覆寫，這次就不提交。
+on:
+  workflow_dispatch:
+  schedule:
+    - cron: "17 18 * * 6"
+
+permissions:
+  contents: write
+
+concurrency:
+  group: ic-chain-refresh
+  cancel-in-progress: false
+
+jobs:
+  refresh:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: main
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+      - name: 抓產業鏈對照表
+        working-directory: training_app
+        run: python -m sim.chains --out sim/ic_chain.json
+      - name: 有變更就提交
+        run: |
+          if git diff --quiet -- training_app/sim/ic_chain.json; then echo "沒有變更"; exit 0; fi
+          git config user.name "ic-chain-bot"
+          git config user.email "actions@users.noreply.github.com"
+          git add training_app/sim/ic_chain.json
+          git commit -m "模擬下單：更新櫃買產業鏈對照表 $(TZ=Asia/Taipei date '+%F')"
+          for i in 1 2 3; do
+            git pull --rebase origin main && git push origin HEAD:main && exit 0
+            sleep $((i * 10))
+          done
+          exit 1
