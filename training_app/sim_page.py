@@ -11,7 +11,11 @@ from pathlib import Path
 
 import streamlit as st
 
-from sim import chains, ledger, prices, signals
+from fresh_modules import drop_stale
+
+drop_stale("sim", Path(__file__).with_name("sim"))   # Streamlit Cloud 更新程式後，記憶體裡的舊 sim 模組丟掉重載
+
+from sim import chains, ledger, prices, signals  # noqa: E402
 from sim.gate import FailGate, Memo
 from sim.rules import TPE, next_trading_day, sell_target_date, stop_exit, stop_hit
 from sim.sheet import HEADER, GoogleSheetStore, MemoryStore, drive_and_sheets, ensure_header, open_store, session_store
