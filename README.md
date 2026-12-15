@@ -99,7 +99,7 @@ GitHub Actions 內建排程（`schedule:` cron）曾延遲數小時，甚至整�
 
 ### 模擬下單頁（2026-12-12 起）
 
-型態訓練的私人 Streamlit App 多了第二頁「模擬下單」（上方選單切換，入口仍是 `training_app/app.py`）：看每天 13:35 推送個股（`snapshots/`、`laoyu_signals/`）的 K 線，按買入（下一交易日開盤價）／賣出（按下當天收盤價），價格與報酬率寫進雲端硬碟 `V2_影子掃描` 的試算表。測試期寫「模擬下單_測試」（可重置），上線時把 Streamlit 密鑰 `SIM_SHEET_MODE` 改成 `live` 就寫「我的觀察清單」。影子掃描每天另加一步 `sim.fill_job` 補收盤後才知道的價格（失敗不影響掃描）。設定步驟見 [`training_app/SIM_TRADING_SETUP_ZH.md`](training_app/SIM_TRADING_SETUP_ZH.md)，規則與設計見 [`docs/superpowers/specs/2026-12-12-sim-trading-design.md`](docs/superpowers/specs/2026-12-12-sim-trading-design.md)。
+型態訓練的私人 Streamlit App 多了第二頁「模擬下單」（上方選單切換，入口仍是 `training_app/app.py`）：看每天 13:35 推送個股（`snapshots/`、`laoyu_signals/`）的 K 線，按買入（下一交易日開盤價）／賣出（按下當天收盤價），價格與報酬率寫進雲端硬碟 `V2_影子掃描` 的試算表。測試期寫「模擬下單_測試」（可重置），上線時把 Streamlit 密鑰 `SIM_SHEET_MODE` 改成 `live` 就寫「我的觀察清單」。影子掃描每天另加一步 `sim.fill_job` 補收盤後才知道的價格（失敗不影響掃描）。每筆另記產業（J 欄，官方產業別）與產業鏈（K 欄，櫃買產業價值鏈細分類，每週日自動更新對照表），「已出場」可依產業看勝率與報酬率。設定步驟見 [`training_app/SIM_TRADING_SETUP_ZH.md`](training_app/SIM_TRADING_SETUP_ZH.md)，規則與設計見 [`docs/superpowers/specs/2026-12-12-sim-trading-design.md`](docs/superpowers/specs/2026-12-12-sim-trading-design.md)。
 
 ### 族群熱度與績效（2026-12-07）
 
