@@ -5,8 +5,8 @@ import sys
 import unittest
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
-from sim.ledger import (LedgerError, ReadOnlyStore, buy, cancel, load_trades, refresh_prices, reset, sell,
-                        should_handle, trade_views)
+from sim.ledger import (LedgerError, ReadOnlyStore, buy, cancel, fill_industry, load_trades, refresh_prices, reset,
+                        sell, should_handle, trade_views)
 from sim.rules import TPE, Trade, status
 from sim.sheet import HEADER, MemoryStore, trade_to_row
 
@@ -228,6 +228,52 @@ class ViewTests(unittest.TestCase):
         t = Trade("2026-12-04", "1795", "美時", buy_price=119.5, sell_date="2026-12-11", sell_price=129.5, ret=8.37)
         v = trade_views([t], {}, tpe(12, 12, 10), {"2026-12-09"})[0]
         self.assertEqual((v["buy_date"], v["days"], v["last"]), (None, 4, 129.5))
+
+
+
+IND = {"1795": ("生技醫療業", "製藥：中、西藥製劑"), "2330": ("半導體業", "半導體：IC/晶圓製造")}
+
+
+def lookup(code):
+    return IND.get(code, ("", ""))
+
+
+class IndustryTests(unittest.TestCase):
+    def test_buy_writes_industry(self):
+        s = MemoryStore([HEADER])
+        buy(s, "1795", "美時", ["低檔爆量轉強"], "", tpe(12, 15, 10), BARS, *IND["1795"])
+        t = load_trades(s, "2026-12-15")[0]
+        self.assertEqual((t.industry, t.chain), IND["1795"])
+
+    def test_fill_industry_fills_blank_rows_only(self):
+        s = store_with(Trade("2026-12-15", "1795", "美時"),
+                       Trade("2026-12-15", "2330", "台積電", industry="手動填的", chain=""))
+        self.assertEqual(fill_industry(s, "2026-12-15", lookup), 1)
+        a, b = load_trades(s, "2026-12-15")
+        self.assertEqual((a.industry, a.chain), IND["1795"])
+        self.assertEqual((b.industry, b.chain), ("手動填的", ""))   # 使用者自己填的不覆寫
+        self.assertEqual(fill_industry(s, "2026-12-15", lookup), 0)
+
+    def test_fill_industry_skips_unknown_and_locked(self):
+        s = store_with(Trade("2026-12-15", "0050", "元大台灣50"))
+        s.append_row(["2026/12/15", "2330", "台積電", "", "", "abc", "", "", ""])   # 手動改壞的列
+        before = s.read_rows()
+        self.assertEqual(fill_industry(s, "2026-12-15", lookup), 0)
+        self.assertEqual(s.read_rows(), before)
+
+    def test_sell_and_refresh_keep_industry(self):
+        s = MemoryStore([HEADER])
+        buy(s, "1795", "美時", [], "", tpe(12, 11, 20), BARS, *IND["1795"])
+        refresh_prices(s, tpe(12, 14, 16), HOL, lambda c: BARS_1214)
+        sell(s, ("2026-12-11", "1795"), "", tpe(12, 14, 20), HOL, BARS_1214)
+        t = load_trades(s, "2026-12-14")[0]
+        self.assertEqual((t.buy_price, t.sell_price), (130.0, 131.0))
+        self.assertEqual((t.industry, t.chain), IND["1795"])
+
+    def test_views_carry_industry(self):
+        t = Trade("2026-12-11", "1795", "美時", row=2, industry="生技醫療業", chain="製藥：中、西藥製劑")
+        v = trade_views([t], {}, tpe(12, 11, 20), HOL)[0]
+        self.assertEqual((v["industry"], v["chain"]), ("生技醫療業", "製藥：中、西藥製劑"))
 
 
 if __name__ == "__main__":

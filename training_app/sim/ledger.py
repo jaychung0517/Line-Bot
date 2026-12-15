@@ -14,7 +14,7 @@ from sim.rules import (Trade, append_note, can_cancel, combine_tags, fill_buy, f
 from sim.sheet import HEADER, row_to_trade, trade_to_row
 
 STALE_DAYS = 20   # 最後一根 K 棒比今天早超過這麼多天 → 視為下市／停牌，不能買（春節休市約 11 天）
-BUY_COL, SELL_COL = 5, 4   # 補價格寫 F:I；賣出寫 E:I（含備註）
+BUY_COL, SELL_COL, IND_COL = 5, 4, 9   # 補價格寫 F:K；賣出寫 E:K（含備註，J/K 原樣寫回）；補產業寫 J:K
 
 
 class LedgerError(Exception):
@@ -79,8 +79,9 @@ def _fill(t: Trade, bars: dict) -> None:
         t.sell_price = fill_sell(t.sell_date, bars)
 
 
-def buy(store, code: str, name: str, tags: list[str], note: str, now: datetime, bars: dict | None = None) -> Trade:
-    """bars 有給就檢查：沒有 K 棒或最後一根太舊（下市、停牌）不能買。"""
+def buy(store, code: str, name: str, tags: list[str], note: str, now: datetime, bars: dict | None = None,
+        industry: str = "", chain: str = "") -> Trade:
+    """bars 有給就檢查：沒有 K 棒或最後一根太舊（下市、停牌）不能買。industry／chain 寫進 J／K 欄。"""
     if not name:
         raise LedgerError(f"查不到這個股號 {code}，不能買入")
     today = _today(now)
@@ -92,7 +93,8 @@ def buy(store, code: str, name: str, tags: list[str], note: str, now: datetime, 
     rows = store.read_rows()
     if is_held(_parse(rows, today), code):
         raise LedgerError(f"已持有 {code} {name}，賣出後才能再買")
-    t = Trade(click=today, code=code, name=name, tag=combine_tags(tags), note=note.strip(), row=len(rows) + 1)
+    t = Trade(click=today, code=code, name=name, tag=combine_tags(tags), note=note.strip(), row=len(rows) + 1,
+              industry=industry, chain=chain)
     store.append_row(trade_to_row(t))
     return t
 
@@ -152,6 +154,20 @@ def refresh_prices(store, now: datetime, holidays: set[str], get_bars) -> int:
     return n
 
 
+def fill_industry(store, today: str, lookup) -> int:
+    """產業、產業鏈兩欄都空白的列補上 lookup(code) → (產業, 產業鏈)；查不到、改壞（locked）的列不寫。回傳寫入筆數。
+    lookup 只查記憶體裡的對照表，讀完就寫，不必像補價格那樣重讀。"""
+    n = 0
+    for t in load_trades(store, today):
+        if t.locked or t.industry or t.chain:
+            continue
+        t.industry, t.chain = lookup(t.code)
+        if t.industry or t.chain:
+            store.update_range(t.row, IND_COL, trade_to_row(t)[IND_COL:])
+            n += 1
+    return n
+
+
 def reset(store) -> None:
     store.clear_data()
 
@@ -189,7 +205,8 @@ def trade_views(trades: list[Trade], bars_by_code: dict, now: datetime, holidays
         out.append({"id": f"{t.click}|{t.code}", "code": t.code, "name": t.name, "tag": t.tag, "note": t.note,
                     "click": t.click, "status": st, "fill_date": next_trading_day(t.click, holidays),
                     "buy_date": buy_date, "buy_price": t.buy_price, "sell_date": t.sell_date,
-                    "sell_price": t.sell_price, "last": last, "ret": ret, "days": days, "locked": t.locked})
+                    "sell_price": t.sell_price, "last": last, "ret": ret, "days": days, "locked": t.locked,
+                    "industry": t.industry, "chain": t.chain})
     return out
 
 
