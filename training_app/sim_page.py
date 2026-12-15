@@ -183,8 +183,13 @@ def handle(ev: dict, store, mode: str, now: datetime, holidays: set, groups: lis
         return f"已買入 {code} {name}：{fill}開盤價成交{stop_msg}，{wrote}", None
     if kind == "stop":
         click, _, code = str(ev.get("id", "")).partition("|")
+        bars = prices.fetch_bars(code, today, token=secret("FINMIND_TOKEN"))  # 改停損抓最新的，不用快取
         t = ledger.set_stop(store, (click, code), ledger.parse_stop(ev.get("stop", "")), now, holidays,
-                            get_bars(code, today))
+                            bars if bars["d"] else None)
+        if stop_exit(t):
+            ret = "" if t.ret is None else f"，報酬率 {t.ret:+.2f}%"
+            return (f"{code} {t.name} 的原停損 {t.stop:g} 已在 {_md(t.sell_date)}觸發：以 {t.sell_price:g} 出場{ret}，"
+                    f"停損沒有修改，{wrote}"), None
         if t.stop is None:
             return f"已清除 {code} {t.name} 的停損，{wrote}", None
         return f"已設定 {code} {t.name} 停損 {t.stop:g}，{_md(t.stop_from)}起生效，{wrote}", None

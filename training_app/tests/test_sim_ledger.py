@@ -348,8 +348,37 @@ class StopTests(unittest.TestCase):
 
     def test_set_stop_none_clears(self):
         s = store_with(holding())
-        set_stop(s, KEY, None, tpe(12, 16, 20), set(), None)
+        set_stop(s, KEY, None, tpe(12, 16, 20), set(), sbars(D15, ("2026-12-16", 102.0, 103.0, 100.5, 101.0)))
         self.assertEqual(s.read_rows()[1][11:], ["", ""])
+
+    def test_change_after_touch_records_the_stop_out(self):
+        for new in (95.0, None):   # 碰到停損後才想放寬或清除：照原停損出場，不改
+            s = store_with(holding())
+            t = set_stop(s, KEY, new, tpe(12, 16, 20), set(), sbars(D15, D16_HIT))
+            self.assertEqual((t.sell_date, t.sell_price), ("2026-12-16", 100.0))
+            row = s.read_rows()[1]
+            self.assertEqual(row[6:9] + row[11:], ["2026/12/16", "100", "-4.76%", "100", "2026/12/15"])
+            self.assertIn("停損 100 觸發", row[4])
+
+    def test_in_effect_stop_cannot_change_before_todays_bar(self):
+        s = store_with(holding())
+        before = s.read_rows()
+        with self.assertRaises(LedgerError) as e:
+            set_stop(s, KEY, 95.0, tpe(12, 16, 11), set(), sbars(D15))   # 盤中：今天的 K 棒還沒出來
+        self.assertIn("今天仍有效", str(e.exception))
+        self.assertEqual(s.read_rows(), before)
+
+    def test_not_yet_effective_stop_can_change_anytime(self):
+        s = store_with(holding(stop_from="2026-12-17"))
+        set_stop(s, KEY, 95.0, tpe(12, 16, 11), set(), sbars(D15))
+        self.assertEqual(s.read_rows()[1][11:], ["95", "2026/12/17"])
+
+    def test_set_stop_needs_bars(self):
+        s = store_with(holding(stop=None, stop_from=None))
+        for bars in (None, {"d": [], "o": [], "h": [], "l": [], "c": [], "v": []}):
+            with self.assertRaises(LedgerError) as e:
+                set_stop(s, KEY, 500.0, tpe(12, 16, 20), set(), bars)
+            self.assertIn("查不到最新股價", str(e.exception))
 
     def test_set_stop_refused_after_sell_pressed(self):
         s = store_with(holding(sell_date="2026-12-16"))

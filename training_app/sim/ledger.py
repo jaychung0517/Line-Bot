@@ -11,8 +11,8 @@ import math
 from datetime import date, datetime
 
 from sim.rules import (Trade, append_note, can_cancel, combine_tags, fill_buy, fill_sell, holding_days,
-                       is_held, next_trading_day, ret_pct, sell_target_date, status, stop_exit, stop_hit,
-                       taipei_now)
+                       is_held, is_trading_day, next_trading_day, ret_pct, sell_target_date, status, stop_exit,
+                       stop_hit, taipei_now)
 from sim.sheet import HEADER, _col, row_to_trade, trade_to_row
 
 STALE_DAYS = 20   # 最後一根 K 棒比今天早超過這麼多天 → 視為下市／停牌，不能買（春節休市約 11 天）
@@ -159,10 +159,24 @@ def sell(store, key: tuple[str, str], note: str, now: datetime, holidays: set[st
 
 def set_stop(store, key: tuple[str, str], stop: float | None, now: datetime, holidays: set[str],
              bars: dict | None) -> Trade:
-    """設定／修改（stop 為數字）或清除（None）停損：只寫 L:M，從下一個交易日起生效（不回溯已發生的 K 棒）。"""
+    """設定／修改（stop 為數字）或清除（None）停損：只寫 L:M，從下一個交易日起生效（不回溯已發生的 K 棒）。
+
+    bars 要用最新抓的（不用快取）。原停損已生效時：先用 bars 檢查原停損，碰到了就照停損出場、不改（寫 E:M）；
+    今天是交易日但今天的 K 棒還沒出來（14:30 前）→ 原停損今天仍有效，不能修改或清除，否則盤中碰到的會被漏掉。
+    """
     t = _find(store, key, now)
     if t.sell_date:
         raise LedgerError("已按賣出，不能再改停損")
+    if not bars or not bars.get("d"):
+        raise LedgerError("查不到最新股價，暫時不能設定停損，請稍後再試")
+    today = _today(now)
+    if needs_stop_check(t) and t.stop_from <= today:
+        if stop_hit(t, bars):
+            _fill(t, bars)
+            store.update_range(t.row, SELL_COL, trade_to_row(_with_ret(t))[SELL_COL:])
+            return t
+        if is_trading_day(today, holidays) and bars["d"][-1] < today:
+            raise LedgerError(f"原停損 {t.stop:g} 今天仍有效：今天的收盤資料出來前（約 14:30 後）不能修改或清除，請收盤後再改")
     _check_stop(stop, bars)
     t.stop = stop
     t.stop_from = None if stop is None else next_trading_day(_today(now), holidays)
