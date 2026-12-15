@@ -105,6 +105,12 @@ body.busy .act button,body.busy #reset,body.busy #day{pointer-events:none;opacit
 .kpi{background:var(--panel);border-radius:10px;padding:10px 14px}
 .kpi span{font-size:13px;color:var(--mute)}
 .kpi b{display:block;font-size:26px;line-height:1.2}
+.inds{background:var(--panel);border-radius:10px;padding:8px 14px}
+.inds summary{cursor:pointer;font-size:14px;font-weight:600}
+.inds table{width:100%;border-collapse:collapse;margin-top:6px;font-size:14px}
+.inds th,.inds td{padding:5px 6px;text-align:right;border-top:1px solid var(--line);white-space:nowrap}
+.inds th{font-weight:500;color:var(--mute)}
+.inds th:first-child,.inds td:first-child{text-align:left;white-space:normal}
 .scroll{overflow-x:auto}
 table{border-collapse:collapse;width:100%;font-size:14px}
 th,td{padding:8px 10px;border-bottom:1px solid var(--line);text-align:right;white-space:nowrap}
@@ -218,6 +224,7 @@ dialog .row{display:flex;gap:8px;justify-content:flex-end}
  <section class="view" id="vDone" aria-labelledby="t-done">
   <div class="done">
    <div class="kpis" id="kpis"></div>
+   <details class="inds" id="inds" hidden><summary id="indSum"></summary><div id="indList"></div></details>
    <div class="scroll"><table class="stack" id="doneTbl"></table></div>
    <div class="dh" id="doneHead"></div>
    <div class="dslot" id="doneSlot"><div class="cmsg"></div></div>
@@ -280,7 +287,7 @@ const toast = (m, bad) => { const t = $('#toast'); t.textContent = m; t.classLis
 
 // ---------- 狀態 ----------
 const BARS = {};          // 代碼 → {d,o,h,l,c,v} 或 null（查不到）
-let NAMES = {}, cur = {sig: null, grp: 0, inv: null, done: null}, want = null, wantSeq = 0, view = 'vSig', day = null;
+let NAMES = {}, INDUSTRY = {}, cur = {sig: null, grp: 0, inv: null, done: null}, want = null, wantSeq = 0, view = 'vSig', day = null;
 const trades = () => (A && A.trades) || [];
 const groups = () => (A && A.groups) || [];
 const isOpen = t => ['pending_open', 'filled_wait', 'open'].includes(t.status);
@@ -402,7 +409,7 @@ const renderSigDetail = () => { const x = cur.sig;
   if (!x) { $('#sigHead').innerHTML = ''; $('#sigAct').innerHTML = ''; chart($('#sigSlot'), '', []); $('#sigSlot .cmsg').textContent = '這天沒有推送個股，可以用搜尋看任何股號'; return; }
   const ch = chgOf(x.c), tg = tagsOf(x.c), h = held(x.c), s = BARS[x.c];
   $('#sigHead').innerHTML = `<h2>${esc(x.c)} ${esc(NAMES[x.c] || '')}</h2><span class="px num ${cls(ch)}">${f2(lastPx(x.c))}</span><span class="num ${cls(ch)}">${pct(ch)}</span>`+
-    `<span class="tags">${tg.length ? tg.map(t => `<span class="tag">${esc(t)}</span>`).join('') : '<span class="tag o">搜尋結果（非推送名單）</span>'}</span>`;
+    `<span class="tags">${tg.length ? tg.map(t => `<span class="tag">${esc(t)}</span>`).join('') : '<span class="tag o">搜尋結果（非推送名單）</span>'}${indTag(INDUSTRY[x.c])}</span>`;
   const noData = s === null;
   $('#sigAct').innerHTML = `<button class="nb" id="pv" aria-label="上一檔">‹ 上一檔</button><button class="nb" id="nx" aria-label="下一檔">下一檔 ›</button>`+
     `<input id="note" placeholder="備註（選填）" aria-label="備註" maxlength="200">` +
@@ -428,6 +435,7 @@ $('#day').addEventListener('change', e => emit({type: 'day', day: e.target.value
 
 // ---------- 模擬庫存 ----------
 const avg = a => a.length ? a.reduce((x, y) => x + y, 0) / a.length : null;
+const indTag = ind => ind ? `<span class="tag o" title="產業">${esc(ind)}</span>` : '';
 const LOCKED = '這一列在試算表被手動改過、格式認不出來，請先在試算表修正（修正前不能賣出或取消）。';
 const renderInv = () => { const L = openT(), R = L.map(t => t.ret).filter(x => x != null), a = avg(R);
   $('#invSum').innerHTML = `<span>持有<b class="num">${L.length} 檔</b></span><span>平均報酬<b class="num ${cls(a)}">${pct(a)}</b></span><span>報酬率<b>以最新收盤計</b></span>`;
@@ -442,7 +450,7 @@ const renderInvDetail = () => { const t = byId(cur.inv);
   $('#invHead').innerHTML = `<h2>${esc(t.code)} ${esc(t.name)}</h2>` +
     (t.locked ? `<span class="pend">需修正：試算表這一列格式認不出來</span>` : t.status === 'open' ? `<span class="px num ${cls(t.ret)}">${pct(t.ret)}</span><span class="num">${md(t.buy_date)} 買入 ${f2(t.buy_price)} → 最新 ${f2(t.last)}</span>`
       : t.status === 'filled_wait' ? `<span class="pend">${md(t.fill_date)}開盤已成交，價格收盤後更新</span>` : `<span class="pend">待開盤</span>`) +
-    `<span class="tags"><span class="tag">${esc(t.tag)}</span>${t.note ? `<span class="tag o">${esc(t.note)}</span>` : ''}</span>`;
+    `<span class="tags"><span class="tag">${esc(t.tag)}</span>${indTag(t.industry)}${t.note ? `<span class="tag o">${esc(t.note)}</span>` : ''}</span>`;
   $('#invAct').innerHTML = t.locked ? `<span class="hint warn">${LOCKED}</span>` : t.status === 'pending_open'
     ? `<button class="nb" id="cancel">取消買入</button><span class="hint">還沒成交，可以取消；${md(t.fill_date)} 09:00 開盤後就不能取消。</span>`
     : `<input id="snote" placeholder="賣出備註（選填）" aria-label="賣出備註" maxlength="200"><button class="bt sell" id="sell">賣出</button>` +
@@ -464,6 +472,13 @@ const renderDone = () => { const L = doneT(), C2 = L.filter(t => t.status === 'c
   $('#kpis').innerHTML = [['已出場', `${C2.length} 筆`, ''], ['勝率', R.length ? Math.round(win / R.length * 100) + '%' : '—', ''],
     ['平均報酬率', pct(a), cls(a)], ['平均持有', D.length ? Math.round(avg(D)) + ' 天' : '—', '']]
     .map(([x, y, z]) => `<div class="kpi"><span>${x}</span><b class="num ${z}">${y}</b></div>`).join('');
+  const G = {};   // 依產業：只算已出場且有報酬率的
+  for (const t of C2) if (t.ret != null) (G[t.industry || '未分類'] = G[t.industry || '未分類'] || []).push(t.ret);
+  const GI = Object.entries(G).sort((x, y) => y[1].length - x[1].length || avg(y[1]) - avg(x[1]));
+  $('#inds').hidden = !GI.length; $('#indSum').textContent = `依產業（${GI.length} 類）`;
+  $('#indList').innerHTML = `<table><thead><tr><th>產業</th><th>筆數</th><th>勝率</th><th>平均報酬率</th></tr></thead><tbody>` +
+    GI.map(([k, r]) => { const m = avg(r); return `<tr><td>${esc(k)}</td><td class="num">${r.length}</td>` +
+      `<td class="num">${Math.round(r.filter(x => x > 0).length / r.length * 100)}%</td><td class="num ${cls(m)}">${pct(m)}</td></tr>`; }).join('') + `</tbody></table>`;
   const H = ['代碼', '名稱', '型態／理由', '買入日', '買入價', '賣出日', '賣出價', '報酬率', '持有'];
   const td = (i, v, c = '') => `<td class="${c}" data-l="${H[i]}">${v}</td>`;
   $('#doneTbl').innerHTML = `<thead><tr>${H.map(h => `<th>${h}</th>`).join('')}</tr></thead><tbody>` +
@@ -477,7 +492,7 @@ const renderDoneDetail = () => { const t = byId(cur.done);
   if (!t || isOpen(t)) { $('#doneHead').innerHTML = ''; $('#park').appendChild($('#cbox')); $('#doneSlot .cmsg').textContent = ''; return; }
   $('#doneHead').innerHTML = `<h2>${esc(t.code)} ${esc(t.name)}</h2>${t.status === 'pending_close' ? '<span class="pend">待收盤</span>' : `<span class="px num ${cls(t.ret)}">${pct(t.ret)}</span>`}` +
     `<span class="num">${md(t.buy_date || t.fill_date)} 買 ${f2(t.buy_price)} → ${md(t.sell_date)} 賣 ${t.sell_price == null ? '待收盤' : f2(t.sell_price)}</span>` +
-    (t.note ? `<span class="tags"><span class="tag o">${esc(t.note)}</span></span>` : '') +
+    `<span class="tags">${indTag(t.industry)}${t.note ? `<span class="tag o">${esc(t.note)}</span>` : ''}</span>` +
     (t.locked ? `<span class="hint warn">${LOCKED}</span>` : '');
   chart($('#doneSlot'), t.code, [{buy: 1, time: t.buy_date, px: t.buy_price}, {time: t.sell_date, px: t.sell_price}]); };
 $('#doneTbl').addEventListener('click', e => { const r = e.target.closest('tr[data-i]'); if (!r) return; cur.done = r.dataset.i; const t = byId(cur.done); if (t) retry(t.code); renderDone(); renderDoneDetail(); });
@@ -514,6 +529,8 @@ const onRender = (args, theme) => {
   A = args; setBusy(false);
   for (const g of groups()) for (const [c, n] of g.items) NAMES[c] = n;
   for (const t of trades()) NAMES[t.code] = NAMES[t.code] || t.name;
+  Object.assign(INDUSTRY, A.industries || {});
+  for (const t of trades()) if (t.industry) INDUSTRY[t.code] = t.industry;
   const f = A.focus;
   if (f && f.code) { if (f.name) NAMES[f.code] = f.name;
     BARS[f.code] = f.bars && f.bars.d && f.bars.d.length ? f.bars : null; if (want === f.code) want = null; }

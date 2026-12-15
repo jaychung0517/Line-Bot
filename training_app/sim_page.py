@@ -11,7 +11,7 @@ from pathlib import Path
 
 import streamlit as st
 
-from sim import ledger, prices, signals
+from sim import chains, ledger, prices, signals
 from sim.gate import FailGate, Memo
 from sim.rules import TPE, next_trading_day, sell_target_date
 from sim.sheet import HEADER, GoogleSheetStore, MemoryStore, drive_and_sheets, open_store
@@ -60,15 +60,28 @@ def get_bars(code: str, day: str) -> dict:
 
 
 @st.cache_data(ttl=6 * 3600, show_spinner=False)
-def _names_cached() -> dict:
-    names = prices.fetch_names(secret("FINMIND_TOKEN"))
+def _info_cached() -> tuple[dict, dict]:
+    names, industries = prices.fetch_stock_info(secret("FINMIND_TOKEN"))
     if not names:
         raise LookupError("names")
-    return names
+    return names, industries
 
 
 def get_names() -> dict:
-    return _gate().call("names", _names_cached, {})
+    return _gate().call("names", _info_cached, ({}, {}))[0]
+
+
+def get_industries() -> dict:
+    return _gate().call("names", _info_cached, ({}, {}))[1]
+
+
+@st.cache_data(ttl=24 * 3600, show_spinner=False)
+def get_chains() -> dict:
+    return chains.load_chains()   # repo 裡的櫃買產業鏈對照表（每週由 GitHub Actions 更新）
+
+
+def industry_of(code: str) -> tuple[str, str]:
+    return get_industries().get(code, ""), get_chains().get(code, "")
 
 
 @st.cache_data(ttl=6 * 3600, show_spinner=False)
@@ -164,7 +177,7 @@ def handle(ev: dict, store, mode: str, now: datetime, holidays: set, groups: lis
         code = str(ev.get("code", "")).strip().upper()
         name = next((n for g in groups for c, n in g["items"] if c == code), "") or get_names().get(code, "")
         t = ledger.buy(store, code, name, signals.tags_for(groups, code), str(ev.get("note", "")), now,
-                       get_bars(code, today) if name else None)
+                       get_bars(code, today) if name else None, *industry_of(code))
         return f"已買入 {code} {name}：{_md(next_trading_day(t.click, holidays))}開盤價成交，{wrote}", None
     if kind in ("cancel", "sell"):
         click, _, code = str(ev.get("id", "")).partition("|")
@@ -243,6 +256,10 @@ try:
     if fresh and any(ledger.needs_price(t, now, holidays) for t in trades):
         if ledger.refresh_prices(store, now, holidays, lambda c: get_bars(c, today)):
             trades = memo.get((mode, sheet_url, today), read_trades, force=True)
+    # 產業、產業鏈都空白而且查得到的列（例如試算表手動加的）順便補上；查不到的不重讀
+    if fresh and any(not t.locked and not t.industry and not t.chain and any(industry_of(t.code)) for t in trades):
+        if ledger.fill_industry(store, today, industry_of):
+            trades = memo.get((mode, sheet_url, today), read_trades, force=True)
     bars_by_code = {t.code: get_bars(t.code, today) for t in trades if t.sell_date is None}
     views = ledger.trade_views(trades, {c: b for c, b in bars_by_code.items() if b["d"]}, now, holidays)
 except Exception as e:  # noqa: BLE001 — 讀不到或資料怪：顯示錯誤，頁面照常
@@ -260,5 +277,7 @@ sim_desk({
     "mode": mode, "sheet_url": sheet_url, "today": today,
     "next_open": next_trading_day(today, holidays), "sell_date": sell_target_date(now, holidays),
     "dates": dates, "day": day, "groups": groups, "trades": views, "focus": focus,
+    "industries": {c: i for c in {it[0] for g in groups for it in g["items"]} | ({focus_code} if focus_code else set())
+                   if (i := get_industries().get(c))},
     "notice": notice, "error": error, "ack": st.session_state.get("sim_seq", 0),
 })
