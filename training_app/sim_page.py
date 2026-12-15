@@ -13,7 +13,7 @@ import streamlit as st
 
 from sim import chains, ledger, prices, signals
 from sim.gate import FailGate, Memo
-from sim.rules import TPE, next_trading_day, sell_target_date
+from sim.rules import TPE, next_trading_day, sell_target_date, stop_exit, stop_hit
 from sim.sheet import HEADER, GoogleSheetStore, MemoryStore, drive_and_sheets, ensure_header, open_store, session_store
 from sim.ui import sim_desk
 
@@ -175,9 +175,19 @@ def handle(ev: dict, store, mode: str, now: datetime, holidays: set, groups: lis
     if kind == "buy":
         code = str(ev.get("code", "")).strip().upper()
         name = next((n for g in groups for c, n in g["items"] if c == code), "") or get_names().get(code, "")
+        stop = ledger.parse_stop(ev.get("stop", ""))
         t = ledger.buy(store, code, name, signals.tags_for(groups, code), str(ev.get("note", "")), now,
-                       get_bars(code, today) if name else None, *industry_of(code))
-        return f"已買入 {code} {name}：{_md(next_trading_day(t.click, holidays))}開盤價成交，{wrote}", None
+                       get_bars(code, today) if name else None, *industry_of(code), stop=stop, holidays=holidays)
+        fill = _md(next_trading_day(t.click, holidays))
+        stop_msg = "" if stop is None else f"，停損 {stop:g} 同日起生效"
+        return f"已買入 {code} {name}：{fill}開盤價成交{stop_msg}，{wrote}", None
+    if kind == "stop":
+        click, _, code = str(ev.get("id", "")).partition("|")
+        t = ledger.set_stop(store, (click, code), ledger.parse_stop(ev.get("stop", "")), now, holidays,
+                            get_bars(code, today))
+        if t.stop is None:
+            return f"已清除 {code} {t.name} 的停損，{wrote}", None
+        return f"已設定 {code} {t.name} 停損 {t.stop:g}，{_md(t.stop_from)}起生效，{wrote}", None
     if kind in ("cancel", "sell"):
         click, _, code = str(ev.get("id", "")).partition("|")
         if kind == "cancel":
@@ -185,6 +195,9 @@ def handle(ev: dict, store, mode: str, now: datetime, holidays: set, groups: lis
             return f"已取消 {code} 的買入，{'試算表那一列已刪除' if mode != 'demo' else '示範模式'}", None
         bars = prices.fetch_bars(code, today, token=secret("FINMIND_TOKEN"))  # 賣出抓最新的，不用快取
         t = ledger.sell(store, (click, code), str(ev.get("note", "")), now, holidays, bars if bars["d"] else None)
+        if stop_exit(t):
+            ret = "" if t.ret is None else f"，報酬率 {t.ret:+.2f}%"
+            return f"{code} {t.name} 的停損 {t.stop:g} 已在 {_md(t.sell_date)}觸發：以 {t.sell_price:g} 出場{ret}，{wrote}", None
         if t.sell_price is None:
             return f"已賣出 {code} {t.name}：{_md(t.sell_date)}收盤價出來後自動補上，{wrote}", None
         ret = "" if t.ret is None else f"，報酬率 {t.ret:+.2f}%"
@@ -218,7 +231,7 @@ ev = st.session_state.get("sim_desk")
 wrote = False
 if ledger.should_handle(ev, st.session_state.get("sim_seq", 0)):
     st.session_state["sim_seq"] = ev["seq"]
-    wrote = ev.get("type") in ("buy", "sell", "cancel", "reset")
+    wrote = ev.get("type") in ("buy", "sell", "cancel", "reset", "stop")
     if ev.get("type") == "day":
         day = str(ev.get("day", ""))
     day = day if day in dates else (dates[0] if dates else today)
@@ -252,12 +265,18 @@ def read_trades():
 trades, views = [], []
 try:
     trades = memo.get((mode, sheet_url, today), read_trades)
-    if fresh and any(ledger.needs_price(t, now, holidays) for t in trades):
+    # 補價：待開盤已開盤、待收盤，或停損單用（快取的）K 棒看得出已觸發 → 才重讀寫入
+    if fresh and any(ledger.needs_price(t, now, holidays)
+                     or (ledger.needs_stop_check(t) and stop_hit(t, get_bars(t.code, today))) for t in trades):
         if ledger.refresh_prices(store, now, holidays, lambda c: get_bars(c, today)):
             trades = memo.get((mode, sheet_url, today), read_trades, force=True)
     # 產業或產業鏈空白、而且現在查得到的列（手動加的、買進時資料源剛好失敗的）順便補上；查不到的不重讀
     if fresh and any(ledger.needs_industry(t, industry_of) for t in trades):
         if ledger.fill_industry(store, today, industry_of):
+            trades = memo.get((mode, sheet_url, today), read_trades, force=True)
+    # 試算表手動填了停損價、生效日空白 → 補成下一個交易日
+    if fresh and any(not t.locked and t.stop is not None and not t.stop_from and t.sell_price is None for t in trades):
+        if ledger.fill_stop_from(store, today, holidays):
             trades = memo.get((mode, sheet_url, today), read_trades, force=True)
     bars_by_code = {t.code: get_bars(t.code, today) for t in trades if t.sell_date is None}
     views = ledger.trade_views(trades, {c: b for c, b in bars_by_code.items() if b["d"]}, now, holidays)

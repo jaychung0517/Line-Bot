@@ -1,8 +1,8 @@
-"""每天 15:40 影子掃描順便補模擬下單試算表的價格與產業（GitHub Actions 執行，沒有 Streamlit）。
+"""每天 15:40 影子掃描順便補模擬下單試算表的價格與產業、檢查停損單（GitHub Actions 執行，沒有 Streamlit）。
 
 用法：PYTHONPATH=training_app python -m sim.fill_job --parent <TW_VOLUME_GDRIVE_FOLDER_ID>
 測試表與正式表各跑一次：不存在就跳過（不建立）；表頭還不是模擬下單格式也跳過（4 欄舊表的遷移留給頁面在上線時做）。
-9 欄的表（2026-12-15 前）只補寫 J1:K1「產業」「產業鏈」表頭，不動資料。
+9 或 11 欄的表只補寫缺的表頭格（J1:M1 或 L1:M1），不動資料。停損出場算在「補價格」筆數裡。
 任何一張失敗只印訊息，不讓整個影子掃描失敗。
 """
 from __future__ import annotations
@@ -12,7 +12,7 @@ import os
 from datetime import datetime
 
 from sim.chains import load_chains
-from sim.ledger import fill_industry, refresh_prices
+from sim.ledger import fill_industry, fill_stop_from, refresh_prices
 from sim.prices import fetch_bars, fetch_holidays, fetch_stock_info
 from sim.rules import TPE
 from sim.sheet import BASE_HEADER, LIVE_NAME, TEST_NAME, drive_and_sheets, ensure_header, open_store
@@ -62,9 +62,10 @@ def main(argv=None, services=None, get_bars=None, now: datetime | None = None, i
             if not rows or [c.strip() for c in rows[0][:len(BASE_HEADER)]] != BASE_HEADER:
                 print(f"{name}：還不是模擬下單格式，跳過")
                 continue
-            ensure_header(store)   # 9 欄 → 11 欄；J/K 已被使用者拿去放別的 → 拋錯、這張跳過
+            ensure_header(store)   # 9／11 欄 → 13 欄；J–M 已被使用者拿去放別的 → 拋錯、這張跳過
             n_price = refresh_prices(store, now, holidays, get_bars)
             n_ind = fill_industry(store, now.date().isoformat(), lookup)
+            fill_stop_from(store, now.date().isoformat(), holidays)   # 手動填的停損：生效日＝下一個交易日
             print(f"{name}：補 {n_price} 筆價格、{n_ind} 筆產業")
         except Exception as e:  # noqa: BLE001 — 一張失敗不影響另一張，也不讓影子掃描失敗
             print(f"{name}：失敗 {type(e).__name__}: {str(e)[:200]}")

@@ -66,6 +66,21 @@ class FillJobTests(unittest.TestCase):
         self.assertEqual(rows[1][9:11], ["'生技醫療業", "'製藥：中、西藥製劑"])
         self.assertIn("我的觀察清單：補 1 筆價格、1 筆產業", out)
 
+    def test_stop_exit_happens_in_job(self):
+        held = Trade("2026-12-09", "1795", "美時", buy_price=119.5, stop=120.8, stop_from="2026-12-11")
+        live = MemoryStore([HEADER, trade_to_row(held)])
+        code, out, _ = run({"test": None, "live": live})
+        row = live.read_rows()[1]
+        self.assertEqual(row[6:8], ["2026/12/11", "120.8"])
+        self.assertIn("停損 120.8 觸發", row[4])
+        self.assertIn("我的觀察清單：補 1 筆價格", out)
+
+    def test_manual_stop_gets_effective_date(self):
+        held = trade_to_row(Trade("2026-12-09", "1795", "美時", buy_price=119.5))[:11] + ["100", ""]
+        live = MemoryStore([HEADER, held])
+        run({"test": None, "live": live})
+        self.assertEqual(live.read_rows()[1][11:], ["100", "2026/12/14"])
+
     def test_custom_column_j_is_left_alone(self):
         live = MemoryStore([list(BASE_HEADER) + ["心得"], trade_to_row(Trade("2026-12-10", "1795", "美時"))[:9]])
         code, out, _ = run({"test": None, "live": live})
