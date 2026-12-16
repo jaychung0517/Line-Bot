@@ -188,3 +188,49 @@ def simulate(b: Bars, start: int, rules: Rules, costs: Costs, n: int = 23):
                     leave(lg, b.c[t], t, "end")
         eq[t - start] = sum(lg.value(b.c[t]) for lg in legs)
     return eq, inm, trades
+
+
+# ---------------- Metrics and buy-and-hold (design §5.3, §8) ----------------
+import pandas as pd
+
+
+def buy_hold(b: Bars, start: int, costs: Costs) -> np.ndarray:
+    """Cash at bar start, buy at the next bar's open, sell at the last close (costs on both sides)."""
+    N = len(b.c)
+    eq = np.ones(N - start)
+    if N - start < 2:
+        return eq
+    eff = b.o[start + 1] + costs.slip_ticks * b.tick[start + 1]
+    units, cash = 1 / eff, 1 - (costs.fee + costs.fut)
+    eq[1:] = cash + units * (b.c[start + 1:] - eff)
+    x = b.c[-1] - costs.slip_ticks * b.tick[-1]
+    eq[-1] = cash + units * (x - eff) - units * x * (costs.fee + costs.fut + costs.sell_tax)
+    return eq
+
+
+def curve_metrics(dates, equity, in_market=None) -> dict:
+    eq = np.asarray(equity, float)
+    days = (pd.Timestamp(str(dates[-1])) - pd.Timestamp(str(dates[0]))).days
+    years = days / 365.25
+    cagr = (eq[-1] / eq[0]) ** (1 / years) - 1 if eq[-1] > 0 and years > 0 else -1.0
+    peak = np.maximum.accumulate(eq)
+    mdd = float(np.min(eq / peak - 1))
+    return {"cagr": float(cagr), "mdd": mdd, "mar": cagr / abs(mdd) if mdd < 0 else np.nan, "final": float(eq[-1]),
+            "exposure": float(np.mean(in_market)) if in_market is not None else np.nan, "years": years}
+
+
+def yearly_returns(dates, equity) -> dict:
+    s = pd.Series(np.asarray(equity, float), index=pd.Index(dates).str[:4])
+    last = s.groupby(level=0).last()
+    prev = last.shift().fillna(s.iloc[0])
+    return {y: float(v) for y, v in (last / prev - 1).items()}
+
+
+def trade_stats(trades: pd.DataFrame) -> dict:
+    r = trades["net_pct"].to_numpy(float)
+    if len(r) == 0:
+        return {"n": 0, "win": np.nan, "mean": np.nan, "median": np.nan, "payoff": np.nan, "pf": np.nan, "bars": np.nan}
+    w, lo = r[r > 0], r[r <= 0]
+    return {"n": len(r), "win": float(np.mean(r > 0)), "mean": float(r.mean()), "median": float(np.median(r)),
+            "payoff": float(w.mean() / abs(lo.mean())) if len(w) and len(lo) and lo.mean() < 0 else np.nan,
+            "pf": float(w.sum() / abs(lo.sum())) if lo.sum() < 0 else np.nan, "bars": float(trades["bars"].mean())}

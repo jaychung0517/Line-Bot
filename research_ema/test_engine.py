@@ -202,3 +202,43 @@ def test_liquidity_blocks_entry_but_not_exit(ema100):
 def test_idle_cash_interest(ema100):
     eq, _, tr = run([100] * 253, rules=Rules(cash_rate=0.01, price_limit=False))
     assert len(tr) == 0 and eq[-1] == pytest.approx((1 + 0.01 / 252) ** 252)
+
+
+# ---------------- Task 3: metrics and buy-and-hold ----------------
+from research_ema.engine import buy_hold, curve_metrics, trade_stats, yearly_returns
+
+
+def test_curve_metrics_cagr_mdd():
+    d = np.array(["2020-01-01", "2020-05-01", "2020-09-01", "2021-01-01"])
+    m = curve_metrics(d, np.array([1, 1.2, 0.9, 1.21]), np.array([0, 1, 1, 0], bool))
+    cagr = 1.21 ** (365.25 / 366) - 1
+    assert m["cagr"] == pytest.approx(cagr) and m["mdd"] == pytest.approx(-0.25)
+    assert m["mar"] == pytest.approx(cagr / 0.25) and m["final"] == pytest.approx(1.21)
+    assert m["exposure"] == pytest.approx(0.5) and m["years"] == pytest.approx(366 / 365.25)
+
+
+def test_curve_metrics_negative_final_equity():
+    m = curve_metrics(np.array(["2020-01-01", "2021-01-01"]), np.array([1.0, -0.2]))
+    assert m["cagr"] == -1.0 and np.isnan(m["exposure"])
+
+
+def test_yearly_returns_chain():
+    d = np.array(["2019-12-31", "2020-06-30", "2020-12-31", "2021-06-30"])
+    y = yearly_returns(d, np.array([1.0, 1.1, 1.2, 0.9]))
+    assert y == pytest.approx({"2019": 0.0, "2020": 0.2, "2021": -0.25})
+
+
+def test_trade_stats_pf_payoff():
+    s = trade_stats(pd.DataFrame({"net_pct": [10, -5, 20, -5], "bars": [1, 2, 3, 4]}))
+    assert s["n"] == 4 and s["win"] == 0.5 and s["mean"] == 5 and s["median"] == 2.5
+    assert s["payoff"] == pytest.approx(3) and s["pf"] == pytest.approx(3) and s["bars"] == 2.5
+
+
+def test_trade_stats_empty():
+    s = trade_stats(pd.DataFrame({"net_pct": [], "bars": []}))
+    assert s["n"] == 0 and np.isnan(s["mean"])
+
+
+def test_buy_hold_costs():
+    eq = buy_hold(mk([100, 100, 110]), 0, Costs(fee=0.001, sell_tax=0.003))
+    assert eq.tolist() == pytest.approx([1.0, 0.999, 0.999 + 0.1 - 1.1 * 0.004])
