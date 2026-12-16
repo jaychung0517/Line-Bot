@@ -39,3 +39,152 @@ def flips(bull: np.ndarray, bear: np.ndarray, start: int) -> np.ndarray:
             if t >= start:
                 out[t] = new
     return out
+
+
+# ---------------- Single-instrument two-leg simulator (design §4.3–4.6) ----------------
+from dataclasses import dataclass
+
+ACTIVATE = 0.10          # short leg's trailing stop arms at +10%
+LIMIT_UP, LIMIT_DN = 1.095, 0.905
+RE_PULL, RE_TRIG = 0.01, 0.02
+
+
+@dataclass(frozen=True)
+class Costs:
+    fee: float
+    sell_tax: float = 0.0
+    borrow: float = 0.0
+    slip_ticks: int = 0
+    fut: float = 0.0
+
+
+@dataclass(frozen=True)
+class Rules:
+    mode: str = "both"             # both | long | short
+    giveback: str = "base"         # base | step
+    price_limit: bool = True
+    cash_rate: float = 0.01
+    margin_interest: bool = False  # TX: leg equity always earns interest
+
+
+@dataclass
+class Bars:
+    date: np.ndarray
+    o: np.ndarray
+    h: np.ndarray
+    l: np.ndarray
+    c: np.ndarray
+    sc: np.ndarray
+    sh: np.ndarray
+    sl: np.ndarray
+    tick: np.ndarray
+    can_enter: np.ndarray
+    roll: np.ndarray
+
+
+def giveback_ratio(peak_gain: float, scheme: str) -> float:
+    if scheme == "step":
+        return 0.20 if peak_gain >= 0.25 else 0.25 if peak_gain >= 0.20 else 0.30
+    return 0.30
+
+
+class _Leg:
+    def __init__(self, name):
+        self.name, self.side, self.units, self.eff, self.px, self.cash = name, 0, 0.0, 0.0, 0.0, 0.5
+        self.i0, self.kind, self.v0, self.best, self.active = 0, "", 0.0, 0.0, False
+
+    def value(self, p):
+        return self.cash + self.side * self.units * (p - self.eff) if self.side else self.cash
+
+
+def simulate(b: Bars, start: int, rules: Rules, costs: Costs, n: int = 23):
+    """Returns (equity, in_market, trades); equity is close-to-close net worth from bar start, equity[0]=1."""
+    N = len(b.c)
+    e = special_ema(b.sc, n)
+    bull, bear = confirmations(b.sc, e)
+    fl = flips(bull, bear, start)
+    allow = {1: rules.mode in ("both", "long"), -1: rules.mode in ("both", "short")}
+    legs = [_Leg("hold"), _Leg("swing")]
+    hold, swing = legs
+    trades = []
+    eq, inm = np.empty(N - start), np.zeros(N - start, bool)
+    pend_tgt = pend_re = wait = pulled = None
+
+    def fillable(t, buy):
+        if not rules.price_limit or t == 0:
+            return True
+        return b.o[t] < b.c[t - 1] * LIMIT_UP if buy else b.o[t] > b.c[t - 1] * LIMIT_DN
+
+    def enter(leg, side, px, t, kind):
+        v = leg.value(px)
+        leg.eff = px + side * costs.slip_ticks * b.tick[t]
+        leg.units = v / leg.eff
+        rate = costs.fee + costs.fut + (costs.sell_tax + costs.borrow if side < 0 else 0.0)
+        leg.cash = v - v * rate
+        leg.side, leg.px, leg.i0, leg.kind, leg.v0, leg.best, leg.active = side, px, t, kind, v, px, False
+
+    def leave(leg, px, t, reason):
+        s = leg.side
+        x = px - s * costs.slip_ticks * b.tick[t]
+        rate = costs.fee + costs.fut + (costs.sell_tax if s > 0 else 0.0)
+        leg.cash += s * leg.units * (x - leg.eff) - leg.units * x * rate
+        trades.append({"leg": leg.name, "kind": leg.kind, "side": s, "entry_date": b.date[leg.i0],
+                       "exit_date": b.date[t], "entry_px": leg.px, "exit_px": px,
+                       "net_pct": (leg.cash / leg.v0 - 1) * 100, "bars": t - leg.i0, "reason": reason})
+        leg.side, leg.units = 0, 0.0
+
+    for t in range(start, N):
+        if t > start:
+            for leg in legs:                                   # 1. interest, roll cost
+                if leg.side == 0 or rules.margin_interest:
+                    leg.cash *= 1 + rules.cash_rate / 252
+                if leg.side and b.roll[t] and costs.fut:
+                    leg.cash -= 2 * costs.fut * leg.units * b.c[t - 1]
+            if pend_tgt is not None:                           # 2. fill pending orders at the open
+                need = [lg for lg in legs if lg.side != pend_tgt]
+                buy = pend_tgt > 0 or any(lg.side < 0 for lg in need)
+                if not need:
+                    pend_tgt = None
+                elif fillable(t, buy):
+                    for lg in need:
+                        if lg.side:
+                            leave(lg, b.o[t], t, "flip")
+                        if pend_tgt:
+                            enter(lg, pend_tgt, b.o[t], t, "first")
+                    pend_tgt = None
+            elif pend_re is not None and swing.side == 0 and fillable(t, pend_re > 0):
+                enter(swing, pend_re, b.o[t], t, "reentry")
+                pend_re = None
+            s = swing.side                                     # 3. short-leg trailing exit
+            if s and swing.active and fillable(t, s < 0):
+                g = giveback_ratio(s * (swing.best - swing.px) / swing.px, rules.giveback)
+                trail = swing.px + s * (1 - g) * (swing.best - swing.px)
+                if s * (b.o[t] - trail) <= 0:
+                    leave(swing, b.o[t], t, "trail")
+                elif (b.l[t] if s > 0 else b.h[t]) * s <= trail * s:
+                    leave(swing, trail, t, "trail")
+                if swing.side == 0:
+                    wait, pulled = s, None
+            if swing.side:
+                s = swing.side
+                swing.best = max(swing.best, b.h[t]) if s > 0 else min(swing.best, b.l[t])
+                if not swing.active and s * (swing.best - swing.px * (1 + s * ACTIVATE)) >= -1e-12:
+                    swing.active = True
+        inm[t - start] = any(lg.side for lg in legs)
+        f = fl[t]                                              # 4. close: flips, re-entry, mark to market
+        if f:
+            pend_tgt = f if allow[f] and b.can_enter[t] else 0
+            pend_re = wait = pulled = None
+        if wait is not None and swing.side == 0 and pend_re is None:
+            s = wait
+            if pulled is not None and t > pulled and s * (b.sc[t] - e[t] * (1 + s * RE_TRIG)) >= 0:
+                if b.can_enter[t]:
+                    pend_re, wait, pulled = s, None, None
+            if wait is not None and pulled is None and s * (e[t] * (1 + s * RE_PULL) - (b.sl[t] if s > 0 else b.sh[t])) >= 0:
+                pulled = t
+        if t == N - 1:
+            for lg in legs:
+                if lg.side:
+                    leave(lg, b.c[t], t, "end")
+        eq[t - start] = sum(lg.value(b.c[t]) for lg in legs)
+    return eq, inm, trades
