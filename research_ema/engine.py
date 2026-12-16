@@ -44,7 +44,7 @@ def flips(bull: np.ndarray, bear: np.ndarray, start: int) -> np.ndarray:
 # ---------------- Single-instrument two-leg simulator (design §4.3–4.6) ----------------
 from dataclasses import dataclass
 
-ACTIVATE = 0.10          # short leg's trailing stop arms at +10%
+ACTIVATE = 0.10          # swing leg's trailing stop arms at +10%
 LIMIT_UP, LIMIT_DN = 1.095, 0.905
 RE_PULL, RE_TRIG = 0.01, 0.02
 
@@ -155,10 +155,10 @@ def simulate(b: Bars, start: int, rules: Rules, costs: Costs, n: int = 23):
             elif pend_re is not None and swing.side == 0 and fillable(t, pend_re > 0):
                 enter(swing, pend_re, b.o[t], t, "reentry")
                 pend_re = None
-            s = swing.side                                     # 3. short-leg trailing exit
+            s = swing.side                                     # 3. swing-leg trailing exit
             if s and swing.active and fillable(t, s < 0):
                 g = giveback_ratio(s * (swing.best - swing.px) / swing.px, rules.giveback)
-                trail = swing.px + s * (1 - g) * (swing.best - swing.px)
+                trail = swing.px + (1 - g) * (swing.best - swing.px)
                 if s * (b.o[t] - trail) <= 0:
                     leave(swing, b.o[t], t, "trail")
                 elif (b.l[t] if s > 0 else b.h[t]) * s <= trail * s:

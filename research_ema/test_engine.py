@@ -84,6 +84,24 @@ def test_trail_exit_base_30pct(ema100):
     assert hold["reason"] == "end" and hold["net_pct"] == pytest.approx(21.5)
 
 
+BEAR4 = [100, 100, 100, (96.5, 96.5, 96.5, 96.5)]              # bar 3 close -3.5% → bear flip
+
+
+def test_short_trail_exit_base_30pct_locks_profit_below_entry(ema100):
+    _, _, tr = run(BEAR4 + [100, (90, 90, 70, 72), (75, 80, 74, 78.5), 78.5])
+    sw = tr[tr["leg"] == "swing"].iloc[0]
+    assert sw["side"] == -1 and sw["reason"] == "trail" and sw["exit_date"] == "d006"
+    assert sw["exit_px"] == pytest.approx(79.0) and sw["net_pct"] == pytest.approx(21.0)
+    hold = tr[tr["leg"] == "hold"].iloc[0]
+    assert hold["reason"] == "end" and hold["net_pct"] == pytest.approx(21.5)
+
+
+def test_short_trail_gap_up_exits_at_open(ema100):
+    _, _, tr = run(BEAR4 + [100, (90, 90, 70, 72), (85, 86, 84, 85), 85])
+    sw = tr[tr["leg"] == "swing"].iloc[0]
+    assert sw["reason"] == "trail" and sw["exit_px"] == pytest.approx(85.0)
+
+
 def test_trail_exit_step_at_124(ema100):
     _, _, tr = run(TRAIL, rules=Rules(cash_rate=0.0, price_limit=False, giveback="step"))
     assert tr[tr["leg"] == "swing"].iloc[0]["exit_px"] == pytest.approx(124.0)
