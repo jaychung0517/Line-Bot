@@ -1,5 +1,10 @@
 """App 目錄：型態訓練（train_page.py）與模擬下單（sim_page.py）兩頁，從上方選單切換。"""
+import faulthandler
+
 import streamlit as st
+
+# 程式若在 C 擴充套件層當掉（例如日誌只剩「malloc(): … corrupted」然後 Aborted），把每個執行緒當時的 Python 呼叫堆疊印進日誌，才查得出是哪段程式。
+faulthandler.enable()
 
 st.set_page_config(page_title="Line-Bot 研究台", page_icon="📈", layout="wide",
                    initial_sidebar_state="collapsed")
