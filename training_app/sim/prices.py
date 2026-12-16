@@ -1,6 +1,7 @@
 """模擬下單的市場資料：日 K、股票名稱、休市日、當日漲跌幅。只用 stdlib 連網，失敗一律回傳空值、不拋例外。
 
 - 日 K：FinMind TaiwanStockPrice（量換成張）；失敗或沒資料改用 yfinance（有裝才用）。
+  FinMind 還沒有最近一個收盤日（上櫃常晚好幾個小時）→ 用證交所／櫃買中心的每日收盤行情補上那一根。
 - 名稱：FinMind TaiwanStockInfo。
 - 休市日：證交所年度開休市表（date=YYYY0101 指定年份）。
 - 漲跌幅：證交所 STOCK_DAY_ALL＋櫃買 mainboard 收盤行情。
@@ -9,6 +10,7 @@ from __future__ import annotations
 
 import json
 import re
+import time as time_module
 import urllib.parse
 import urllib.request
 from datetime import date, datetime, time, timedelta
@@ -20,6 +22,9 @@ TWSE_DAY_ALL_URL = "https://openapi.twse.com.tw/v1/exchangeReport/STOCK_DAY_ALL"
 TPEX_CLOSE_URL = "https://www.tpex.org.tw/openapi/v1/tpex_mainboard_daily_close_quotes"
 # 證交所每日收盤行情：收盤後約 14:00 就更新；openapi STOCK_DAY_ALL 常到晚上甚至隔天才更新（2026-12-15 19:30 還是前一天）
 TWSE_CLOSE_REPORT_URL = "https://www.twse.com.tw/rwd/zh/afterTrading/MI_INDEX?date={}&type=ALLBUT0999&response=json"
+# 櫃買中心上櫃股票每日收盤行情：網址的日期不管用，一律回傳最近一個交易日，要看回傳的 date 才知道是哪一天
+TPEX_DAY_QUOTES_URL = ("https://www.tpex.org.tw/web/stock/aftertrading/daily_close_quotes/stk_quote_result.php"
+                       "?l=zh-tw&d={}&o=json")
 TIMEOUT = 20
 CODE = re.compile(r"\d{4,6}[A-Z]?")
 TPE = ZoneInfo("Asia/Taipei")
@@ -103,10 +108,114 @@ def fetch_bars(code: str, end: str, years: int = 5, token: str = "", now: dateti
     try:
         bars = _finmind_bars(code, start, end, token)
         if bars["d"]:
-            return _drop_intraday(bars, now)
+            return _drop_intraday(_add_exchange_bar(bars, code, end, now), now)
     except Exception:  # noqa: BLE001 — 限流、斷線、格式錯都改走備援
         pass
     return _drop_intraday(_yf_bars(code, start, end) or _empty(), now)
+
+
+# ── 交易所每日收盤行情：補 FinMind 還沒更新的最近一根 ─────────────
+# {(市場, 日期): (到期時間, 表)}；表是 {代碼: (開, 高, 低, 收, 張)}，None＝抓失敗。整個市場一次抓、各股共用。
+_DAY_TABLES: dict[tuple[str, str], tuple[float, dict | None]] = {}
+_TABLE_TTL, _PENDING_TTL, _FAILED_TTL = 6 * 3600, 300, 600
+
+
+def _num(x) -> float | None:
+    try:
+        v = float(str(x).replace(",", "").strip())
+    except ValueError:
+        return None
+    return v if v > 0 else None
+
+
+def _quote_table(fields: list, rows: list, names: tuple[str, ...]) -> dict[str, tuple]:
+    """names＝(代號, 開, 高, 低, 收, 成交股數) 的欄名；沒成交（-- 或 0）的不算一根 K 棒。"""
+    idx = [fields.index(n) for n in names]
+    out = {}
+    for r in rows:
+        vals = [_num(r[i]) for i in idx[1:]]
+        if None not in vals:
+            o, h, l, c, v = vals
+            out[str(r[idx[0]]).strip()] = (o, h, l, c, round(v / 1000))
+    return out
+
+
+def _twse_day_table(day: date) -> dict[str, tuple]:
+    """上市某一天的收盤行情；那天沒開盤（假日）回傳 {}。"""
+    data = _get_json(TWSE_CLOSE_REPORT_URL.format(day.strftime("%Y%m%d")))
+    if not isinstance(data, dict) or data.get("stat") != "OK":
+        return {}
+    names = ("證券代號", "開盤價", "最高價", "最低價", "收盤價", "成交股數")
+    for t in data.get("tables") or []:
+        if set(names) <= set(t.get("fields") or []):
+            return _quote_table(t["fields"], t.get("data") or [], names)
+    return {}
+
+
+def _tpex_day_table(day: date) -> dict[str, tuple]:
+    """上櫃某一天的收盤行情；回傳的不是那一天（還沒出、或那天沒開盤）就當沒有。"""
+    data = _get_json(TPEX_DAY_QUOTES_URL.format(f"{day.year - 1911}/{day:%m/%d}"))
+    if not isinstance(data, dict) or str(data.get("date")) != day.strftime("%Y%m%d"):
+        return {}
+    names = ("代號", "開盤", "最高", "最低", "收盤", "成交股數")
+    out = {}
+    for t in data.get("tables") or []:
+        if set(names) <= set(t.get("fields") or []):
+            out.update(_quote_table(t["fields"], t.get("data") or [], names))
+    return out
+
+
+def _day_table(market: str, day: date, today: date) -> dict | None:
+    """快取過的單日行情；抓失敗回傳 None（10 分鐘內不重抓：櫃買網站掛掉時一次要等 20 秒逾時）。今天的空表可能只是還沒出，5 分鐘後再試。"""
+    key, clock = (market, day.isoformat()), time_module.monotonic()
+    hit = _DAY_TABLES.get(key)
+    if hit and hit[0] > clock:
+        return hit[1]
+    try:
+        table = (_twse_day_table if market == "twse" else _tpex_day_table)(day)
+        ttl = _TABLE_TTL if table or day < today else _PENDING_TTL
+    except Exception:  # noqa: BLE001 — 交易所網站常逾時，抓不到就照 FinMind 原樣
+        table, ttl = None, _FAILED_TTL
+    if len(_DAY_TABLES) > 20:
+        _DAY_TABLES.clear()
+    _DAY_TABLES[key] = (clock + ttl, table)
+    return table
+
+
+def _last_close_day(now: datetime | None, end: str) -> date:
+    """最近一個收盤日（14:30 後才算今天；週末往前推）；不超過 end。"""
+    now = (now or datetime.now(TPE)).astimezone(TPE)
+    d = now.date() if now.time() >= CLOSE_SETTLED else now.date() - timedelta(days=1)
+    d = min(d, date.fromisoformat(end))
+    while d.weekday() >= 5:
+        d -= timedelta(days=1)
+    return d
+
+
+def _add_exchange_bar(bars: dict, code: str, end: str, now: datetime | None) -> dict:
+    """FinMind 少了最近一個收盤日 → 從交易所行情補上那一根。
+
+    中間還有別的交易日也缺（證交所那天有行情）就不補，免得 K 棒出現缺口、停損漏看一天；
+    中間只是假日（證交所說沒資料）照補。抓不到或查無此股就照 FinMind 原樣。
+    """
+    target, last = _last_close_day(now, end), date.fromisoformat(bars["d"][-1])
+    if last >= target:
+        return bars
+    today = (now or datetime.now(TPE)).astimezone(TPE).date()
+    gap = [last + timedelta(days=i) for i in range(1, (target - last).days)]
+    gap = [d for d in gap if d.weekday() < 5]
+    if len(gap) > 3:
+        return bars
+    for d in gap:
+        if _day_table("twse", d, today) != {}:  # 那天有開盤（FinMind 也缺）或抓失敗 → 不補
+            return bars
+    for market in ("twse", "tpex"):
+        row = (_day_table(market, target, today) or {}).get(code)
+        if row:
+            for k, x in zip("dohlcv", (target.isoformat(), *row)):
+                bars[k].append(x)
+            return bars
+    return bars
 
 
 # 產業分類：規則與 research_v2/mainline/events.load_industry 相同（研究的「主流產業熱度」用同一套），

@@ -67,6 +67,116 @@ class BarsTests(unittest.TestCase):
             self.assertEqual(P.fetch_bars("6669", "2026-12-11"), alt)
 
 
+def fm_rows(code, days):
+    return {"msg": "success", "data": [
+        {"date": d, "stock_id": code, "Trading_Volume": 1000000, "open": 10.0, "max": 11.0, "min": 9.0, "close": 10.5}
+        for d in days]}
+
+
+TWSE_FIELDS = ["證券代號", "證券名稱", "成交股數", "成交筆數", "成交金額", "開盤價", "最高價", "最低價", "收盤價",
+               "漲跌(+/-)", "漲跌價差"]
+TPEX_FIELDS = ["代號", "名稱", "收盤", "漲跌", "開盤", "最高", "最低", "均價", "成交股數", "成交金額(元)"]
+
+
+def twse_day(*rows):
+    return {"stat": "OK", "tables": [{"title": "大盤統計資訊", "fields": ["指數", "收盤指數"], "data": []},
+                                     {"title": "每日收盤行情", "fields": TWSE_FIELDS, "data": list(rows)}]}
+
+
+def tpex_day(ymd, *rows):
+    return {"date": ymd, "stat": "ok", "tables": [{"title": "上櫃股票行情", "fields": TPEX_FIELDS, "data": list(rows)},
+                                                  {"title": "管理股票", "fields": TPEX_FIELDS, "data": []}]}
+
+
+NO_DATA = {"stat": "很抱歉，沒有符合條件的資料!"}
+ROW_2374 = ["2374", "佳能", "18,505,122", "12,782", "977,685,940", "54.20", "54.90", "50.10", "53.80",
+            "<p style= color:green>-</p>", "0.90"]
+ROW_6620 = ["6620", "漢達", "91.30", "-2.20 ", "92.60", "97.80", "86.30", "92.45", "3,887,161", "359,384,363"]
+AFTER = datetime(2026, 12, 16, 16, 0, tzinfo=TPE)
+
+
+class ExchangeBarTests(unittest.TestCase):
+    """FinMind 還沒有最近一個收盤日的 K 棒 → 用交易所每日收盤行情補上（上市 MI_INDEX、上櫃收盤行情）。"""
+
+    def setUp(self):
+        P._DAY_TABLES.clear()
+
+    def run_fake(self, code, fm_days, routes, now=AFTER, end="2026-12-16"):
+        seen = []
+
+        def fake(url, headers=None):
+            seen.append(url)
+            if "finmindtrade" in url:
+                return fm_rows(code, fm_days)
+            for key, val in routes.items():
+                if key in url:
+                    if isinstance(val, Exception):
+                        raise val
+                    return val
+            raise AssertionError(f"沒預期的網址 {url}")
+        with mock.patch.object(P, "_get_json", fake), mock.patch.object(P, "_yf_bars", lambda *a: None):
+            bars = P.fetch_bars(code, end, now=now)
+        return bars, [u for u in seen if "finmindtrade" not in u]
+
+    def test_twse_bar_added_when_finmind_lags(self):
+        bars, seen = self.run_fake("2374", ["2026-12-12", "2026-12-15"],
+                                   {"MI_INDEX?date=20261216": twse_day(ROW_2374)})
+        self.assertEqual(bars["d"], ["2026-12-12", "2026-12-15", "2026-12-16"])
+        self.assertEqual([bars[k][-1] for k in "ohlcv"], [54.2, 54.9, 50.1, 53.8, 18505])
+        self.assertEqual(len(seen), 1)
+
+    def test_tpex_bar_added_when_finmind_lags(self):
+        bars, _ = self.run_fake("6620", ["2026-12-15"], {"MI_INDEX?date=20261216": twse_day(ROW_2374),
+                                                         "stk_quote_result": tpex_day("20261216", ROW_6620)})
+        self.assertEqual(bars["d"], ["2026-12-15", "2026-12-16"])
+        self.assertEqual([bars[k][-1] for k in "ohlcv"], [92.6, 97.8, 86.3, 91.3, 3887])
+
+    def test_tpex_table_of_another_day_is_not_used(self):
+        # 櫃買還沒出今天的行情時，網址的日期會被忽略、回傳前一天的表
+        bars, _ = self.run_fake("6620", ["2026-12-15"], {"MI_INDEX?date=20261216": twse_day(),
+                                                         "stk_quote_result": tpex_day("20261215", ROW_6620)})
+        self.assertEqual(bars["d"], ["2026-12-15"])
+
+    def test_no_trade_row_is_not_a_bar(self):
+        dead = ["2374", "佳能", "0", "0", "0", "--", "--", "--", "--", "<p> </p>", "0.00"]
+        bars, _ = self.run_fake("2374", ["2026-12-15"], {"MI_INDEX?date=20261216": twse_day(dead),
+                                                         "stk_quote_result": tpex_day("20261216")})
+        self.assertEqual(bars["d"], ["2026-12-15"])
+
+    def test_no_exchange_call_when_finmind_is_current_or_before_close(self):
+        bars, seen = self.run_fake("2374", ["2026-12-15", "2026-12-16"], {})
+        self.assertEqual((bars["d"][-1], seen), ("2026-12-16", []))
+        bars, seen = self.run_fake("2374", ["2026-12-15"], {}, now=datetime(2026, 12, 16, 11, 0, tzinfo=TPE))
+        self.assertEqual((bars["d"][-1], seen), ("2026-12-15", []))
+        # 週一早上：最近收盤日是上週五
+        bars, seen = self.run_fake("2374", ["2026-12-11"], {}, now=datetime(2026, 12, 14, 9, 0, tzinfo=TPE),
+                                   end="2026-12-14")
+        self.assertEqual((bars["d"][-1], seen), ("2026-12-11", []))
+
+    def test_missing_trading_day_in_between_is_not_bridged(self):
+        # FinMind 停在 12/11（五），12/14、12/15 都有開盤 → 不能只補 12/16 留下缺口
+        bars, _ = self.run_fake("2374", ["2026-12-11"], {"MI_INDEX?date=20261214": twse_day(ROW_2374),
+                                                         "MI_INDEX?date=20261216": twse_day(ROW_2374)})
+        self.assertEqual(bars["d"], ["2026-12-11"])
+
+    def test_holiday_in_between_is_skipped(self):
+        bars, _ = self.run_fake("2374", ["2026-12-14"], {"MI_INDEX?date=20261215": NO_DATA,
+                                                         "MI_INDEX?date=20261216": twse_day(ROW_2374)})
+        self.assertEqual(bars["d"], ["2026-12-14", "2026-12-16"])
+
+    def test_exchange_failure_keeps_finmind_bars(self):
+        bars, _ = self.run_fake("2374", ["2026-12-15"], {"MI_INDEX": OSError("timeout"),
+                                                         "stk_quote_result": OSError("525")})
+        self.assertEqual(bars["d"], ["2026-12-15"])
+
+    def test_market_table_fetched_once_for_many_codes(self):
+        row_2405 = ["2405", "輔信", "1", "1", "1", "12.75", "13.25", "12.40", "12.90", "<p>-</p>", "0.20"]
+        routes = {"MI_INDEX?date=20261216": twse_day(ROW_2374, row_2405)}
+        _, seen1 = self.run_fake("2374", ["2026-12-15"], routes)
+        bars, seen2 = self.run_fake("2405", ["2026-12-15"], routes)
+        self.assertEqual((len(seen1), seen2, bars["c"][-1]), (1, [], 12.9))
+
+
 class MarketTests(unittest.TestCase):
     def test_names(self):
         data = {"data": [{"stock_id": "2330", "stock_name": "台積電"}, {"stock_id": "2330", "stock_name": "台積電"},
