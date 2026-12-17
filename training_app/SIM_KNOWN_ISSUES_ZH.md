@@ -14,6 +14,7 @@ Jay 回報、先記下來，之後一起排時間修。每筆寫：現象、查�
 - **原因：** 側邊欄的上櫃漲跌幅來自櫃買中心 openapi（tpex_mainboard_daily_close_quotes）。12/16 晚上這個網址很慢或逾時（實測一次 49.6 秒、一次 20 秒逾時，另一個櫃買網址常回 HTTP 525）。抓不到時只拿到上市的漲跌幅，這份不完整的結果又被快取 1 小時，所以上櫃股整小時都是「—」。
 - **修正方向：** 上櫃抓失敗時改用另一個櫃買網址（每日收盤行情 stk_quote_result，要核對回傳日期），或直接用已抓到的日 K 算（收盤／前一天收盤）；只有一個市場成功時快取時間縮短（例如 5 分鐘）。
 - 和 12/15 的上市漲跌幅問題（證交所 openapi 收盤後還是前一天的資料）不同，那個已經改用證交所每日收盤行情修好。
+- 12/17 晚上又發生（6231 系微、5905 南仁湖、3564 其陽、6221 晉泰、6811 宏碁資訊 都是「—」），看來櫃買 openapi 從 Streamlit Cloud 連也常失敗。Jay：下次改程式時一起修。
 
 ## 3. App 當機：`malloc(): unsorted double linked list corrupted`（2026-12-16，原因未明）
 
@@ -21,3 +22,10 @@ Jay 回報、先記下來，之後一起排時間修。每筆寫：現象、查�
 - **查過：** 前一晚到當天只改了純 Python 程式；當天只有 uvicorn 0.58.0 是新版（只多支援兩個 Cloud 沒裝的套件，行為不變）；Python 3.14.11 是 12/08 出的。用 Python 3.14 加上日誌裡相同的套件版本，模擬三台裝置反覆操作，沒有重現。
 - **已做：** app.py 開了 faulthandler，再當機時日誌會印出各執行緒當時在跑的程式。
 - **下一步：** 再發生就把日誌（會有「Fatal Python error」那段）和當時開的頁面記下來；反覆發生再考慮固定套件版本或改用 Python 3.13（要重新部署）。
+
+## 4. 「加入主畫面」的 App 顯示「You do not have access to this app」（2026-12-17 回報）
+
+- **現象：** iPad 主畫面上的 App 打開是 share.streamlit.io 的「You do not have access to this app or it does not exist / Please sign in」。Chrome 裡也被登出；在 Chrome 重新登入後 Chrome 正常，但主畫面 App 還是不行；刪掉主畫面 App、從 Chrome 重新「加入主畫面」後才正常。
+- **推測原因（無法在這裡實測）：** App 是私人的（要登入 Streamlit 才能看），登入狀態存在 cookie。主畫面 App 和瀏覽器的 cookie 分開存放，看起來是在「加入主畫面」當下從瀏覽器帶一份過去；之後 Streamlit 的登入過期，瀏覽器重新登入也不會更新主畫面 App 那一份，而在主畫面 App 裡登入會跳到外部瀏覽器，登入結果回不來。
+- **目前做法：** 再遇到時，先在 Chrome 登入 Streamlit，再刪掉主畫面 App、從 Chrome 重新加入主畫面。
+- 程式這邊沒辦法改（登入是 Streamlit Cloud 處理的）；把 App 改成公開可以免登入，但任何人拿到網址都能看、能寫試算表，不建議。
