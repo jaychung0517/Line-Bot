@@ -219,7 +219,7 @@ class MarketTests(unittest.TestCase):
             self.assertEqual(P.fetch_holidays(2026), set())
 
     def test_changes_from_both_markets(self):
-        def fake(url, headers=None):
+        def fake(url, headers=None, timeout=None):
             if "twse" in url:
                 return [{"Code": "1519", "ClosingPrice": "483.00", "Change": "+10.00"},
                         {"Code": "9999", "ClosingPrice": "", "Change": "X"}]
@@ -242,7 +242,7 @@ class MarketTests(unittest.TestCase):
                 ["9996", "除權息", "", "", "", "20.00", "20.00", "20.00", "20.00", "<p>X</p>", "0.00", ""]]
         seen = []
 
-        def fake(url, headers=None):
+        def fake(url, headers=None, timeout=None):
             seen.append(url)
             if "MI_INDEX" in url:
                 if "date=20261215" in url:
@@ -265,7 +265,7 @@ class MarketTests(unittest.TestCase):
     def test_close_report_before_settle_starts_from_previous_weekday(self):
         seen = []
 
-        def fake(url, headers=None):
+        def fake(url, headers=None, timeout=None):
             seen.append(url)
             return {"stat": "很抱歉，沒有符合條件的資料!"} if "MI_INDEX" in url else []
         with mock.patch.object(P, "_get_json", fake):
@@ -276,12 +276,73 @@ class MarketTests(unittest.TestCase):
         self.assertTrue(any("STOCK_DAY_ALL" in u for u in seen))   # 都沒有 → 退回 openapi
 
     def test_changes_one_market_down(self):
-        def fake(url, headers=None):
+        def fake(url, headers=None, timeout=None):
             if "twse" in url:
                 raise OSError("down")
             return [{"SecuritiesCompanyCode": "6488", "Close": "8.57", "Change": "-0.37"}]
         with mock.patch.object(P, "_get_json", fake):
             self.assertEqual(set(P.fetch_changes()), {"6488"})
+
+
+    # ── 上櫃漲跌幅：openapi 常逾時，改用收盤行情網頁版；日期要和證交所同一天 ──
+    TPEX_ROWS = [{"Date": "1151216", "SecuritiesCompanyCode": "6620", "Close": "91.30", "Change": "-2.20 "},
+                 {"Date": "1151216", "SecuritiesCompanyCode": "4105", "Close": "87.10", "Change": "+0.10"}]
+
+    def tpex_page(self, ymd):
+        return tpex_day(ymd, ["6620", "漢達", "91.30", "-2.20 ", "92.60", "97.80", "86.30", "92.45", "3,887,161", "1"],
+                        ["4105", "東洋", "87.10", "+0.10", "87.50", "87.80", "86.30", "87.03", "1,121,046", "1"],
+                        ["00870B", "債", " ---", "--- ", "---", "---", "---", "27.27", "0", "0"],
+                        ["9995", "除息", "20.00", "除息", "20.00", "20.00", "20.00", "20.00", "1,000", "1"])
+
+    def run_tpex(self, day, openapi, page):
+        seen = []
+
+        def fake(url, headers=None, timeout=None):
+            seen.append((url, timeout))
+            src = openapi if "openapi" in url else page
+            if isinstance(src, Exception):
+                raise src
+            return src
+        with mock.patch.object(P, "_get_json", fake):
+            return P.tpex_changes(day), seen
+
+    def test_tpex_changes_from_openapi_on_the_same_day(self):
+        got, seen = self.run_tpex("2026-12-16", self.TPEX_ROWS, AssertionError("不該再抓"))
+        self.assertEqual({k: round(v, 2) for k, v in got.items()}, {"6620": -2.35, "4105": 0.11})
+        self.assertEqual([t for _, t in seen], [P.TPEX_TIMEOUT])
+
+    def test_tpex_changes_fall_back_to_quote_page(self):
+        got, seen = self.run_tpex("2026-12-16", OSError("525"), self.tpex_page("20261216"))
+        self.assertEqual({k: round(v, 2) for k, v in got.items()}, {"6620": -2.35, "4105": 0.11})
+        self.assertEqual([t for _, t in seen], [P.TPEX_TIMEOUT, P.TPEX_TIMEOUT])
+
+    def test_tpex_changes_of_another_day_are_not_used(self):
+        stale = [dict(r, Date="1151215") for r in self.TPEX_ROWS]
+        got, _ = self.run_tpex("2026-12-16", stale, self.tpex_page("20261215"))
+        self.assertEqual(got, {})
+        got, _ = self.run_tpex("2026-12-16", stale, self.tpex_page("20261216"))   # openapi 還沒更新、網頁版有
+        self.assertEqual(set(got), {"6620", "4105"})
+
+    def test_tpex_changes_without_twse_day_take_latest(self):
+        got, _ = self.run_tpex(None, [dict(r, Date="1151215") for r in self.TPEX_ROWS], AssertionError("不該再抓"))
+        self.assertEqual(set(got), {"6620", "4105"})
+
+    def test_twse_changes_tell_their_day(self):
+        def report(url, headers=None, timeout=None):
+            if "date=20261216" in url:
+                return twse_day(ROW_2374)
+            raise AssertionError(url)
+        with mock.patch.object(P, "_get_json", report):
+            day, got = P.twse_changes(now=AFTER)
+        self.assertEqual((day, round(got["2374"], 2)), ("2026-12-16", -1.65))
+
+        def openapi(url, headers=None, timeout=None):
+            if "MI_INDEX" in url:
+                raise OSError("down")
+            return [{"Date": "1151215", "Code": "1519", "ClosingPrice": "483.00", "Change": "+10.00"}]
+        with mock.patch.object(P, "_get_json", openapi):
+            day, got = P.twse_changes(now=AFTER)
+        self.assertEqual((day, set(got)), ("2026-12-15", {"1519"}))
 
 
 INFO = [

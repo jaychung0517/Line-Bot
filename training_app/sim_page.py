@@ -100,16 +100,32 @@ def get_holidays(year: int) -> set:
     return set(_gate().call(("holidays", year), lambda: _holidays_cached(year), frozenset()))
 
 
+# 側邊欄漲跌幅：上市、上櫃分開快取。以前合在一起，櫃買網站逾時時只抓到上市，這份不完整的結果被快取 1 小時，
+# 上櫃股整小時都是「—」；現在上櫃自己失敗、15 分鐘後自己再試（每次最多等 2 × 10 秒，不要每 5 分鐘卡一次頁面）。
+@st.cache_resource(show_spinner=False)
+def _tpex_gate() -> FailGate:
+    return FailGate(ttl=900)
+
+
 @st.cache_data(ttl=3600, show_spinner=False)
-def _changes_cached() -> dict:
-    got = prices.fetch_changes()
+def _twse_changes_cached() -> tuple:
+    day, got = prices.twse_changes()
     if not got:
-        raise LookupError("changes")
+        raise LookupError("twse changes")
+    return day, got
+
+
+@st.cache_data(ttl=3600, show_spinner=False)
+def _tpex_changes_cached(day: str | None) -> dict:
+    got = prices.tpex_changes(day)
+    if not got:
+        raise LookupError("tpex changes")
     return got
 
 
 def get_changes() -> dict:
-    return _gate().call("changes", _changes_cached, {})
+    day, twse = _gate().call("changes", _twse_changes_cached, (None, {}))
+    return {**twse, **_tpex_gate().call(("changes", day), lambda: _tpex_changes_cached(day), {})}
 
 
 # ── 試算表 ──────────────────────────────────────────────

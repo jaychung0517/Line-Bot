@@ -26,14 +26,15 @@ TWSE_CLOSE_REPORT_URL = "https://www.twse.com.tw/rwd/zh/afterTrading/MI_INDEX?da
 TPEX_DAY_QUOTES_URL = ("https://www.tpex.org.tw/web/stock/aftertrading/daily_close_quotes/stk_quote_result.php"
                        "?l=zh-tw&d={}&o=json")
 TIMEOUT = 20
+TPEX_TIMEOUT = 10   # 櫃買中心網站常逾時（2026-12-16 實測 525、49 秒）；側邊欄漲跌幅等太久頁面會卡住
 CODE = re.compile(r"\d{4,6}[A-Z]?")
 TPE = ZoneInfo("Asia/Taipei")
 CLOSE_SETTLED = time(14, 30)   # 這之前「今天」那根 K 棒可能是盤中的，不能當收盤價
 
 
-def _get_json(url: str, headers: dict | None = None):
+def _get_json(url: str, headers: dict | None = None, timeout: float = TIMEOUT):
     req = urllib.request.Request(url, headers={"User-Agent": "Mozilla/5.0", **(headers or {})})
-    with urllib.request.urlopen(req, timeout=TIMEOUT) as r:
+    with urllib.request.urlopen(req, timeout=timeout) as r:
         return json.loads(r.read().decode("utf-8"))
 
 
@@ -327,8 +328,9 @@ def _close_report_changes(data) -> dict[str, float]:
     return {}
 
 
-def _twse_close_report(now: datetime | None = None) -> dict[str, float]:
-    """上市各股最近一個收盤日的漲跌幅：14:30 前從前一天起找，往回最多 5 個平日（假日回「沒有資料」就再往前）；連線失敗回 {}。"""
+def _twse_close_report(now: datetime | None = None) -> tuple[str | None, dict[str, float]]:
+    """上市各股最近一個收盤日的漲跌幅與那一天（YYYY-MM-DD）：14:30 前從前一天起找，往回最多 5 個平日
+    （假日回「沒有資料」就再往前）；連線失敗回 (None, {})。"""
     now = (now or datetime.now(TPE)).astimezone(TPE)
     d = now.date() if now.time() >= CLOSE_SETTLED else now.date() - timedelta(days=1)
     tried = 0
@@ -338,25 +340,79 @@ def _twse_close_report(now: datetime | None = None) -> dict[str, float]:
             try:
                 got = _close_report_changes(_get_json(TWSE_CLOSE_REPORT_URL.format(d.strftime("%Y%m%d"))))
             except Exception:  # noqa: BLE001 — 被擋或斷線就不再試，改用 openapi
-                return {}
+                return None, {}
             if got:
-                return got
+                return d.isoformat(), got
         d -= timedelta(days=1)
+    return None, {}
+
+
+def _roc_iso(s) -> str | None:
+    """民國日期「1151216」或「115/12/16」→ 2026-12-16；認不出來回 None。"""
+    m = re.fullmatch(r"(\d{2,3})/?(\d{2})/?(\d{2})", str(s or "").strip())
+    return f"{int(m[1]) + 1911:04d}-{m[2]}-{m[3]}" if m else None
+
+
+def _openapi_changes(rows, code_key: str, close_key: str) -> tuple[str | None, dict[str, float]]:
+    """openapi 的收盤列表 → (資料日期, {代碼: 漲跌幅 %})；日期取第一列的 Date。"""
+    rows = rows if isinstance(rows, list) else []
+    out = {}
+    for r in rows:
+        code = str(r.get(code_key, "")).strip()
+        pct = _pct(r.get(close_key, ""), r.get("Change", ""))
+        if code and pct is not None:
+            out[code] = pct
+    return (_roc_iso(rows[0].get("Date")) if rows and isinstance(rows[0], dict) else None), out
+
+
+def twse_changes(now: datetime | None = None) -> tuple[str | None, dict[str, float]]:
+    """上市漲跌幅與資料日期：優先用每日收盤行情（收盤後就更新），抓不到才用 openapi（常晚到隔天）。"""
+    day, out = _twse_close_report(now)
+    if out:
+        return day, out
+    try:
+        return _openapi_changes(_get_json(TWSE_DAY_ALL_URL), "Code", "ClosingPrice")
+    except Exception:  # noqa: BLE001
+        return None, {}
+
+
+def _tpex_page_changes(data) -> tuple[str | None, dict[str, float]]:
+    """櫃買每日收盤行情網頁版 → (資料日期, {代碼: 漲跌幅 %})；漲跌欄是「+0.10」「-2.20 」，沒成交「---」、除權息等文字不比較。"""
+    if not isinstance(data, dict):
+        return None, {}
+    d = str(data.get("date") or "")
+    day = f"{d[:4]}-{d[4:6]}-{d[6:8]}" if re.fullmatch(r"\d{8}", d) else None
+    out = {}
+    for t in data.get("tables") or []:
+        f = t.get("fields") or []
+        if not {"代號", "收盤", "漲跌"} <= set(f):
+            continue
+        ic, ip, ich = f.index("代號"), f.index("收盤"), f.index("漲跌")
+        for r in t.get("data") or []:
+            if (pct := _pct(r[ip], r[ich])) is not None:
+                out[str(r[ic]).strip()] = pct
+    return day, out
+
+
+def tpex_changes(day: str | None = None) -> dict[str, float]:
+    """上櫃漲跌幅：openapi 抓不到或不是 day 那天，改用收盤行情網頁版（兩個都是櫃買中心、常逾時，各等 TPEX_TIMEOUT 秒）。
+
+    day＝證交所那份的日期；上櫃資料是別天的就不用（寧可顯示「—」也不要拿前一天的漲跌幅充數）。day 是 None 時不比對。
+    """
+    today = datetime.now(TPE).date()
+    sources = ((TPEX_CLOSE_URL, lambda x: _openapi_changes(x, "SecuritiesCompanyCode", "Close")),
+               (TPEX_DAY_QUOTES_URL.format(f"{today.year - 1911}/{today:%m/%d}"), _tpex_page_changes))
+    for url, parse in sources:
+        try:
+            got_day, got = parse(_get_json(url, timeout=TPEX_TIMEOUT))
+        except Exception:  # noqa: BLE001
+            continue
+        if got and (day is None or got_day is None or got_day == day):
+            return got
     return {}
 
 
 def fetch_changes(now: datetime | None = None) -> dict[str, float]:
-    """最近一個收盤日各股漲跌幅 %。上市優先用每日收盤行情（收盤後就更新），抓不到才用 openapi；一個市場失敗就只回傳另一個。"""
-    out: dict[str, float] = _twse_close_report(now)
-    sources = [] if out else [(TWSE_DAY_ALL_URL, "Code", "ClosingPrice")]
-    for url, code_key, close_key in sources + [(TPEX_CLOSE_URL, "SecuritiesCompanyCode", "Close")]:
-        try:
-            rows = _get_json(url)
-        except Exception:  # noqa: BLE001
-            continue
-        for r in rows if isinstance(rows, list) else []:
-            code = str(r.get(code_key, "")).strip()
-            pct = _pct(r.get(close_key, ""), r.get("Change", ""))
-            if code and pct is not None:
-                out[code] = pct
-    return out
+    """最近一個收盤日各股漲跌幅 %（上市＋上櫃）；一個市場失敗就只回傳另一個。"""
+    day, out = twse_changes(now)
+    return {**out, **tpex_changes(day)}
