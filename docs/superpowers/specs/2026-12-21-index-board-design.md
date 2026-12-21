@@ -1,6 +1,6 @@
 # 大盤策略頁（價位看板）設計
 
-日期：2026-12-21｜狀態：待使用者核可
+日期：2026-12-21｜狀態：已核可，實作中（計畫：`docs/superpowers/plans/2026-12-21-index-board.md`）
 已核可的示意圖（第二版）：https://claude.ai/artifact/BFbiwEtDANdktTot1v4o64（外觀與功能以此為準）
 
 ## 1. 目的

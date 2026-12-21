@@ -1,6 +1,6 @@
 # 台股 K 線決策訓練｜副線 V1.2（16 案例介面試用）
 
-> **2026-12-12 起 App 有兩頁**：「型態訓練」（本文件，程式在 `train_page.py`）與「模擬下單」（`sim_page.py`＋`sim/`），入口 `app.py` 用上方選單切換。模擬下單的設定見 [`SIM_TRADING_SETUP_ZH.md`](SIM_TRADING_SETUP_ZH.md)、設計見 [`../docs/superpowers/specs/2026-12-12-sim-trading-design.md`](../docs/superpowers/specs/2026-12-12-sim-trading-design.md)；影子掃描 workflow 會呼叫 `sim.fill_job` 補模擬下單試算表的價格（只有這一處，型態訓練仍不被任何排程使用）。
+> **2026-12-21 起 App 有三頁**：「型態訓練」（本文件，程式在 `train_page.py`）、「模擬下單」（`sim_page.py`＋`sim/`）與「大盤策略」（`index_page.py`＋`board/`，網址路徑 `/index`，設計見 [`../docs/superpowers/specs/2026-12-21-index-board-design.md`](../docs/superpowers/specs/2026-12-21-index-board-design.md)），入口 `app.py` 用上方選單切換。模擬下單的設定見 [`SIM_TRADING_SETUP_ZH.md`](SIM_TRADING_SETUP_ZH.md)、設計見 [`../docs/superpowers/specs/2026-12-12-sim-trading-design.md`](../docs/superpowers/specs/2026-12-12-sim-trading-design.md)；影子掃描 workflow 會呼叫 `sim.fill_job` 補模擬下單試算表的價格（只有這一處，型態訓練仍不被任何排程使用）。
 
 本工具是 Line-Bot/training_app/ 下的**獨立私人研究介面**。正式掃描器、LINE 推播、大型回測主線、Kronos 和原有 GitHub Actions 均不使用本程式，也不因本程式啟動。
 

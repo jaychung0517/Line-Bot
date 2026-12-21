@@ -4,6 +4,8 @@ on:
   pull_request:
     paths:
       - 'training_app/**'
+      - 'index_strategy.py'
+      - 'research_index/**'
       - '.github/workflows/training_gallery_checks.yml'
   workflow_dispatch:
 

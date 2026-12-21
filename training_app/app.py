@@ -1,4 +1,4 @@
-"""App 目錄：型態訓練（train_page.py）與模擬下單（sim_page.py）兩頁，從上方選單切換。"""
+"""App 目錄：型態訓練（train_page.py）、模擬下單（sim_page.py）與大盤策略（index_page.py）三頁，從上方選單切換。"""
 import faulthandler
 
 import streamlit as st
@@ -22,4 +22,5 @@ st.markdown("""
 st.navigation([
     st.Page("train_page.py", title="型態訓練", default=True),
     st.Page("sim_page.py", title="模擬下單", url_path="sim"),
+    st.Page("index_page.py", title="大盤策略", url_path="index"),
 ], position="top").run()

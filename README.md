@@ -109,6 +109,10 @@ GitHub Actions 內建排程（`schedule:` cron）曾延遲數小時，甚至整�
 
 主程式 13:35（收盤後）那次執行時呼叫獨立模組 `index_strategy.py`（`ENABLE_INDEX_STRATEGY=1` 開啟；拆開時刪掉主程式最後幾行即可，出錯不影響選股）：用 1999 年以來加權指數完整歷史重算，每天一則狀態（目前配置、各觸發價、⚡接近），需要調整時另發一則（只寫 0050／正2／現金比例，隔天開盤執行）。同一天只發一次。規則與研究見 `research_index/reports/index_candidates_20261203.md`。
 
+### 大盤策略頁（2026-12-21 起）
+
+研究台 App 第三頁「大盤策略」，網址 `https://jay-training-app.streamlit.app/index`（可加到手機主畫面）。直立價位尺列出下個交易日收盤的觸發價，標出距最新收盤的點數與 %（±2% 以內黃底「隔天可能碰到」、超過 ±10% 放兩端「隔天到不了」），交易時段另畫盤中指數（每 60 秒更新）。K 線、調整紀錄、2016 年起回測績效收在下方選單，點開才計算。觸發價與配置跟上面的 13:35 LINE 通知是同一套計算（呼叫 `index_strategy`），回測呼叫 `research_index`。程式在 `training_app/index_page.py` 與 `training_app/board/`，設計見 `docs/superpowers/specs/2026-12-21-index-board-design.md`。
+
 ### 影子掃描（2026-12-02 起）
 
 每個交易日台灣時間 15:40 由 cron-job.org 觸發，掃描三條規則（不動正式選股程式）：R1C1（第一輪卡 1，主要的選股候選）、R2A／R2B（大盤急跌後的時機訊號，觀察用）。資料沿用正式選股程式的管線，條件判斷與進出場重用研究程式（`research_v2/shadow/`，設計見 `docs/superpowers/specs/2026-12-02-shadow-scan-design.md`）。
