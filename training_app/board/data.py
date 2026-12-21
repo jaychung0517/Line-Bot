@@ -74,14 +74,15 @@ def fetch_index_history(end: str, token: str = "", getter=None) -> tuple[pd.Data
 
 def merge_today(hist: pd.DataFrame, quote: dict | None, now: datetime,
                 holidays: set[str]) -> tuple[pd.DataFrame, bool]:
-    """今天的收盤只在「交易日、13:30 以後、即時行情日期＝今天」才接上（取代 FinMind 的今天那列）。
+    """今天的收盤只在「交易日、13:30 以後、即時行情日期＝今天且報價時間 ≥ 13:30」才接上（取代 FinMind 的今天那列）。
 
     今天還沒收盤（或今天不是交易日）時，表裡今天以後的列一律丟掉，不能拿盤中數字當收盤。"""
     t = now.astimezone(TPE)
     today = t.date().isoformat()
     closed = is_trading_day(today, holidays) and t.time() >= CLOSE_TIME
     df = hist[hist["date"] <= today] if closed else hist[hist["date"] < today]
-    if not (closed and quote and quote.get("date") == today and quote.get("close") is not None):
+    final = bool(quote) and str(quote.get("time") or "") >= CLOSE_TIME.strftime("%H:%M:%S")   # 報價時間 13:30 以後才是收盤值
+    if not (closed and final and quote.get("date") == today and quote.get("close") is not None):
         return df.reset_index(drop=True), False
     c = float(quote["close"])
     row = {"date": today, "close": c, **{k: float(quote[k]) if quote.get(k) is not None else c

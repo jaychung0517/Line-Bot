@@ -67,6 +67,15 @@ class MergeTests(unittest.TestCase):
         self.assertFalse(used)
         self.assertEqual(df["date"].iloc[-1], "2026-12-21")
 
+    def test_quote_before_final_close_is_not_merged(self):
+        q = quote("2026-12-21", 39400.0, time="13:25:00")      # 13:30 過了，但證交所還沒更新成收盤值
+        df, used = data.merge_today(frame(["2026-12-18"]), q, tpe(2026, 12, 21, 13, 30, 20), set())
+        self.assertFalse(used)
+        self.assertEqual(list(df["date"]), ["2026-12-18"])
+        df, used = data.merge_today(frame(["2026-12-18"]), quote("2026-12-21", 39400.0, time=""),
+                                    tpe(2026, 12, 21, 14, 0), set())
+        self.assertFalse(used)
+
     def test_quote_with_other_date_ignored(self):
         df, used = data.merge_today(frame(["2026-12-18"]), quote("2026-12-18", 1.0), tpe(2026, 12, 21, 13, 40), set())
         self.assertFalse(used)
