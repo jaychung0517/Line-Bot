@@ -1,0 +1,401 @@
+<!DOCTYPE html>
+<html lang="zh-Hant">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>大盤策略</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet">
+<style>
+:root{color-scheme:light dark;
+--bg:light-dark(#ffffff,#0e1117);--panel:light-dark(#f3f5f8,#181c22);--line:light-dark(#dde2e8,#2a3039);
+--ink:light-dark(#151a20,#e9ecef);--mute:light-dark(#566170,#9ba5b0);--acc:light-dark(#1f5fcc,#6aa5ff);
+--accbg:light-dark(#e6eefc,#1d2a40);--up:light-dark(#cf222e,#ff5d63);--dn:light-dark(#08824a,#34c77b);
+--warn:light-dark(#8a5a00,#f0b54a);--warnbg:light-dark(#fff3d6,#3a2c0c);--far:light-dark(#8b95a1,#6b7480);
+--e20:light-dark(#c77800,#e08a00);--e60:light-dark(#6d5bd0,#9b8cf0);--e200:light-dark(#2b7bd6,#5b9df0);
+--cash:light-dark(#b9c1ca,#4a525c);--lev:light-dark(#e08a00,#e8a33a);--bench:light-dark(#7a8490,#8b95a1)}
+:root[data-theme=light]{color-scheme:light}:root[data-theme=dark]{color-scheme:dark}
+*{box-sizing:border-box;min-width:0}
+[hidden]{display:none!important}
+html,body{margin:0;background:var(--bg)}
+body{color:var(--ink);font:15px/1.5 Inter,"PingFang TC","Noto Sans TC","Microsoft JhengHei",system-ui,sans-serif;overflow-x:clip}
+button{font:inherit;color:inherit;cursor:pointer}
+button:disabled{cursor:default;opacity:.6}
+:focus-visible{outline:2px solid var(--acc);outline-offset:2px}
+.num{font-variant-numeric:tabular-nums}
+.up{color:var(--up)}.dn{color:var(--dn)}
+.frame{max-width:760px;margin:0 auto;padding:2px 3px 4px}
+header{padding:4px 0 10px;border-bottom:1px solid var(--line)}
+.hd{display:flex;flex-wrap:wrap;align-items:baseline;gap:2px 10px}
+h1{margin:0;font-size:19px;line-height:1.25}
+.sub{color:var(--mute);font-size:13px}
+.now{display:flex;flex-wrap:wrap;align-items:baseline;gap:2px 12px;margin-top:8px}
+.now b{font-size:32px;line-height:1.05;font-weight:700}
+.alloc{font-weight:600;margin-top:4px}
+.state{font-size:14px;color:var(--mute)}
+details{font-size:14px;margin-top:4px}
+summary{cursor:pointer;color:var(--acc);min-height:32px;display:flex;align-items:center}
+.kv{display:grid;grid-template-columns:3.4em minmax(0,1fr);gap:2px 8px;margin:4px 0 6px}
+.kv dt{color:var(--mute)}.kv dd{margin:0}
+.stale{margin:10px 0 0;background:var(--warnbg);color:var(--warn);border-radius:8px;padding:6px 10px;font-size:14px;font-weight:600}
+h2{font-size:16px;margin:12px 0 0}
+.livebar{display:flex;flex-wrap:wrap;align-items:center;gap:4px 10px;margin-top:8px;font-size:14px;color:var(--warn)}
+.sm{border:1px solid var(--line);background:var(--bg);border-radius:8px;padding:0 10px;min-height:32px;font-size:13px;color:var(--ink)}
+/* 直立距離尺 */
+.ladder{position:relative;margin:12px 0 6px}
+.ladder svg{position:absolute;inset:0;width:100%;height:100%;overflow:visible;pointer-events:none}
+.tk{position:absolute;left:0;width:44px;text-align:right;font-size:12px;color:var(--mute);transform:translateY(-50%)}
+.lb{position:absolute;left:84px;right:0;border-radius:10px;padding:6px 10px}
+.lb .l1{display:flex;flex-wrap:wrap;align-items:baseline;gap:0 10px}
+.lb .l1 b{font-size:19px;font-weight:700}
+.lb .act{font-size:14px}
+.lb .l2{display:flex;flex-wrap:wrap;gap:0 12px;font-size:13px}
+.lb .mu{color:var(--mute)}
+.lb.near{background:var(--warnbg);box-shadow:inset 0 0 0 1px var(--warn)}
+.lb.far{color:var(--far)}.lb.far .mu{color:var(--far)}
+.lb.cl{padding:2px 10px}.lb.cl b{font-size:16px}
+.lb.lv2{padding:2px 10px}.lb.lv2 .l1{align-items:center}
+.lb.lv2 .sm{min-height:28px}
+.tg{font-size:12px;border-radius:6px;padding:0 6px;background:var(--panel);color:var(--mute)}
+.lb.near .tg.n{background:var(--warn);color:var(--bg);font-weight:600}
+.key{display:flex;flex-wrap:wrap;gap:2px 14px;font-size:12px;color:var(--mute);padding:4px 0 12px;border-bottom:1px solid var(--line)}
+.key i{display:inline-block;width:12px;height:12px;border-radius:2px;vertical-align:-1px;margin-right:4px}
+/* 選單 */
+.tabs{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:8px;padding:14px 0 10px}
+.tabs button{border:1px solid var(--line);background:var(--bg);border-radius:10px;min-height:46px;font-weight:600}
+.tabs button[aria-expanded=true]{border-color:var(--acc);color:var(--acc);background:var(--accbg)}
+.pane{padding-bottom:16px}
+.load{color:var(--mute);font-size:14px;padding:16px 0}
+.rng{display:flex;gap:6px;flex-wrap:wrap;margin-bottom:6px}
+.rng button{border:1px solid var(--line);background:var(--bg);border-radius:8px;padding:0 12px;min-height:36px;font-size:13px}
+.rng button[aria-pressed=true]{border-color:var(--acc);color:var(--acc);background:var(--accbg);font-weight:600}
+.leg{font-size:12px;color:var(--mute);display:flex;flex-wrap:wrap;gap:0 10px;min-height:36px}
+.leg b{color:var(--ink);font-weight:600}
+.sw{display:inline-block;width:14px;height:2px;vertical-align:4px;margin-right:4px}
+.chart{height:clamp(300px,55vh,460px);border:1px solid var(--line);border-radius:10px;overflow:hidden}
+.strip{height:64px;border:1px solid var(--line);border-radius:10px;overflow:hidden;margin-top:6px}
+.cap{font-size:12px;color:var(--mute);margin-top:6px}
+.tiles{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px;margin-bottom:12px}
+.tile{border:1px solid var(--line);border-radius:10px;padding:8px 12px}
+.tile .h{font-size:13px;color:var(--mute)}
+.tile .v{font-size:22px;font-weight:700;line-height:1.25}
+.tile .c{font-size:13px;color:var(--mute)}
+.eq{height:clamp(260px,42vh,380px);border:1px solid var(--line);border-radius:10px;overflow:hidden}
+h3{font-size:15px;margin:18px 0 6px}
+.yrs{display:grid;gap:6px}
+.yr{display:grid;grid-template-columns:4.8em minmax(0,1fr);gap:8px;align-items:center}
+.yr .y{white-space:nowrap}
+.yr .y{font-size:13px;color:var(--mute)}
+.yb{display:grid;gap:2px;position:relative}
+.yb div{position:relative;height:14px}
+.yb span{position:absolute;top:0;height:14px;border-radius:3px}
+.yb em{position:absolute;top:-2px;font-style:normal;font-size:12px;white-space:nowrap}
+.mid{position:absolute;top:-2px;bottom:-2px;width:1px;background:var(--line)}
+.note{font-size:13px;color:var(--mute)}
+table{border-collapse:collapse;width:100%;font-size:14px}
+th,td{text-align:left;padding:7px 8px;border-bottom:1px solid var(--line);vertical-align:top}
+th{font-size:13px;color:var(--mute);font-weight:600}
+td.n{white-space:nowrap}
+.ghost{border:1px solid var(--line);background:var(--bg);border-radius:8px;padding:0 12px;min-height:40px;font-size:13px}
+.err{background:var(--warnbg);color:var(--warn);padding:10px 14px;border-radius:8px;font-weight:600}
+@media(max-width:600px){table{font-size:13px}.stack thead{display:none}.stack tr{display:grid;padding-block:8px;border-bottom:1px solid var(--line)}.stack td{display:flow-root;border:0;padding:2px 0;padding-inline-start:5.5em;text-align:start}.stack td::before{content:attr(data-l);float:inline-start;width:5em;margin-inline-start:-5.5em;color:var(--mute)}.stack td:empty{display:none}}
+</style>
+</head>
+<body>
+<div class="frame">
+<header>
+  <div class="hd"><h1>大盤 B＋I＋底部</h1><span class="sub" id="asof"></span></div>
+  <div class="now"><b class="num" id="close"></b><span class="num" id="chg"></span></div>
+  <div class="alloc" id="alloc"></div>
+  <div class="state" id="state"></div>
+  <details><summary>策略狀態明細</summary><dl class="kv" id="kv"></dl></details>
+</header>
+
+<p class="stale" id="stale" hidden></p>
+<h2 id="title"></h2>
+<div class="livebar" id="livebar" hidden><span>盤中資料暫時抓不到</span><button type="button" class="sm" data-refresh>更新</button></div>
+<div class="ladder" id="lad" role="img" aria-label="觸發價距離尺"></div>
+<div class="key" id="key"></div>
+
+<div class="tabs" role="group" aria-label="更多資料">
+  <button type="button" id="t-k" aria-expanded="false" aria-controls="p-k">K 線</button>
+  <button type="button" id="t-c" aria-expanded="false" aria-controls="p-c">調整紀錄</button>
+  <button type="button" id="t-p" aria-expanded="false" aria-controls="p-p">回測績效</button>
+</div>
+
+<section class="pane" id="p-k" hidden>
+  <div class="load">讀取資料中…</div>
+  <div class="body" hidden>
+    <div class="rng" id="rng" role="group" aria-label="K 線期間"><button type="button" data-m="3">3 個月</button><button type="button" data-m="6">6 個月</button><button type="button" data-m="12" aria-pressed="true">1 年</button><button type="button" data-m="36">3 年</button><button type="button" data-m="0">全部</button></div>
+    <div class="leg" id="kleg"></div>
+    <div class="chart" id="kc"></div>
+    <div class="strip" id="sc"></div>
+    <div class="cap"><span class="sw" style="background:var(--e20)"></span>EMA20　<span class="sw" style="background:var(--e60)"></span>EMA60　<span class="sw" style="background:var(--e200)"></span>EMA200　▲ 加碼／買回　▼ 減碼／出場　虛線＝觸發價。下方長條是每天的部位：灰＝現金、藍＝100% 0050、橘＝加碼（含正2）。</div>
+  </div>
+</section>
+
+<section class="pane" id="p-c" hidden>
+  <div class="load">讀取資料中…</div>
+  <div class="body" hidden>
+    <p class="note" id="chgLead"></p>
+    <table class="stack" id="chgt"><thead><tr><th>判斷日</th><th>調整</th><th>加權收盤</th><th>原因</th></tr></thead><tbody></tbody></table>
+    <p><button class="ghost" id="more" type="button">顯示全部</button></p>
+  </div>
+</section>
+
+<section class="pane" id="p-p" hidden>
+  <div class="load">讀取資料中…</div>
+  <div class="body" hidden>
+    <p class="note" id="perfLead"></p>
+    <div class="tiles" id="tiles"></div>
+    <div class="leg" id="eleg"></div>
+    <div class="eq" id="ec"></div>
+    <h3>逐年報酬</h3>
+    <div class="yrs" id="yrs"></div>
+    <p class="note" style="margin-top:14px">回測假設：每天用加權指數收盤判斷，隔天收盤成交；已扣手續費（2.8 折）與 ETF 證交稅 0.1%；0050 含息還原，正2 用上市後實際價格。今年算到最新收盤。實際做法是隔天開盤成交，兩者差距由每天的影子紀錄比較。</p>
+  </div>
+</section>
+</div>
+
+<script>
+{
+const $ = id => document.getElementById(id);
+const fmt = v => Math.round(v).toLocaleString('en-US');
+const sgn = v => v > 0 ? '+' : v < 0 ? '−' : '';
+const pts = v => sgn(v) + fmt(Math.abs(v)) + ' 點';
+const pct = (v, d = 1) => sgn(v) + Math.abs(v).toFixed(d) + '%';
+const md = s => `${+s.slice(5, 7)}/${+s.slice(8, 10)}`;
+const esc = s => String(s).replace(/[&<>"']/g, c => ({'&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;'}[c]));
+const col = n => { const p = document.createElement('i'); p.style.color = `var(${n})`; document.body.appendChild(p); const c = getComputedStyle(p).color; p.remove(); return c; };
+const SYM = {'>=': '≥', '>': '>', '<': '<', '<=': '≤'};
+const NEAR = 2, FAR = 10;
+const allocOf = x => x <= 1e-9 ? '現金' : x < 1 - 1e-9 ? `0050 ${Math.round(x * 100)}%＋現金 ${Math.round((1 - x) * 100)}%`
+  : x <= 1 + 1e-9 ? '0050 100%' : `0050 ${Math.round((2 - x) * 100)}%＋正2 ${Math.round((x - 1) * 100)}%`;
+const tierColor = (t, k) => t === 'near' ? k.warn : t === 'far' ? k.far : k.acc;
+
+// ---------- 與 Streamlit 溝通 ----------
+const post = (type, extra) => window.parent.postMessage({isStreamlitMessage: true, type, ...extra}, '*');
+let A = null, M = null, seq = 0, open, rseq = 0, rT = 0;
+const emit = ev => { seq = Math.max(seq, A ? A.ack || 0 : 0) + 1; post('streamlit:setComponentValue', {value: {...ev, seq}, dataType: 'json'}); return seq; };
+const fit = () => { const h = Math.ceil(document.querySelector('.frame').getBoundingClientRect().height);
+  if (h !== fit.h) { fit.h = h; post('streamlit:setFrameHeight', {height: h}); } };
+new ResizeObserver(fit).observe(document.querySelector('.frame'));
+
+// ---------- 上方：狀態 ----------
+function top() {
+  $('asof').textContent = `${md(M.asof)} 收盤`;
+  $('close').textContent = fmt(M.close);
+  if (M.prev) { const ch = M.close - M.prev;
+    $('chg').innerHTML = `<span class="${ch >= 0 ? 'up' : 'dn'}">${pts(ch)}　${pct(ch / M.prev * 100, 2)}</span>`; }
+  else $('chg').textContent = '';
+  $('alloc').textContent = '目前配置：' + M.alloc;
+  $('state').textContent = M.state;
+  $('kv').innerHTML = M.details.map(([k, v]) => `<dt>${esc(k)}</dt><dd>${esc(v)}</dd>`).join('');
+  $('stale').hidden = !M.stale;
+  $('stale').textContent = M.stale ? `還沒拿到 ${md(M.expected)} 收盤，以下是 ${md(M.asof)} 收盤的資料` : '';
+  $('title').textContent = M.title;
+  $('livebar').hidden = M.live_state !== 'fail';
+  const live = M.live_state === 'on';
+  $('key').innerHTML = '<span><i style="background:var(--warnbg);box-shadow:inset 0 0 0 1px var(--warn)"></i>±2% 以內：隔天很可能碰到</span>'
+    + '<span><i style="background:repeating-linear-gradient(135deg,transparent 0 3px,var(--far) 3px 4px)"></i>超過 ±10%：隔天漲跌停也到不了</span>'
+    + (live ? '<span>虛線＝盤中指數，交易時段每分鐘更新</span>' : '')
+    + `<span>資料：${esc(md(M.asof))} 收盤（${esc(M.src)}）</span>`;
+}
+const refreshBtn = () => `<button type="button" class="sm" data-refresh${rseq ? ' disabled' : ''}>${rseq ? '更新中…' : '更新'}</button>`;
+document.addEventListener('click', e => { const b = e.target.closest('[data-refresh]'); if (!b || rseq) return;
+  rseq = emit({type: 'refresh'}); for (const x of document.querySelectorAll('[data-refresh]')) { x.disabled = true; x.textContent = '更新中…'; }
+  clearTimeout(rT); rT = setTimeout(() => { rseq = 0; if (M) { ladder(); $('livebar').querySelector('[data-refresh]').outerHTML = refreshBtn(); } }, 20000); });
+
+// ---------- 直立距離尺：越上面價位越高；±10% 以內照比例，超過的放在上下兩端 ----------
+const PX = 22, FZ = 56, H = 2 * FZ + 2 * FAR * PX;   // 每 1% 的高度、兩端「到不了」區的高度
+const yv = v => v > FAR ? FZ / 2 : v < -FAR ? FZ + 2 * FAR * PX + FZ / 2 : FZ + (FAR - v) * PX;
+let items = [];
+function ladder() {
+  const box = $('lad'), c = M.close, live = M.live_state === 'on' ? M.live : null;
+  items = M.levels.map(t => {
+    const tag = t.tier === 'near' ? '<span class="tg n">隔天可能碰到</span>' : t.tier === 'far' ? '<span class="tg">隔天到不了</span>' : '';
+    return {v: t.pct, cls: 'lv ' + t.tier, tier: t.tier,
+      html: `<div class="l1"><b class="num">${esc(SYM[t.dir] || t.dir)} ${fmt(t.price)}</b><span class="act">${esc(t.text)}</span></div>`
+      + `<div class="l2 num"><span>${pts(t.pts)}　${pct(t.pct)}</span>${t.live_pct == null ? '' : `<span class="mu">盤中 ${pct(t.live_pct)}</span>`}${tag}${t.dyn ? '<span class="tg">明天會變</span>' : ''}</div>`};
+  });
+  items.push({v: 0, cls: 'cl', html: `<div class="l1"><b class="num">收盤 ${fmt(c)}</b><span class="mu">${md(M.asof)}</span></div>`, line: 'var(--ink)'});
+  if (live) { const u = live.pts >= 0 ? 'up' : 'dn';
+    items.push({v: live.pct, cls: 'lv2', line: `var(--${u})`, dash: true,
+      html: `<div class="l1"><b class="num ${u}" style="font-size:15px">盤中 ${esc(live.time)}　${fmt(live.value)}</b>`
+        + `<span class="num ${u}" style="font-size:13px">${pts(live.pts)}　${pct(live.pct, 2)}</span>${refreshBtn()}</div>`}); }
+  let h = items.map((it, i) => `<div class="lb ${it.cls}" data-i="${i}">${it.html}</div>`).join('');
+  for (const v of [10, 5, 2, 0, -2, -5, -10]) h += `<div class="tk num" style="top:${yv(v)}px">${v ? pct(v, 0) : '0'}</div>`;
+  h += `<div class="tk" style="top:${FZ / 2}px">更高</div><div class="tk" style="top:${H - FZ / 2}px">更低</div>`;
+  box.innerHTML = h + '<svg aria-hidden="true"></svg>';
+  box.setAttribute('aria-label', `觸發價距離尺：${M.levels.map(t => `${SYM[t.dir] || t.dir} ${fmt(t.price)}（${pct(t.pct)}）`).join('、') || '沒有觸發價'}`);
+  place();
+}
+function place() {
+  const box = $('lad'), els = [...box.querySelectorAll('.lb')];
+  if (!els.length) return;
+  const L = els.map(e => ({e, it: items[+e.dataset.i], h: e.offsetHeight})).sort((a, b) => yv(a.it.v) - yv(b.it.v));
+  let bottom = -Infinity;
+  for (const o of L) { o.top = Math.max(yv(o.it.v) - o.h / 2, bottom + 6); bottom = o.top + o.h; }
+  if (bottom > H) { let lim = H; for (const o of L.slice().reverse()) { o.top = Math.min(o.top, lim - o.h); lim = o.top - 6; } }
+  const top0 = Math.min(0, ...L.map(o => o.top));
+  for (const o of L) { o.top -= top0; o.e.style.top = o.top + 'px'; }
+  box.style.height = Math.max(H - top0, ...L.map(o => o.top + o.h)) + 'px';
+  const Y = v => yv(v) - top0, x0 = 56, x1 = 66, x2 = 84;
+  let s = `<rect x="${x0}" y="${Y(1e9) - FZ / 2}" width="${x1 - x0}" height="${FZ}" rx="3" fill="url(#hz)"/>`
+    + `<rect x="${x0}" y="${Y(-1e9) - FZ / 2}" width="${x1 - x0}" height="${FZ}" rx="3" fill="url(#hz)"/>`
+    + `<rect x="${x0}" y="${Y(FAR)}" width="${x1 - x0}" height="${2 * FAR * PX}" rx="2" fill="var(--panel)" stroke="var(--line)"/>`
+    + `<rect x="${x0 - 1}" y="${Y(NEAR)}" width="${x1 - x0 + 2}" height="${2 * NEAR * PX}" rx="2" fill="var(--warnbg)" stroke="var(--warn)"/>`;
+  for (const v of [10, 5, 2, 0, -2, -5, -10]) s += `<line x1="${x0 - 4}" x2="${x0}" y1="${Y(v)}" y2="${Y(v)}" stroke="var(--mute)"/>`;
+  for (const o of L) {
+    const py = Y(o.it.v), ly = o.top + Math.min(o.h / 2, 16);
+    const clr = o.it.line || (o.it.tier === 'near' ? 'var(--warn)' : o.it.tier === 'far' ? 'var(--far)' : 'var(--acc)');
+    s += `<path d="M${x1} ${py} L${x1 + 6} ${py} L${x2 - 4} ${ly} L${x2} ${ly}" fill="none" stroke="${clr}" stroke-width="1.5"${o.it.dash ? ' stroke-dasharray="3 3"' : ''}/>`;
+    s += o.it.line ? `<line x1="${x0 - 6}" x2="${x1 + 2}" y1="${py}" y2="${py}" stroke="${clr}" stroke-width="3"${o.it.dash ? ' stroke-dasharray="3 2"' : ''}/>`
+      : `<circle cx="${(x0 + x1) / 2}" cy="${py}" r="6" fill="${clr}" stroke="var(--bg)" stroke-width="2"/>`;
+  }
+  box.querySelector('svg').innerHTML = `<defs><pattern id="hz" width="5" height="5" patternUnits="userSpaceOnUse" patternTransform="rotate(45)"><rect width="5" height="5" fill="var(--panel)"/><line x1="0" y1="0" x2="0" y2="5" stroke="var(--far)" stroke-width="1.5"/></pattern></defs>` + s;
+}
+let lastW = 0;
+new ResizeObserver(() => { const w = $('lad').clientWidth; if (w !== lastW) { lastW = w; place(); } }).observe($('lad'));
+if (document.fonts) document.fonts.ready.then(() => { if (M) place(); });   // 字型載入後標籤高度會變
+
+// ---------- 下方選單：點開才向 Python 要資料、才畫圖 ----------
+let LW = null;
+const loadLW = () => LW || (LW = new Promise((ok, bad) => {
+  if (window.LightweightCharts) return ok();
+  const s = document.createElement('script');
+  s.src = 'https://unpkg.com/lightweight-charts@4.1.3/dist/lightweight-charts.standalone.production.js';
+  s.onload = () => ok(); s.onerror = () => { LW = null; bad(new Error('圖表元件載入失敗，請稍後再試')); };
+  document.head.appendChild(s);
+}));
+const theme = () => ({bg: col('--bg'), line: col('--line'), mute: col('--mute'), up: col('--up'), dn: col('--dn'), e20: col('--e20'), e60: col('--e60'),
+  e200: col('--e200'), acc: col('--acc'), cash: col('--cash'), lev: col('--lev'), warn: col('--warn'), far: col('--far'), bench: col('--bench')});
+const base = (el, k, opt = {}) => LightweightCharts.createChart(el, {autoSize: true,
+  layout: {background: {type: 'solid', color: k.bg}, textColor: k.mute, fontFamily: 'Inter, PingFang TC, Noto Sans TC, sans-serif', fontSize: 11},
+  grid: {vertLines: {color: k.line}, horzLines: {color: k.line}}, rightPriceScale: {borderColor: k.line, minimumWidth: 72},
+  timeScale: {borderColor: k.line, rightOffset: 6, barSpacing: 6, minBarSpacing: 0.05}, crosshair: {mode: 0},
+  localization: {locale: 'zh-TW', priceFormatter: v => fmt(v)}, ...opt});
+const tkey = t => t == null ? null : typeof t === 'string' ? t : `${t.year}-${String(t.month).padStart(2, '0')}-${String(t.day).padStart(2, '0')}`;
+const charts = {k: [], p: []};
+const drop = id => { for (const c of charts[id] || []) c.remove(); charts[id] = []; };
+
+function kline(K) {
+  const k = theme(), n = K.d.length;
+  if (!n) throw new Error('沒有 K 線資料');
+  const kc = base($('kc'), k), sc = base($('sc'), k, {localization: {locale: 'zh-TW', priceFormatter: v => v.toFixed(1) + '倍'},
+    timeScale: {visible: false, borderColor: k.line, rightOffset: 6, barSpacing: 6, minBarSpacing: 0.05}});
+  charts.k = [kc, sc];
+  const cs = kc.addCandlestickSeries({upColor: k.up, downColor: k.dn, borderUpColor: k.up, borderDownColor: k.dn, wickUpColor: k.up, wickDownColor: k.dn, priceLineVisible: false});
+  cs.setData(K.d.map((d, i) => ({time: d, open: K.o[i] ?? K.c[i], high: K.h[i] ?? K.c[i], low: K.l[i] ?? K.c[i], close: K.c[i]})));
+  for (const [a, clr] of [[K.e20, k.e20], [K.e60, k.e60], [K.e200, k.e200]]) {
+    const s = kc.addLineSeries({color: clr, lineWidth: 1, priceLineVisible: false, lastValueVisible: false, crosshairMarkerVisible: false});
+    s.setData(K.d.map((d, i) => a[i] == null ? {time: d} : {time: d, value: a[i]}));
+  }
+  cs.setMarkers(K.chg.slice().sort((a, b) => a.d < b.d ? -1 : 1).map(x => { const u = x.to > x.frm;
+    return {time: x.d, position: u ? 'belowBar' : 'aboveBar', color: u ? k.up : k.dn, shape: u ? 'arrowUp' : 'arrowDown',
+      text: x.to === 0 ? '出場' : x.frm === 0 ? `買回${x.to === 1 ? '' : ' ' + x.to + '倍'}` : `${x.to}倍`}; }));
+  for (const t of M.levels)
+    cs.createPriceLine({price: t.price, color: tierColor(t.tier, k), lineWidth: 1, lineStyle: 2, axisLabelVisible: true, title: `${t.tag} ${pct(t.pct)}`});
+  const hs = sc.addHistogramSeries({priceLineVisible: false, lastValueVisible: false});
+  hs.setData(K.d.map((d, i) => { const x = K.x[i]; return {time: d, value: x <= 1e-9 ? 0.15 : x, color: x <= 1e-9 ? k.cash : x <= 1 + 1e-9 ? k.acc : k.lev}; }));
+  let lock = false;
+  for (const [a, b] of [[kc, sc], [sc, kc]]) a.timeScale().subscribeVisibleLogicalRangeChange(r => { if (lock || !r) return; lock = true; b.timeScale().setVisibleLogicalRange(r); lock = false; });
+  const idx = Object.fromEntries(K.d.map((d, i) => [d, i]));
+  const leg = i => { const p = i > 0 ? K.c[i - 1] : K.c[i], ch = K.c[i] - p, u = ch >= 0 ? 'up' : 'dn';
+    $('kleg').innerHTML = `<span><b>${esc(K.d[i])}</b></span><span>收 <b class="${u}">${fmt(K.c[i])}</b> <span class="${u}">${pct(ch / p * 100, 2)}</span></span><span>部位 <b>${esc(allocOf(K.x[i]))}</b></span>`; };
+  leg(n - 1);
+  const mv = p => { const key = tkey(p.time); leg(key in idx ? idx[key] : n - 1); };
+  kc.subscribeCrosshairMove(mv); sc.subscribeCrosshairMove(mv);
+  const setR = m => { const to = K.d[n - 1]; if (!m) { kc.timeScale().fitContent(); return; }
+    const d = new Date(to + 'T00:00:00Z'); d.setUTCMonth(d.getUTCMonth() - m); const from = d.toISOString().slice(0, 10);
+    kc.timeScale().setVisibleRange({from: K.d.find(x => x >= from) || K.d[0], to}); };
+  const cur = () => +(($('rng').querySelector('[aria-pressed=true]') || {}).dataset || {m: 12}).m;
+  $('rng').onclick = e => { const b = e.target.closest('button'); if (!b) return;
+    for (const x of $('rng').children) x.setAttribute('aria-pressed', x === b ? 'true' : 'false'); setR(+b.dataset.m); };
+  requestAnimationFrame(() => setR(cur()));
+}
+
+function changes(C) {
+  const since = C.length ? C[C.length - 1].d.slice(0, 4) : '2016';
+  $('chgLead').textContent = `${since} 年以來共 ${C.length} 次。判斷日是收盤後判斷的那天，實際在下一個交易日開盤調整。`;
+  const row = x => `<tr><td class="n num">${esc(x.d)}</td><td>${esc(allocOf(x.frm))} → <b>${esc(allocOf(x.to))}</b></td><td class="n num">${fmt(x.close)}</td><td>${esc(x.why)}</td></tr>`;
+  let all = false;
+  const draw = () => { $('chgt').tBodies[0].innerHTML = (all ? C : C.slice(0, 10)).map(row).join('');
+    $('more').hidden = C.length <= 10; $('more').textContent = all ? '只看最近 10 筆' : `顯示全部 ${C.length} 筆`; labels(); };
+  $('more').onclick = () => { all = !all; draw(); };
+  draw();
+}
+const labels = () => { const t = $('chgt'), hd = [...t.rows[0].cells].map(c => c.textContent);
+  for (const tr of t.tBodies[0].rows) [...tr.cells].forEach((c, i) => { c.dataset.l = hd[i] || ''; }); };
+
+function perf(D) {
+  const k = theme(), n = D.d.length, Mx = D.m;
+  if (!n) throw new Error('沒有回測資料');
+  $('perfLead').textContent = `${D.d[0]} 投入 100 萬，到 ${md(D.end)} 為止，跟同期長抱 0050（含息）比較。滑過圖可看當天數字。`;
+  const T = [['年化報酬', pct(Mx.s.cagr), `0050 ${pct(Mx.b.cagr)}`], ['最大回落', pct(Mx.s.max_dd), `0050 ${pct(Mx.b.max_dd)}`],
+    ['最差一年', pct(Mx.s.worst_year), `${Mx.s.worst_year_label}；0050 ${pct(Mx.b.worst_year)}`], ['100 萬變成', `${fmt(D.s[n - 1])} 萬`, `0050 ${fmt(D.b[n - 1])} 萬`]];
+  $('tiles').innerHTML = T.map(([h, v, cc]) => `<div class="tile"><div class="h">${h}</div><div class="v num">${esc(v)}</div><div class="c num">${esc(cc)}</div></div>`).join('');
+  const ec = base($('ec'), k);
+  charts.p = [ec];
+  for (const [a, clr] of [[D.b, k.bench], [D.s, k.acc]]) {
+    const s = ec.addLineSeries({color: clr, lineWidth: 2, priceLineVisible: false, crosshairMarkerRadius: 4});
+    s.setData(D.d.map((d, i) => ({time: d, value: a[i]})));
+  }
+  requestAnimationFrame(() => ec.timeScale().fitContent());
+  const idx = Object.fromEntries(D.d.map((d, i) => [d, i]));
+  const leg = i => { $('eleg').innerHTML = `<span><b>${esc(D.d[i])}</b></span><span><span class="sw" style="background:var(--acc)"></span>B＋I＋底部 <b class="num">${fmt(D.s[i])} 萬</b></span><span><span class="sw" style="background:var(--bench)"></span>長抱 0050 <b class="num">${fmt(D.b[i])} 萬</b></span>`; };
+  leg(n - 1);
+  ec.subscribeCrosshairMove(p => { const key = tkey(p.time); leg(key in idx ? idx[key] : n - 1); });
+  const ys = Object.keys(D.yr).sort(), vals = ys.flatMap(y => D.yr[y]);
+  const mx = Math.max(...vals.map(Math.abs)), lo = Math.min(0, ...vals), span = mx - lo || 1, zero = 17 + (-lo) / span * 66;
+  const one = (v, c) => { const w = Math.abs(v) / span * 66, left = v >= 0 ? zero : zero - w;
+    const lab = v >= 0 ? `left:calc(${zero + w}% + 4px)` : `right:calc(${100 - left}% + 4px)`;
+    return `<div><span style="left:${left}%;width:${w}%;background:${c}"></span><em class="num" style="${lab}">${pct(v)}</em></div>`; };
+  $('yrs').innerHTML = ys.map(y => `<div class="yr"><div class="y">${y === D.end.slice(0, 4) ? y + ' 至今' : y}</div><div class="yb"><i class="mid" style="left:${zero}%"></i>`
+    + one(D.yr[y][0], 'var(--acc)') + one(D.yr[y][1], 'var(--bench)') + '</div></div>').join('')
+    + `<div class="cap"><span class="sw" style="background:var(--acc)"></span>B＋I＋底部　<span class="sw" style="background:var(--bench)"></span>長抱 0050</div>`;
+}
+
+const PANES = {k: kline, c: changes, p: perf}, CHART = {k: true, p: true};
+const drawn = {};   // 每個面板目前畫的是哪一份資料（字串比對，資料沒變就不重畫）
+async function panes() {
+  for (const id of Object.keys(PANES)) {
+    const on = open === id;
+    $('t-' + id).setAttribute('aria-expanded', on ? 'true' : 'false');
+    $('p-' + id).hidden = !on;
+  }
+  if (!open) return;
+  const id = open, el = $('p-' + id), msg = el.querySelector('.load'), body = el.querySelector('.body');
+  const ready = A && A.pane === id && A.data != null;
+  if (!ready) { if (!drawn[id]) { msg.className = 'load'; msg.textContent = '讀取資料中…'; msg.hidden = false; body.hidden = true; } return; }
+  if (A.data.error) { drop(id); drawn[id] = null; msg.className = 'err'; msg.textContent = A.data.error; msg.hidden = false; body.hidden = true; return; }
+  const sig = JSON.stringify(A.data) + (id === 'k' ? JSON.stringify(M.levels.map(t => [t.price, t.tier, t.tag, t.pct])) : '') + document.documentElement.dataset.theme;
+  if (drawn[id] === sig) return;
+  try {
+    if (CHART[id]) await loadLW();
+    if (open !== id) return;
+    drop(id); msg.hidden = true; body.hidden = false;
+    PANES[id](A.data); drawn[id] = sig;
+  } catch (e) { drop(id); drawn[id] = null; body.hidden = true; msg.className = 'err'; msg.textContent = e.message; msg.hidden = false; }
+}
+for (const id of Object.keys(PANES)) $('t-' + id).onclick = () => { open = open === id ? null : id; emit({type: 'pane', pane: open}); panes(); };
+
+// ---------- 收到 Python 的資料 ----------
+const onRender = (args, th) => {
+  if (th && th.base && document.documentElement.dataset.theme !== th.base) document.documentElement.dataset.theme = th.base;
+  A = args; M = A.main;
+  if (!M) return;
+  if (open === undefined) open = A.pane || null;   // 第一次：照 Python 記得的面板
+  if (rseq && (A.ack || 0) >= rseq) { rseq = 0; clearTimeout(rT); }
+  top();
+  $('livebar').querySelector('[data-refresh]').outerHTML = refreshBtn();
+  ladder(); panes(); fit();
+};
+window.addEventListener('message', e => { const d = e.data;
+  if (d && d.type === 'streamlit:render') onRender((d.args && d.args.args) || {}, d.theme); });
+post('streamlit:componentReady', {apiVersion: 1});
+}
+</script>
+</body>
+</html>

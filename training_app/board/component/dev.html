@@ -1,0 +1,37 @@
+<!DOCTYPE html>
+<html lang="zh-Hant">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>大盤策略元件（開發用）</title>
+<style>
+body{margin:0;font:13px system-ui,sans-serif}
+iframe{border:0;width:100%;display:block}
+#log{white-space:pre-wrap;margin:0;padding:8px;border-top:1px dashed #999;font:12px ui-monospace,monospace;color:#666}
+</style>
+</head>
+<body>
+<!-- 開發驗證用：python -m http.server 在這個資料夾開，瀏覽 dev.html#f=normal&theme=dark。
+     夾具 fixtures.json 是合成資料；這頁模仿 Streamlit：送 streamlit:render、收元件送回的事件、照事件回傳面板資料。 -->
+<iframe id="f" src="index.html" title="大盤策略元件"></iframe>
+<pre id="log"></pre>
+<script>
+const P = new URLSearchParams(location.hash.slice(1));
+const name = P.get('f') || 'normal', base = P.get('theme') || 'light', delay = +(P.get('delay') || 150);
+const frame = document.getElementById('f'), log = document.getElementById('log');
+window.__events = [];
+let F = null, FX = null, ready = false, state = {pane: null, ack: 0};
+const panesOf = id => (F.pane === id && F.data) ? F.data : ((F.panes || FX.normal.panes || {})[id] ?? null);
+const render = () => F && ready && frame.contentWindow.postMessage({type: 'streamlit:render', args: {args: {
+  main: F.main, pane: state.pane, data: state.pane ? panesOf(state.pane) : null, ack: state.ack}}, theme: {base}}, '*');
+addEventListener('message', e => { const d = e.data; if (!d || !d.isStreamlitMessage) return;
+  if (d.type === 'streamlit:componentReady') { ready = true; render(); }
+  else if (d.type === 'streamlit:setFrameHeight') frame.style.height = d.height + 'px';
+  else if (d.type === 'streamlit:setComponentValue') { const v = d.value; window.__events.push(v);
+    log.textContent += JSON.stringify(v) + '\n';
+    if (v.type === 'pane') state.pane = v.pane;
+    state.ack = v.seq; setTimeout(render, delay); } });
+fetch('fixtures.json').then(r => r.json()).then(j => { FX = j; F = j[name]; state.pane = F.pane || null; render(); });
+</script>
+</body>
+</html>
