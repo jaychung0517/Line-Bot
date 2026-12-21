@@ -91,7 +91,7 @@ h3{font-size:15px;margin:18px 0 6px}
 .yb div{position:relative;height:14px}
 .yb span{position:absolute;top:0;height:14px;border-radius:3px}
 .yb em{position:absolute;top:-2px;font-style:normal;font-size:12px;white-space:nowrap}
-.mid{position:absolute;top:-2px;bottom:-2px;width:1px;background:var(--line)}
+.zline{position:absolute;top:-2px;bottom:-2px;width:1px;background:var(--line)}
 .note{font-size:13px;color:var(--mute)}
 table{border-collapse:collapse;width:100%;font-size:14px}
 th,td{text-align:left;padding:7px 8px;border-bottom:1px solid var(--line);vertical-align:top}
@@ -352,7 +352,7 @@ function perf(D) {
   const one = (v, c) => { const w = Math.abs(v) / span * 66, left = v >= 0 ? zero : zero - w;
     const lab = v >= 0 ? `left:calc(${zero + w}% + 4px)` : `right:calc(${100 - left}% + 4px)`;
     return `<div><span style="left:${left}%;width:${w}%;background:${c}"></span><em class="num" style="${lab}">${pct(v)}</em></div>`; };
-  $('yrs').innerHTML = ys.map(y => `<div class="yr"><div class="y">${y === D.end.slice(0, 4) ? y + ' 至今' : y}</div><div class="yb"><i class="mid" style="left:${zero}%"></i>`
+  $('yrs').innerHTML = ys.map(y => `<div class="yr"><div class="y">${y === D.end.slice(0, 4) ? y + ' 至今' : y}</div><div class="yb"><i class="zline" style="left:${zero}%"></i>`
     + one(D.yr[y][0], 'var(--acc)') + one(D.yr[y][1], 'var(--bench)') + '</div></div>').join('')
     + `<div class="cap"><span class="sw" style="background:var(--acc)"></span>B＋I＋底部　<span class="sw" style="background:var(--bench)"></span>長抱 0050</div>`;
 }
