@@ -71,3 +71,52 @@ def test_missing_today_close_is_reported(tmp_path):
                             loader=lambda t: (pd.DataFrame({"date": d, "close": c}), "測試"),
                             sent_file=str(tmp_path / "s.txt"))
     assert r == "沒有今天收盤" and "今天未計算" in sent[0]
+
+
+TAGS = {"B 出場", "買正2", "B 買回", "回前高", "底部停損", "底部成立", "跌滿25%", "EMA200"}
+DYN = {"B 出場", "買正2", "B 買回", "底部成立", "EMA200"}
+
+
+def test_triggers_have_tag_and_dyn():
+    seen = set()
+    for seed in (1, 2, 3):
+        d, c = series(seed=seed)
+        st = ix.compute(d, c)
+        for k in range(300, len(st), 37):
+            tr = ix.triggers(st.iloc[: k + 1])
+            for t in tr:
+                assert t["tag"] in TAGS
+                assert t["dyn"] == (t["tag"] in DYN)
+                seen.add(t["tag"])
+            assert tr[0]["tag"] in {"B 出場", "買正2", "B 買回"}
+    assert {"B 出場", "EMA200"} <= seen
+
+
+def test_mis_quote_parses_fields(monkeypatch):
+    import urllib.request
+
+    class Opener:
+        def open(self, *a, **k):
+            return type("R", (), {"read": lambda self: b""})()
+
+    body = {"msgArray": [{"z": "39880.12", "t": "13:15:05", "o": "39500", "h": "39950", "l": "39400",
+                          "y": "39520.69", "d": "20261222"}]}
+    monkeypatch.setattr(urllib.request, "build_opener", lambda *a: Opener())
+    monkeypatch.setattr(ix, "_get_json", lambda url, timeout=30, opener=None: body)
+    q = ix.mis_quote()
+    assert q == {"date": "2026-12-22", "time": "13:15:05", "close": 39880.12, "open": 39500.0, "high": 39950.0,
+                 "low": 39400.0, "prev": 39520.69}
+    assert ix.mis_today() == {"date": "2026-12-22", "close": 39880.12}
+
+
+def test_mis_quote_dash_is_none(monkeypatch):
+    import urllib.request
+
+    class Opener:
+        def open(self, *a, **k):
+            return type("R", (), {"read": lambda self: b""})()
+
+    monkeypatch.setattr(urllib.request, "build_opener", lambda *a: Opener())
+    monkeypatch.setattr(ix, "_get_json", lambda url, timeout=30, opener=None: {"msgArray": [{"z": "-", "d": "20261222"}]})
+    monkeypatch.setattr(ix.time, "sleep", lambda s: None)
+    assert ix.mis_quote() is None and ix.mis_today() is None

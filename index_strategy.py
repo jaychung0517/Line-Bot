@@ -96,35 +96,37 @@ def _cross_price(ema_prev: float, span: int, mult: float) -> float:
 
 
 def triggers(st: pd.DataFrame) -> list[dict]:
-    """明天收盤的觸發價（依今天狀態），每項：price、direction（>= 或 <）、text。"""
+    """明天收盤的觸發價（依今天狀態），每項：price、dir（>=、> 、<= 或 <）、text、
+    tag（短標籤）、dyn（True＝價位每天跟著均線變動，False＝固定價位）。"""
     r = st.iloc[-1]
     c = r["close"]
     out = []
     if r["b"]:
-        out.append({"price": _cross_price(r["ema60"], EMA_B, 1 - BAND), "dir": "<", "text": "全部出場（現金）"})
+        out.append({"price": _cross_price(r["ema60"], EMA_B, 1 - BAND), "dir": "<", "text": "全部出場（現金）", "tag": "B 出場", "dyn": True})
     else:
         px = _cross_price(r["ema60"], EMA_B, 1 + BAND)
         if r["on"] or (r["armed"] and px > r["ema20"]):
-            then = "買 100% 正2（底部加碼）"
+            then, tag = "買 100% 正2（底部加碼）", "買正2"
         else:
             e = r["want"] if px > r["ema200"] else 1.0
+            tag = "B 買回"
             then = "買回 100% 0050" if e <= 1 + 1e-9 else f"買回 0050 {_pct(2 - e)}＋正2 {_pct(e - 1)}（依目前波動）"
-        out.append({"price": px, "dir": ">=", "text": then})
+        out.append({"price": px, "dir": ">=", "text": then, "tag": tag, "dyn": True})
     if r["on"]:
-        out.append({"price": r["peak"], "dir": ">=", "text": "回到前高，底部加碼結束（回到 I 的倍數）"})
-        out.append({"price": r["low"], "dir": "<", "text": "跌破這段低點，底部加碼取消"})
+        out.append({"price": r["peak"], "dir": ">=", "text": "回到前高，底部加碼結束（回到 I 的倍數）", "tag": "回前高", "dyn": False})
+        out.append({"price": r["low"], "dir": "<", "text": "跌破這段低點，底部加碼取消", "tag": "底部停損", "dyn": False})
     elif r["armed"]:
         txt = "站回 EMA20，底部成立" + ("→ 改成 100% 正2" if r["b"] else "（B 買回時直接 100% 正2）")
-        out.append({"price": r["ema20"], "dir": ">", "text": txt})
+        out.append({"price": r["ema20"], "dir": ">", "text": txt, "tag": "底部成立", "dyn": True})
     else:
         lvl = r["hi252"] * (1 - DD / 100)
         if c <= lvl * 1.05:
-            out.append({"price": lvl, "dir": "<=", "text": "距一年高點跌滿 25%，開始等待底部確認"})
+            out.append({"price": lvl, "dir": "<=", "text": "距一年高點跌滿 25%，開始等待底部確認", "tag": "跌滿25%", "dyn": False})
     if r["b"] and not r["on"]:
         if r["bull"] and r["e_i"] > 1:
-            out.append({"price": r["ema200"], "dir": "<", "text": "跌破 EMA200，回到 1 倍（100% 0050）"})
+            out.append({"price": r["ema200"], "dir": "<", "text": "跌破 EMA200，回到 1 倍（100% 0050）", "tag": "EMA200", "dyn": True})
         elif not r["bull"]:
-            out.append({"price": r["ema200"], "dir": ">", "text": f"站上 EMA200，依波動可加到 {r['want']:.2f} 倍"})
+            out.append({"price": r["ema200"], "dir": ">", "text": f"站上 EMA200，依波動可加到 {r['want']:.2f} 倍", "tag": "EMA200", "dyn": True})
     return out
 
 
@@ -222,8 +224,17 @@ def _get_json(url: str, timeout=30, opener=None):
     return json.loads((opener or urllib.request.urlopen)(req, timeout=timeout).read())
 
 
-def mis_today() -> dict | None:
-    """證交所 MIS 加權指數最新值：{date: YYYY-MM-DD, close}。"""
+def _num(v):
+    try:
+        return float(v)
+    except (TypeError, ValueError):
+        return None
+
+
+def mis_quote() -> dict | None:
+    """證交所 MIS 加權指數最新行情：{date: YYYY-MM-DD, time, close, open, high, low, prev}。
+
+    close 是最新成交值（盤中即時、收盤後為收盤）；prev 是昨收。取不到回 None。"""
     import http.cookiejar
     jar = http.cookiejar.CookieJar()
     opener = urllib.request.build_opener(urllib.request.HTTPCookieProcessor(jar))
@@ -237,11 +248,19 @@ def mis_today() -> dict | None:
             row = (body.get("msgArray") or [{}])[0]
             z, d = row.get("z"), str(row.get("d") or "")
             if z not in (None, "", "-") and len(d) == 8:
-                return {"date": f"{d[:4]}-{d[4:6]}-{d[6:]}", "close": float(z)}
+                return {"date": f"{d[:4]}-{d[4:6]}-{d[6:]}", "time": str(row.get("t") or ""),
+                        "close": float(z), "open": _num(row.get("o")), "high": _num(row.get("h")),
+                        "low": _num(row.get("l")), "prev": _num(row.get("y"))}
         except Exception as e:  # noqa: BLE001
             print(f"MIS 加權指數失敗：{e}")
         time.sleep(2)
     return None
+
+
+def mis_today() -> dict | None:
+    """證交所 MIS 加權指數最新值：{date: YYYY-MM-DD, close}。"""
+    q = mis_quote()
+    return {"date": q["date"], "close": q["close"]} if q else None
 
 
 def load_history(today: str) -> tuple[pd.DataFrame, str]:
