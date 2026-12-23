@@ -113,6 +113,18 @@ def _us(raw: Path, name, col="Adj_Close"):
     return d.drop_duplicates("date").set_index("date")[col].astype(float).sort_index()
 
 
+def near_overnight(raw, idx):
+    """台指期一般交易時段：當日最近月契約的開盤 ÷ 同一契約前一交易日收盤 − 1。缺資料回傳 NaN。"""
+    f = pd.DataFrame(json.loads((Path(raw) / "TaiwanFuturesDaily_TX.json").read_text())["data"])
+    f = f[(f.trading_session == "position") & f.contract_date.str.fullmatch(r"\d{6}") & (f.close > 0) & (f.open > 0)
+          & (f.volume > 0) & f.date.isin(idx)].sort_values(["date", "contract_date"])
+    prev = f.set_index(["date", "contract_date"])["close"].to_dict()
+    near = f.groupby("date").first().reindex(idx)
+    p = np.r_[[None], np.asarray(idx)[:-1]]
+    return np.array([o / prev[(q, c)] - 1 if isinstance(c, str) and (q, c) in prev else np.nan
+                     for o, c, q in zip(near["open"], near["contract_date"], p)])
+
+
 def load(raw=None, us=None, tx=None, start="2000-01-04", fx=None) -> Data:
     """資料位置可用環境變數指定：IDX_RAW（第一輪原始資料）、IDX_US（美股原始資料）、IDX_TX（txday.py 產生的台指期日彙總）、IDX_FX（美元兌台幣）。"""
     raw = Path(raw or os.getenv("IDX_RAW", "raw"))
@@ -126,7 +138,7 @@ def load(raw=None, us=None, tx=None, start="2000-01-04", fx=None) -> Data:
     idx = pd.Index(d)
     txd = pd.read_pickle(tx).reindex(idx)
     # 期貨隔夜報酬（日盤收盤 → 次日日盤開盤）；2001 前以加權指數開盤代替
-    on_tx = np.array(txd["o0845"] / txd["c1344"].shift() - 1)
+    on_tx = near_overnight(raw, idx)                       # 同一個契約月份的開盤÷前一日收盤，換月日不會混月份
     on_ix = np.array(s["taiex_open"] / s["taiex_close"].shift() - 1)
     on_ix[0] = 0
     on = np.where(np.isfinite(on_tx), on_tx, on_ix)
@@ -136,8 +148,10 @@ def load(raw=None, us=None, tx=None, start="2000-01-04", fx=None) -> Data:
         o = o.drop_duplicates("date").set_index("date")["open"].astype(float).reindex(idx).to_numpy()
         a, cl = s[adjcol].to_numpy(float), s[rawcol].to_numpy(float)
         ao = np.where(o > 0, o * a / cl, np.nan)
-        act = np.r_[np.nan, ao[1:] / a[:-1] - 1]
-        return np.where(np.isfinite(act), act, lev * on)
+        last = pd.Series(a).ffill().to_numpy()
+        act = np.r_[np.nan, ao[1:] / last[:-1] - 1]
+        halted = np.r_[False, np.isnan(a[1:]) & np.isfinite(last[:-1])]       # 上市後停牌：隔夜報酬為 0
+        return np.where(halted, 0.0, np.where(np.isfinite(act), act, lev * on))
 
     r50, rl2, rtx = (r[k].to_numpy(float) for k in ("r_50", "r_l2", "r_tx"))
     Ron = np.zeros((len(d), 5))

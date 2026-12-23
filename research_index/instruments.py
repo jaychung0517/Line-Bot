@@ -17,8 +17,10 @@ CASH = 0.01           # 現金年利率假設
 
 
 def _actual(level: pd.Series) -> pd.Series:
-    """實際序列的日報酬；第一個有值的日子（沒有前一日價）回傳 NaN。"""
-    return level.pct_change(fill_method=None).where(level.shift().notna())
+    """實際序列的日報酬；上市前與第一個有值的日子（沒有前一日價）回傳 NaN。
+    上市後停牌的日子報酬為 0，復牌日用停牌前最後一個價格計算，不改用模擬報酬。"""
+    f = level.ffill()
+    return (f / f.shift() - 1).where(f.shift().notna())
 
 
 def daily_returns(s: pd.DataFrame) -> pd.DataFrame:

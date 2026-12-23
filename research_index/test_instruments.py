@@ -34,3 +34,11 @@ def test_split_day_uses_adjusted_series():
     df["l2_adj"] = np.r_[np.full(10, np.nan), 10 * np.cumprod(np.full(10, 1.01))]
     r = daily_returns(df)
     assert r["r_l2"].min() > -0.5
+
+
+def test_actual_halt_keeps_real_jump():
+    """停牌日報酬 0，復牌日用停牌前最後價，不得回傳 NaN（否則會被模擬報酬取代）。"""
+    from research_index.instruments import _actual
+    r = _actual(pd.Series([np.nan, 100, 110, np.nan, np.nan, 99.0]))
+    assert np.isnan(r[0]) and np.isnan(r[1])
+    np.testing.assert_allclose(r[2:], [0.1, 0, 0, -0.1])

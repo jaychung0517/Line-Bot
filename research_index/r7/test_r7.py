@@ -101,3 +101,13 @@ def test_metrics_and_walk_forward():
     good, bad = np.tile([.01, -.004], 80), np.tile([.001, -.004], 80)
     wf, p = walk_forward(np.column_stack([bad, good]), dt)
     assert all(k == 1 for _, k in p) and len(wf) == 40
+
+
+def test_near_overnight_same_contract(tmp_path):
+    import json as _j
+    from research_index.r7.core import near_overnight
+    rows = [("d1", "202601", 100, 100), ("d1", "202602", 90, 90), ("d2", "202602", 99, 99)]
+    (tmp_path / "TaiwanFuturesDaily_TX.json").write_text(_j.dumps({"data": [
+        dict(date=d, contract_date=c, open=o, close=k, volume=1, trading_session="position") for d, c, o, k in rows]}))
+    r = near_overnight(tmp_path, ["d1", "d2"])
+    assert np.isnan(r[0]) and abs(r[1] - 0.1) < 1e-12
